@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added: axes in the 3D view's lower left, turning with the view: X, Y, Z of the specimen frame ("Specimen"), or the model file's x, y, z ("Model file") while no frame is set; red, green and blue, readable in both themes. Display ▸ Axes turns them off (a preference, not saved in the project). Exported figures never show them.
+- Added: two more ways to set the specimen frame in the present mode. "Model file axes" takes the file's own x, y, z (an orientation made in other software; source `model`). "Automatic" orients by the surface normals (source `normals`; Normal Positioning of Grosman et al., 2022): Z along the normal tensor's largest eigenvector (the broad faces toward the viewer), Y along its smallest (the length up), X = Y × Z, with the signs set by the surface's skewness and a fixed rule for symmetric shapes. Both put the origin at the centre of the bounding box; neither changes any measurement.
+- Added: turning the specimen frame about X (tilt forward or back) and Y (swivel left or right) by 90° or with a fine slider, as about Z, and a flip (180° about Y, up stays up). A frame turned so that its source no longer says how it was made is marked "Turned" (`; turned` in `specimen.frame.source`). Each change is one undo step.
+- Added: a preview of the figure in the present mode's figure card, drawn by the figure renderer at up to 480 × 640 px and made again 300 ms after the last change (not while the view is dragged or a slider held). The orientation card now sits right above the figure card.
 - Changed: the mode switches with Shift+M; M alone does nothing, so a letter typed where the focus is not no longer changes the mode.
 - Changed: in a one-line box Enter leaves it and Esc gives back what it had (the data too, with no extra undo step) and leaves; a box is selected whole when it takes the focus. A notes box keeps Enter for a new line and leaves with Ctrl+Enter (Cmd+Enter) or Esc.
 - Changed: Help opens on the shortcuts; Shift+1–5 is two rows, termination (annotate) and retouch layer (retouch). The undo and redo buttons always have a tooltip, “Nothing to undo” when there is nothing.

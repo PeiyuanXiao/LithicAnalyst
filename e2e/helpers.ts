@@ -150,6 +150,8 @@ export interface LithicApi {
   nodule(): (import('../src/compute/sphere').SphereFit & { regions: string[] }) | null;
   exportRegionsCsvText(): string;
   figure(format: 'png' | 'svg'): Promise<{ layout: import('../src/render/figure').FigureLayout; data: string } | null>;
+  axisGizmo(): { shown: boolean; letters: string[]; caption: string; frame: string; ends: Array<[number, number]> } | null;
+  figurePreview(): { url: string | null; made: number; timer: 'idle' | 'scheduled' | 'held' };
   autoMeasurements(): import('../src/core/derived').AutoMeasurements | null;
   /** When the flake's card warns of a sparse mesh round P (mm; null: as set). */
   setMeshWarnMm(mm: number | null): void;

@@ -43,6 +43,10 @@
   --cfg-flaking: #6e927a;
   --cfg-platform: #d4b679;
   --cfg-none: #c4c0b4;
+  /* the axes in the view's lower left: X, Y, Z */
+  --axis-x: #c0392b;
+  --axis-y: #2e7d32;
+  --axis-z: #1f5fbf;
   /* the sidebar's ground and its cards (flat; a step apart) */
   --sidebar-bg: #e2dccb;
   --card: #ece6d8;
@@ -114,6 +118,9 @@
   --cfg-flaking: #8dbd99;
   --cfg-platform: #e2c486;
   --cfg-none: #8f948f;
+  --axis-x: #ff6f61;
+  --axis-y: #7bd389;
+  --axis-z: #6ea8ff;
   --la-cloud: #f2a33a;
   --sidebar-bg: #141615;
   --card: #232625;
@@ -966,6 +973,73 @@ kbd {
 
 .vp-stack > * {
   pointer-events: auto;
+}
+
+/* the axes: the specimen frame's (X, Y, Z) or the model file's (x, y, z), a line below saying which; never clicked */
+.vp-stack > .axis-gizmo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+.vp-stack > .axis-gizmo[hidden] {
+  display: none;
+}
+
+.axis-gizmo svg {
+  display: block;
+  overflow: visible;
+}
+
+.axis-gizmo line {
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.axis-gizmo text {
+  font: 600 11px var(--font-data);
+  paint-order: stroke;
+  stroke: var(--viewport-bg-bottom);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.axis-gizmo .axis-x line {
+  stroke: var(--axis-x);
+}
+
+.axis-gizmo .axis-x text {
+  fill: var(--axis-x);
+}
+
+.axis-gizmo .axis-y line {
+  stroke: var(--axis-y);
+}
+
+.axis-gizmo .axis-y text {
+  fill: var(--axis-y);
+}
+
+.axis-gizmo .axis-z line {
+  stroke: var(--axis-z);
+}
+
+.axis-gizmo .axis-z text {
+  fill: var(--axis-z);
+}
+
+/* an axis pointing away from the viewer: behind the others, faint */
+.axis-gizmo .is-away {
+  opacity: 0.4;
+}
+
+.axis-gizmo-caption {
+  margin-top: -2px;
+  font-size: 10.5px;
+  line-height: 1.2;
+  color: var(--viewport-ink-2);
+  white-space: nowrap;
 }
 
 /* what the annotation has so far: as the coordinate reading across the view */
@@ -2803,6 +2877,27 @@ input[type="checkbox"]:disabled {
   flex-wrap: wrap;
   gap: 4px 14px;
   margin-bottom: 10px;
+}
+
+/* the figure's preview: what exporting now would give, drawn small */
+.fig-preview {
+  display: flex;
+  justify-content: center;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.fig-preview[hidden] {
+  display: none;
+}
+
+.fig-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  object-fit: contain;
 }
 
 .plane-row {

@@ -112,8 +112,12 @@ unless the user reversed them all before confirming. Undoing the import removes 
   maps original coordinates to specimen coordinates: +Z points toward the viewer of the main
   face, +Y is up on the page, +X is to the right; the origin is the centre of the mesh's
   bounding box. `source` records how it was set: `view`, or `plane:P1`, or `technological_axis` (a
-  flake's technological frame, see "Flakes"), followed by `; vertical:S3` when an arrow set the
-  vertical (pointing up, origin at the bottom) or `; turned` when a technological frame was turned on the page.
+  flake's technological frame, see "Flakes"), or `model` (the model file's own x, y, z as X, Y, Z), or `normals`
+  (from the surface normals: Z the normal tensor's axis of the largest eigenvalue, Y of the smallest, X = Y × Z, the
+  signs by the surface's skewness; see `docs/architecture.md`, "Specimen frame"), followed by `; vertical:S3` when
+  an arrow set the vertical (pointing up, origin at the bottom) or `; turned` when the frame was turned by hand
+  so that the source alone no longer gives the matrix: any turn of `technological_axis`, `model` or `normals`,
+  and a turn about X or Y (or a flip) of any frame. A file with a source not understood keeps its matrix.
 * `type`: `core`, `flake` or `generic`; files without it are read as `core`. It decides which tools, panels
   and exports the specimen has, nothing else: the other types' data stay in the file. Edge angles and working edges are a flake's: `edgeAngle` on a curve, `workingEdges` and `sharpEdge` are kept as they are on any type and read again when the type has them, while on another type `derived.edgeAngles`, `derived.retouchAngles`, `derived.sharpEdge` and `derived.workingEdges` are empty and `edge_angles.csv`, `retouch_angles.csv`, `edge_sharp.csv` and `working_edges.csv` have no rows for it. The symmetry references are every type's. On a `generic` specimen curve and region types
   are the annotator's own text (a preset code from another type stays as it is); a new region's type is `region` until changed, its `scarId` is

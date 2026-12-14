@@ -24,6 +24,7 @@ import { crossSectionAt, lineNear, sectionByPlane } from '../src/compute/meshSec
 import { regionPlaneSteps } from '../src/compute/planes';
 import { regionPathSteps } from '../src/compute/regionPath';
 import { technologicalFrameSteps } from '../src/compute/technologicalFrame';
+import { normalTensorFrameSteps } from '../src/compute/normalFrame';
 import { frameAxes } from '../src/core/frame';
 import { bvhPlaneCandidates, bvhRayCandidates } from '../src/render/bvhPlane';
 import { layPatchSteps } from '../src/compute/gmTemplate';
@@ -147,6 +148,8 @@ async function benchGenerated(triangles: number): Promise<void> {
   const base = steps('measure pass (area, volume, edges, topology)', surfaceMeasuresSteps(pos, idx));
   // ① the box comes with length, width and thickness
   const measured = once('1 box range (frameMeasures)', () => frameMeasures(pos, base, null, o));
+  // the specimen frame from the surface normals ("Automatic")
+  steps('specimen frame by the normals (two passes)', normalTensorFrameSteps(pos, idx));
 
   // what tracing needs: curvature and the ridge fields, as the curve tool prepares them
   const adj = buildAdjacency(idx, count);

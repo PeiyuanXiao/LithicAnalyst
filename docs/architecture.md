@@ -275,6 +275,8 @@ the workspace but loading, and the 3D view asks for frames only while a tween ru
   the view is one card (`--surface-pop`, a `--line` border, `--shadow`). Solid amber is the mode's
   block and a panel's one main action; what is selected is `--accent-soft` with an `--accent-line`;
   check boxes and slider thumbs are ink. `--ease` is the one easing.
+* **Axis colours** (`--axis-x`, `--axis-y`, `--axis-z`): red, green and blue for X, Y and Z in the view's corner, one
+  set per theme so that both read on the view's ground.
 * **Fitted planes** (`render/planeLayer.ts`, see "Fitted planes"): a rounded rectangle fitted to the plane's section, a thin
   outline, a translucent fill; the selected plane shows a sparse grid and a slim normal.
 * **Measures in the sidebar** (`ui/sidebar.ts`, `styles.css`): a group's title (`.measure-group-title`) is in the
@@ -359,10 +361,36 @@ A row of a measure in the measure mode shows on the model how it was taken. What
 ## Specimen frame
 
 `core/frame.ts` builds and changes the frame matrix (from a view direction and an up vector,
-turning on the page, taking the vertical from a direction). The present mode sets it through
-`App.setFrameFromView / setFrameFromPlane / setFrameVertical / turnFrame`; each button press is
-one undo step, a fine-turn drag is one. `App.viewFrame` puts the camera on the frame (looking
-along −Z, +Y up); nothing transforms the model or stored coordinates.
+turning about one of its own axes, taking the vertical from a direction). The present mode sets it through
+`App.setFrameFromView / setFrameFromPlane / setFrameVertical / setFrameFromModel / setFrameFromNormals /
+turnFrame / flipFrame`; each button press is one undo step, a fine-turn drag is one. `App.viewFrame` puts the
+camera on the frame (looking along −Z, +Y up); nothing transforms the model or stored coordinates.
+
+* **Sources.** `view`, `plane:P1` (with `; vertical:S1` from an arrow), `technological_axis` (a flake's),
+  `model` and `normals`. `model` (`modelFileFrame`) is the file's own x, y, z as X, Y, Z (an orientation made in
+  other software), the origin at the centre of the bounding box. `normals` is `compute/normalFrame.ts`
+  (`normalTensorFrameSteps`, pure, in slices; the app keeps the result per model): the normal tensor
+  T = Σ aᵢ nᵢ nᵢᵀ over the triangles (aᵢ the area, nᵢ the unit normal); the eigenvector of the largest eigenvalue
+  is Z (across the broad faces), of the smallest Y (along the length), X = Y × Z (Grosman et al. 2022, Artifact3-D's
+  Normal Positioning). The sign of Y and of Z makes the skewness of the surface along it positive (third central moment
+  over σ³, about the area-weighted centroid; each triangle's moments exact for a linear function, ∫f² = A/6·h₂ and
+  ∫f³ = A/10·h₃), so the longer tail is toward + (Z: toward the viewer; Y: up). A skewness below
+  `NORMAL_FRAME.SKEW_TIE` is a tie: then the axis's first component larger than `NORMAL_FRAME.COMPONENT` is made
+  positive (a fixed rule, the same for the same file and its rigid copies only where the shape decides). The
+  origin is the centre of the bounding box, as for `model`.
+* **Turning.** `rotateFrameAbout(m, axis, deg)` turns the frame about its own X, Y or Z by the right-hand
+  rule, the origin kept: +Z turns the page counter-clockwise, +X brings the top toward the viewer (tilt forward),
+  +Y sends the right side back (swivel right); `flipFrame` is 180° about Y (up stays up, the other face comes
+  forward). Buttons turn by 90°, the sliders up to ±45° from where they started (one undo step) and go back to 0.
+  `turnedSource` adds `; turned` once when the source no longer says how the matrix was made: any turn of a
+  computed source (`COMPUTED_FRAME_SOURCES`: `technological_axis`, `model`, `normals`), and any turn about X or
+  Y of a view or a plane (a turn on the page about Z is part of setting those up).
+* **The axes in the view's corner** (`render/axisGizmo.ts`, `AxisGizmo`): an SVG in `.vp-stack`, over the lower left,
+  drawn after each frame of the main view (`Viewer.onAfterRender`; nothing when the pose has not changed). With a
+  specimen frame it shows X, Y, Z and says "Specimen"; without one the model file's x, y, z and "Model file". Axes
+  pointing away are dimmed, the nearest is drawn last. Colours are `--axis-x/y/z` (red, green, blue, lighter in
+  the dark theme) with a halo in the view's ground. It is DOM over the canvas, so figures never have it. The
+  display setting `axes` (on by default) is a preference, not part of the project.
 
 ## Figures
 
@@ -374,6 +402,14 @@ mesh. Arrows are drawn only in views their surface faces. The outline comes from
 the rendered image (`compute/contour.ts`, marching squares + simplification). PNG files get a
 pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
 
+* **Preview** (`App.schedulePreview`, `makePreview`): the figure card in the present mode shows the figure as
+  exporting it now would give it, rendered by the same `renderFigure` at `pixelScale` = min(1,
+  `FIGURE_PREVIEW.WIDTH` / width, `MAX_HEIGHT` / height) (480 × 640 px at most), as a PNG Blob URL. It is made
+  again `FIGURE_PREVIEW.DELAY_MS` (300 ms) after the last change (annotations, frame, figure settings, the view
+  when there is no frame, the card opened, the mode entered); not while a button is held anywhere (`pointerHeld`:
+  a drag on the view, a slider; it is made once let go), nor while the camera moves (without a frame) or a tween
+  runs; never with the card closed or out of the present mode. `extentsAlong` caches the vertices' extent per
+  frame, so a preview on a large scan is one render of the views.
 * **Background** (`FigureSettings.background`, `white` by default, or `transparent`): only the
   exported files have it, never the screen. It goes in when the figure is put together — the PNG
   canvas is filled first, the SVG starts with `<rect width="100%" height="100%" fill="#ffffff"/>` —,
@@ -1083,7 +1119,7 @@ Harris matrix) are downloads as before (`io/saveFile.ts`).
   its own copy.
 * `npm run bench` (`scripts/bench.ts`) times the heavy steps on a generated core of about 2 million
   triangles, each with its total and its longest stretch between two yields: the measure pass, the
-  box, the configuration, the symmetry references (once a model: edges, tree, the two sets of samples; then a reference on a curve by its three parts — sides, mirror deviation, shape symmetry — and the deviation at every vertex for the shading), the bicone, "Complete loop", a flake's frame, hull, sections and paths, and the edge angles along the edge, the retouch layers, the points for geometric morphometrics, the retouch indices and what the retouch mode draws. The proximal end (reference plane, bulb, BSA, VI, IPA's band, the mesh at P, shading by height and the bulb page's lines) is timed on T8 (`tests/meshes.ts`) made as dense (rings 0.02 mm apart). The longest stretch is what
+  box, the specimen frame by the normals, the configuration, the symmetry references (once a model: edges, tree, the two sets of samples; then a reference on a curve by its three parts — sides, mirror deviation, shape symmetry — and the deviation at every vertex for the shading), the bicone, "Complete loop", a flake's frame, hull, sections and paths, and the edge angles along the edge, the retouch layers, the points for geometric morphometrics, the retouch indices and what the retouch mode draws. The proximal end (reference plane, bulb, BSA, VI, IPA's band, the mesh at P, shading by height and the bulb page's lines) is timed on T8 (`tests/meshes.ts`) made as dense (rings 0.02 mm apart). The longest stretch is what
   design principle 10 limits to about 100 ms.
 
 ## Interface text

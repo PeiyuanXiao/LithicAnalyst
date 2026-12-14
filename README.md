@@ -116,7 +116,7 @@ Requires Node.js ≥ 20.
 |:-----------------------------------|:-----------------------------------|
 | Semilandmarks | Along curves; on surfaces, a grid in a flake’s technological frame, or points laid on a template and carried to every specimen by thin-plate spline |
 | Landmark exports | TPS, 3D Slicer `.fcsv` and CSV, with sliding definitions for geomorph and Morpho, and left–right pairs of a flake’s grid semilandmarks for Procrustes asymmetry (Klingenberg et al., 2002) |
-| Figures | Six orthographic views with a scale bar, as PNG or SVG; for one specimen or a folder |
+| Figures | Six orthographic views with a scale bar, as PNG or SVG, with a live preview; for one specimen or a folder. Oriented by a specimen frame set from the view, a plane, an arrow, the model file’s axes or the surface normals (Normal Positioning, Grosman et al., 2022), turned about any of its three axes |
 | Compare | Agreement between observers on what they annotated: matched arrows, curves, landmarks and technological axes, region overlap, Cohen’s and Fleiss’ κ, ICC of manual measurements |
 | Folders | Every model of a folder, its project files kept alongside, and summary exports |
 | IGES import | Scar vectors drawn in other programs, from IGES line segments; placed on the model by pairs of points (Kabsch, by Horn, 1987) and a trimmed point-to-plane ICP (Chen & Medioni, 1992; Chetverikov et al., 2002), the model never moved |

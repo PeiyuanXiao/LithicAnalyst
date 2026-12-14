@@ -50,15 +50,52 @@ export function frameFromView(toward: Vec3, up: Vec3, origin: Vec3): number[] | 
   return frameMatrix({ x: cross(y, z), y, z, origin });
 }
 
-/** Turn the specimen on the page by `deg` degrees (positive = counter-clockwise as seen from +Z). */
-export function rotateFrame(m: readonly number[], deg: number): number[] {
+/** An axis of the specimen frame. */
+export type FrameAxis = 'x' | 'y' | 'z';
+
+/** The two other axes of each, in their cyclic order (x → y → z → x): turning about `k` by a turns the first toward the second. */
+const OTHER_AXES: Record<FrameAxis, [FrameAxis, FrameAxis]> = { x: ['y', 'z'], y: ['z', 'x'], z: ['x', 'y'] };
+
+/**
+ * Turn the specimen about one of its own axes by `deg` degrees, counter-clockwise as seen from that axis's + end (the
+ * right-hand rule): about Z it turns on the page, about X it tips toward or away from the viewer (+: its top comes
+ * toward the viewer), about Y it turns left or right (+: its right side goes back). The origin stays.
+ */
+export function rotateFrameAbout(m: readonly number[], axis: FrameAxis, deg: number): number[] {
   const f = frameAxes(m);
+  const [i, j] = OTHER_AXES[axis];
   const a = (deg * Math.PI) / 180;
   const c = Math.cos(a), s = Math.sin(a);
-  const x: Vec3 = [0, 1, 2].map((k) => c * f.x[k] - s * f.y[k]) as Vec3;
-  const y: Vec3 = [0, 1, 2].map((k) => s * f.x[k] + c * f.y[k]) as Vec3;
-  return frameMatrix({ ...f, x, y });
+  // what was along +i is seen at (c, s) in the plane of i and j
+  const ni: Vec3 = [0, 1, 2].map((k) => c * f[i][k] - s * f[j][k]) as Vec3;
+  const nj: Vec3 = [0, 1, 2].map((k) => s * f[i][k] + c * f[j][k]) as Vec3;
+  return frameMatrix({ ...f, [i]: ni, [j]: nj });
 }
+
+/** Turn the specimen on the page by `deg` degrees (positive = counter-clockwise as seen from +Z). */
+export const rotateFrame = (m: readonly number[], deg: number): number[] => rotateFrameAbout(m, 'z', deg);
+
+/** The other face toward the viewer: turned 180° about the vertical (Y), so up stays up and left and right change places. */
+export const flipFrame = (m: readonly number[]): number[] => rotateFrameAbout(m, 'y', 180);
+
+/** Frame sources computed from the model or its annotations alone, so that their code says how to make the matrix again. */
+export const COMPUTED_FRAME_SOURCES = ['technological_axis', 'model', 'normals'] as const;
+
+/**
+ * The source of a frame turned by hand about `axis`: `; turned` is added (once) when the turn makes the source no longer say
+ * how the matrix was made — any turn of a computed frame (COMPUTED_FRAME_SOURCES), and a turn about X or Y (a flip too) of
+ * any frame, as it changes the front a view or a plane gave. A turn on the page (about Z) of a frame from a view or a plane
+ * is part of setting it up and keeps its source.
+ */
+export function turnedSource(source: string, axis: FrameAxis): string {
+  const parts = source.split('; ');
+  if (parts.includes('turned')) return source;
+  const computed = (COMPUTED_FRAME_SOURCES as readonly string[]).includes(parts[0]);
+  return axis !== 'z' || computed ? `${source}; turned` : source;
+}
+
+/** The model file's own axes (x, y, z as X, Y, Z: an orientation made in other software), with the origin at `origin` (the model's centre). */
+export const modelFileFrame = (origin: Vec3): number[] => frameMatrix({ x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1], origin });
 
 /** Keep the front view, and turn the page so that `direction` (e.g. an arrow, origin → termination) points up. */
 export function frameWithVertical(m: readonly number[], direction: Vec3): number[] | null {

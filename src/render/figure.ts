@@ -324,18 +324,19 @@ export function scaleBarLength(span: number): { length: number; step: number } {
  * The figure's size and layout without rendering it (for showing the size before exporting). `legend`: the items of all the objects
  * given (what the model hides is only known once the views are rendered, so the figure may have fewer).
  */
-export function figureLayout(ctx: FigureContext, frame: number[], unit: string, settings: FigureSettings, sections: SectionDrawing[] = [], legend: readonly LegendItem[] = []): FigureLayout {
-  const plan = planFigure(ctx, frame, unit, settings, sections);
+export function figureLayout(ctx: FigureContext, frame: number[], unit: string, settings: FigureSettings, sections: SectionDrawing[] = [], legend: readonly LegendItem[] = [], pixelScale = 1): FigureLayout {
+  const plan = planFigure(ctx, frame, unit, settings, sections, pixelScale);
   return placeLegend(plan.layout, plan.layout.views.length ? legend : [], plan.mmToPx);
 }
 
 /**
  * Lay out and render the figure. `frame`: the specimen frame matrix; `unit`:
- * the specimen unit (no physical scale when it is not stated).
+ * the specimen unit (no physical scale when it is not stated). `pixelScale`: every size in pixels times this (a preview
+ * drawn small: the same figure, fewer pixels; the PNG's dpi is not changed).
  */
-export function renderFigure(ctx: FigureContext, frame: number[], unit: string, settings: FigureSettings, overlays: FigureOverlays): Figure {
-  const plan = planFigure(ctx, frame, unit, settings, overlays.sections);
-  const { layout, size, axes, axis, lo, hi, pxPerUnit, mm, mmToPx } = plan;
+export function renderFigure(ctx: FigureContext, frame: number[], unit: string, settings: FigureSettings, overlays: FigureOverlays, pixelScale = 1): Figure {
+  const plan = planFigure(ctx, frame, unit, settings, overlays.sections, pixelScale);
+  const { layout, size } = plan;
   const max = ctx.renderer.capabilities.maxTextureSize;
   for (const v of layout.views) {
     const s = size(v.view);
@@ -343,19 +344,20 @@ export function renderFigure(ctx: FigureContext, frame: number[], unit: string, 
   }
   if (layout.width > 16384 || layout.height > 16384) throw new FigureError('tooLarge', `The figure would be ${layout.width} × ${layout.height} pixels.`);
   const layoutViews = layout.views;
-  return drawFigure(ctx, settings, overlays, { layout, layoutViews, size, axes, axis, lo, hi, pxPerUnit, mm, mmToPx });
+  return drawFigure(ctx, settings, overlays, { ...plan, layoutViews });
 }
 
-function planFigure(ctx: FigureContext, frame: number[], unit: string, settings: FigureSettings, sections: SectionDrawing[]) {
-  const views = FIGURE_VIEWS.filter((v) => settings.views.includes(v));
-  if (!views.length && !sections.length) throw new FigureError('noViews', 'No view chosen.');
-  const axes = frameAxes(frame);
-  const axis = ([a, s]: [Axis, number]): Vec3 => [axes[a][0] * s, axes[a][1] * s, axes[a][2] * s];
+/** The last extents of each mesh's vertices (by its positions, which never change), with the frame and offset they were taken along. */
+const extentCache = new WeakMap<object, { key: string; lo: Record<Axis, number>; hi: Record<Axis, number> }>();
 
-  // the model's extent along each specimen axis (original coordinates)
+/** The model's extent along each specimen axis (original coordinates); the same frame again (the preview, the size shown) is not measured again. */
+function extentsAlong(ctx: FigureContext, frame: readonly number[], axes: Record<Axis, Vec3>): { lo: Record<Axis, number>; hi: Record<Axis, number> } {
+  const p = ctx.positions;
+  const key = `${frame.join()}|${ctx.offset.join()}`;
+  const hit = typeof p === 'object' ? extentCache.get(p) : undefined;
+  if (hit?.key === key) return { lo: { ...hit.lo }, hi: { ...hit.hi } };
   const lo = { x: Infinity, y: Infinity, z: Infinity };
   const hi = { x: -Infinity, y: -Infinity, z: -Infinity };
-  const p = ctx.positions;
   for (let i = 0; i + 2 < p.length; i += 3) {
     const q: Vec3 = [p[i] + ctx.offset[0], p[i + 1] + ctx.offset[1], p[i + 2] + ctx.offset[2]];
     for (const a of ['x', 'y', 'z'] as Axis[]) {
@@ -364,12 +366,25 @@ function planFigure(ctx: FigureContext, frame: number[], unit: string, settings:
       if (d > hi[a]) hi[a] = d;
     }
   }
+  if (typeof p === 'object') extentCache.set(p, { key, lo: { ...lo }, hi: { ...hi } });
+  return { lo, hi };
+}
+
+function planFigure(ctx: FigureContext, frame: number[], unit: string, settings: FigureSettings, sections: SectionDrawing[], pixelScale = 1) {
+  const views = FIGURE_VIEWS.filter((v) => settings.views.includes(v));
+  if (!views.length && !sections.length) throw new FigureError('noViews', 'No view chosen.');
+  const axes = frameAxes(frame);
+  const axis = ([a, s]: [Axis, number]): Vec3 => [axes[a][0] * s, axes[a][1] * s, axes[a][2] * s];
+
+  const { lo, hi } = extentsAlong(ctx, frame, axes);
   const range = (a: [Axis, number]): [number, number] => (a[1] > 0 ? [lo[a[0]], hi[a[0]]] : [-hi[a[0]], -lo[a[0]]]);
 
   const mm = mmPerUnit(unit);
-  const pxPerMm = settings.dpi / 25.4;
-  const pxPerUnit = mm ? mm * settings.scale * pxPerMm : 1500 / Math.max(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z, 1e-9);
-  const mmToPx = (v: number) => (mm ? v * pxPerMm : (v * 1500) / 100);
+  const pxPerMm = (settings.dpi / 25.4) * pixelScale;
+  // without a unit: the largest extent 1500 px across
+  const across = 1500 * pixelScale;
+  const pxPerUnit = mm ? mm * settings.scale * pxPerMm : across / Math.max(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z, 1e-9);
+  const mmToPx = (v: number) => (mm ? v * pxPerMm : (v * across) / 100);
   // the labels at the ends of the marked sections reach out of their view: room for them around and between the views
   const font = mmToPx(SECTION_LABEL_MM);
   const traced = settings.overlays.sections && views.length > 0 && sections.some((d) => d.trace && d.label);
@@ -434,7 +449,7 @@ function planFigure(ctx: FigureContext, frame: number[], unit: string, settings:
   const bottomY = Math.max(y - gap, sy - gap) + Math.round(mmToPx(9)) - Math.round(mmToPx(3));
   const barLayout = bar ? { x0: left, x1: left + bar.length * pxPerUnit, y: bottomY, length: bar.length, unit } : null;
   const layout: FigureLayout = { width, height, pxPerUnit, mmPerPx: mm ? 1 / pxPerMm : null, views: layoutViews, sections: layoutSections, scaleBar: barLayout, bottom: { y: bottomY, left, right: width - margin, margin }, legend: [] };
-  return { layout, size, axes, axis, lo, hi, pxPerUnit, mm, mmToPx };
+  return { layout, size, axes, axis, lo, hi, pxPerUnit, mm, mmToPx, pixelScale };
 }
 
 type Plan = ReturnType<typeof planFigure> & { layoutViews: FigureLayoutView[] };
@@ -596,7 +611,7 @@ function drawFigure(ctx: FigureContext, settings: FigureSettings, overlays: Figu
   const background = figureBackgroundColor(settings.background);
   return {
     layout,
-    png: () => composePng(rendered, drawn, layout, stroke, settings.dpi, !!mm, background, mmToPx),
+    png: () => composePng(rendered, drawn, layout, stroke, settings.dpi, !!mm, background, mmToPx, plan.pixelScale),
     svg: () => composeSvg(rendered, drawn, layout, stroke, mmToPx, background),
   };
 }
@@ -936,7 +951,7 @@ function drawLegend(g: CanvasRenderingContext2D, layout: FigureLayout, stroke: S
   g.restore();
 }
 
-async function composePng(views: RenderedView[], sections: DrawnSection[], layout: FigureLayout, stroke: Strokes, dpi: number, physical: boolean, background: string | null, mmToPx: (mm: number) => number): Promise<Uint8Array> {
+async function composePng(views: RenderedView[], sections: DrawnSection[], layout: FigureLayout, stroke: Strokes, dpi: number, physical: boolean, background: string | null, mmToPx: (mm: number) => number, pixelScale = 1): Promise<Uint8Array> {
   const canvas = document.createElement('canvas');
   canvas.width = layout.width;
   canvas.height = layout.height;
@@ -955,9 +970,9 @@ async function composePng(views: RenderedView[], sections: DrawnSection[], layou
   }
   for (const v of views) drawOverlays(g, v, stroke);
   for (const v of views) drawTraces(g, v, stroke);
-  drawSections(g, sections, stroke, layout.mmPerPx ? 1.2 / layout.mmPerPx : 12);
+  drawSections(g, sections, stroke, layout.mmPerPx ? 1.2 / layout.mmPerPx : 12 * pixelScale);
   drawSectionLabels(g, layout, stroke);
-  drawScaleBar(g, layout, stroke, layout.mmPerPx ? 2.6 / layout.mmPerPx : 24);
+  drawScaleBar(g, layout, stroke, layout.mmPerPx ? 2.6 / layout.mmPerPx : 24 * pixelScale);
   drawLegend(g, layout, stroke, mmToPx);
   const png = await canvasPng(canvas);
   return physical ? pngWithDpi(png, dpi) : png;

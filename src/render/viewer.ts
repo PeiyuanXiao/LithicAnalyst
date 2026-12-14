@@ -163,6 +163,11 @@ export class Viewer {
     return this.tweens.size > 0;
   }
 
+  /** Whether the camera is in a transition. */
+  get moving(): boolean {
+    return this.transition !== null;
+  }
+
   /** Whether a button is held down on the view: what would fade is shown as it ends. */
   get pressed(): boolean {
     return this.held;

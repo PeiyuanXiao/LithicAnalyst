@@ -54,9 +54,11 @@ export interface DisplaySettings {
   retouchLines: boolean;
   retouchEdge: boolean;
   excelBom: boolean;
+  /** The axes in the view's lower left. */
+  axes: boolean;
 }
 
-export type DisplayAspect = 'height' | 'symmetry' | 'retouch' | 'gm' | 'light' | 'shading' | 'curvature' | 'arrows' | 'snap' | 'regions' | 'harris' | 'configuration' | 'profile' | 'other';
+export type DisplayAspect = 'height' | 'symmetry' | 'retouch' | 'gm' | 'light' | 'shading' | 'curvature' | 'arrows' | 'snap' | 'regions' | 'harris' | 'configuration' | 'profile' | 'axes' | 'other';
 
 /** What can be picked in the configuration: a face of the box or a cone of the bicone. */
 export type ConfigPick = import('../core/fields').ConfigFace | import('../core/fields').BiconeCone;
@@ -113,12 +115,18 @@ export interface AppApi {
   planeResults(): PlaneResult[];
   addPlane(): void;
   viewAlongPlane(id: string): void;
-  /** Specimen frame: front view from the current view or a plane's normal; vertical from an arrow; turn on the page. */
+  /**
+   * Specimen frame: front view from the current view or a plane's normal, the model file's axes, or by the surface normals;
+   * vertical from an arrow; turn about Z (on the page), X or Y; the other face.
+   */
   setFrameFromView(): void;
   setFrameFromPlane(id: string): void;
+  setFrameFromModel(): void;
+  setFrameFromNormals(): void;
   setFrameVertical(scarId: string): void;
-  /** `base`: the matrix to turn from (fine turning keeps turning the same start). */
-  turnFrame(deg: number, base?: number[]): void;
+  /** `base`: the matrix to turn from (fine turning keeps turning the same start); `axis`: the frame's own, Z when left out. */
+  turnFrame(deg: number, base?: number[], axis?: import('../core/frame').FrameAxis): void;
+  flipFrame(): void;
   clearFrame(): void;
   /** Put the camera on the specimen frame (in a short transition). */
   viewFrame(): void;
@@ -127,6 +135,10 @@ export interface AppApi {
   /** Size of the figure with the current settings (null without a mesh). */
   figureLayout(): FigureLayout | null;
   exportFigure(format: 'png' | 'svg'): void;
+  /** The figure's preview (an image URL), or null while there is none. */
+  figurePreview(): string | null;
+  /** Make the preview again shortly (the figure's card was opened). */
+  schedulePreview(): void;
   exportSection(id: string, format: 'png' | 'svg'): void;
   /** Surface regions as found on the mesh (null before it is partitioned). */
   regionInfo(): { results: RegionResult[]; totals: RegionTotals } | null;

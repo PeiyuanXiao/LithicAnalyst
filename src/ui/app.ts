@@ -16,7 +16,7 @@ import { runSliced, runSync } from '../compute/steps';
 import { SNAP_MODES, type SnapMode } from '../compute/surfacePath';
 import { importScars, addWorkingEdge, deleteWorkingEdge, generateWorkingEdges, otherWorkingEdgeStretch, updateWorkingEdge, addLandmark, completeCurveLoop, withPlatformEnds, withRetouchCurvesKept, deleteTechnologicalAxis, setGmConfig, setRegionRetouchLayer, setRetouchAxis, setRetouchFitLength, setRetouchFlip, setSharpEdge, placePlatformEnd, setSpecimenType, setTechnologicalAxis, setBsaEnds, setBsaLevel, TECHNOLOGICAL_FRAME, useBiconeCurve, deleteSymmetry, deleteLandmark, deleteSemilandmarkSet, addPlane, addRegion, addSequence, deleteCurve, deleteMeasurement, deletePlane, deleteRegion, deleteRelation, deleteScar, deleteSection, deleteSequence, relationBetween, setCurveAttribute, setRegionType, setRelation, setScarAttribute, setScarSequence, updateSpecimen } from '../core/actions';
 import type { AutoMeasurements, GmDerived, MeshResults } from '../core/derived';
-import { frameAxes, frameFromView, frameWithVertical, rotateFrame } from '../core/frame';
+import { flipFrame, frameAxes, frameFromView, frameMatrix, frameWithVertical, modelFileFrame, rotateFrameAbout, turnedSource, type FrameAxis } from '../core/frame';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { annotationStatus, type StatusKey } from '../core/annotationStatus';
 import { backRidges, keyIndex, CURVE_FIELDS, GENERIC_REGION_TYPE, isBoundaryCurve, isCustomValue, isUpperRegion, keyedOptions, layerCurves, measuresEdgeAngle, numberKeyField, PLATFORM_OUTLINE, REGION_FIELDS, RETOUCH_LAYERS, SCAR_FIELDS, shiftNumberKeyField, SPECIMEN_TYPES, type ConfigFace, type FieldDef, type SpecimenType } from '../core/fields';
@@ -106,6 +106,8 @@ const COMPLETE_FAILURES: Record<CompleteFailure, string> = { short: 'toast.compl
 import { DEFAULT_FIGURE, FigureError, figureBackgroundColor, figureLayout, FIGURE_BACKGROUNDS, FIGURE_VIEWS, legendItems, renderFigure, viewAxes, type Figure, type FigureBackground, type FigureContext, type FigureLayout, type FigureOverlays, type FigureSettings, type LegendEntry, type SectionDrawing } from '../render/figure';
 import { ConfigSketch } from '../render/configSketch';
 import { ViewCube } from '../render/viewCube';
+import { AxisGizmo } from '../render/axisGizmo';
+import { normalTensorFrameSteps, type NormalTensorFrame } from '../compute/normalFrame';
 import { curveColor } from '../render/curveLayer';
 import { DEFAULT_LIGHT, LightRig } from '../render/lighting';
 import { MeshView, type ShadingMode } from '../render/meshView';
@@ -192,7 +194,14 @@ const DEFAULT_DISPLAY: DisplaySettings = {
   retouchLines: true,
   retouchEdge: true,
   excelBom: false,
+  axes: true,
 };
+
+/**
+ * The figure's preview in the present mode: at most this wide and high (px; never larger than the figure itself), made
+ * again once nothing it shows has changed for DELAY_MS.
+ */
+const FIGURE_PREVIEW = { WIDTH: 480, MAX_HEIGHT: 640, DELAY_MS: 300 } as const;
 
 /** Scars involved in a problem of the relation checks. */
 const PROBLEM_COLOR = '#ff3b30';
@@ -236,6 +245,7 @@ function loadDisplay(): DisplaySettings {
     light: { ...DEFAULT_LIGHT, ...(saved.light ?? {}), fillIntensity: DEFAULT_LIGHT.fillIntensity },
     arrows: { ...DEFAULT_ARROW_DISPLAY, ...withoutThickness(saved.arrows) },
     curveSnap: SNAP_MODES.includes(saved.curveSnap as SnapMode) ? (saved.curveSnap as SnapMode) : DEFAULT_DISPLAY.curveSnap,
+    axes: typeof saved.axes === 'boolean' ? saved.axes : DEFAULT_DISPLAY.axes,
   };
 }
 
@@ -676,6 +686,18 @@ export class App implements AppApi {
   /** A curve being completed into a loop (its id). */
   private completing: string | null = null;
   private viewCube: ViewCube | null = null;
+  /** The axes in the view's lower left. */
+  private axisGizmo: AxisGizmo | null = null;
+  /** The frame by the surface normals, once per model (it depends on the mesh alone). */
+  private normalFrame: { loaded: unknown; result: Promise<NormalTensorFrame | null> } | null = null;
+  /** The figure's preview: its picture (an object URL), the next one's timer, and which request is the last. */
+  private previewUrl: string | null = null;
+  private previewTimer = 0;
+  private previewToken = 0;
+  /** How many previews have been made (for the tests). */
+  private previewMade = 0;
+  /** A button is held anywhere (a view dragged, a slider moved): the preview waits until it is let go. */
+  private pointerHeld = false;
   private sketch: ConfigSketch | null = null;
   private configEl: HTMLElement | null = null;
   private configFit: (() => void) | null = null;
@@ -808,6 +830,17 @@ export class App implements AppApi {
     viewer.overlay.add(this.symGroup);
     this.viewCube = new ViewCube(viewer);
     this.viewCube.onPick = (face) => this.selectConfigFace(face, true);
+    // the axes in the lower left, over the status pills
+    this.axisGizmo = new AxisGizmo(viewer);
+    this.stackEl.insertBefore(this.axisGizmo.el, this.statusEl);
+    // the preview waits while a button is held (the view dragged, a slider moved), and comes once it is let go
+    window.addEventListener('pointerdown', () => (this.pointerHeld = true), { capture: true });
+    for (const type of ['pointerup', 'pointercancel'] as const)
+      window.addEventListener(type, () => {
+        if (!this.pointerHeld) return;
+        this.pointerHeld = false;
+        if (this.previewTimer < 0) this.schedulePreview();
+      }, { capture: true });
 
     viewer.onFrame(() => {
       this.lights!.update(viewer.camera, viewer.controls.target, viewer.diagonal * 3);
@@ -825,6 +858,8 @@ export class App implements AppApi {
     });
     viewer.onCameraChange(() => {
       this.occlusionDirty = true;
+      // without a specimen frame the figure is drawn as the view is
+      if (!this.store.state.specimen.frame) this.schedulePreview();
     });
     // labels that would cover each other move apart (a few times a second while the view moves)
     let lastDeclutter = 0, declutterTimer = 0;
@@ -1642,6 +1677,8 @@ export class App implements AppApi {
     this.updateHarris();
     this.updateConfigPanel();
     this.updateProfile();
+    // (the figure card shows with the model, in present mode)
+    this.schedulePreview();
   }
 
   /** Importing needs a model (the folder's import, a folder); neither while a batch runs. */
@@ -2225,6 +2262,9 @@ export class App implements AppApi {
     this.syncCompare();
     this.applyLayerVisibility();
     this.occlusionDirty = true;
+    this.syncAxisGizmo();
+    // what the figure shows may have changed
+    this.schedulePreview();
   }
 
   /**
@@ -2300,6 +2340,7 @@ export class App implements AppApi {
     this.syncGmLayer();
     this.sidebar.refresh('mode');
     this.sidebar.enter();
+    this.schedulePreview();
   }
 
   /** On through the modes shown. */
@@ -2387,6 +2428,10 @@ export class App implements AppApi {
         break;
       case 'regions':
         this.paintRegions();
+        this.sidebar.refresh('display');
+        break;
+      case 'axes':
+        this.syncAxisGizmo();
         this.sidebar.refresh('display');
         break;
       default:
@@ -2544,12 +2589,38 @@ export class App implements AppApi {
     this.setFrame(frameWithVertical(f.matrix, [v.end[0] - v.start[0], v.end[1] - v.start[1], v.end[2] - v.start[2]]), `${base}; vertical:${s.label}`);
   }
 
-  turnFrame(deg: number, base?: number[]): void {
+  /** The model file's own axes as the specimen frame (an orientation made in other software). */
+  setFrameFromModel(): void {
+    const c = this.modelCentre();
+    if (c) this.setFrame(modelFileFrame(c), 'model');
+  }
+
+  /** The specimen frame from the surface normals (compute/normalFrame.ts; in slices, once per model). */
+  setFrameFromNormals(): void {
+    const loaded = this.loaded;
+    const c = this.modelCentre();
+    if (!loaded || !c) return;
+    if (this.normalFrame?.loaded !== loaded) {
+      const g = loaded.geometry;
+      this.normalFrame = { loaded, result: runSliced(normalTensorFrameSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array)) };
+    }
+    void this.normalFrame.result.then((f) => {
+      if (this.loaded !== loaded) return;
+      if (f) this.setFrame(frameMatrix({ x: f.x, y: f.y, z: f.z, origin: c }), 'normals');
+    });
+  }
+
+  turnFrame(deg: number, base?: number[], axis: FrameAxis = 'z'): void {
     const f = this.store.state.specimen.frame;
     if (!f) return;
-    // fine turning (from a fixed start) is one undo step; a turned technological frame says so
-    const source = f.source === TECHNOLOGICAL_FRAME ? `${TECHNOLOGICAL_FRAME}; turned` : f.source;
-    this.setFrame(rotateFrame(base ?? f.matrix, deg), source, !!base);
+    // fine turning (from a fixed start) is one undo step; a turn that leaves the source untrue says so
+    this.setFrame(rotateFrameAbout(base ?? f.matrix, axis, deg), turnedSource(f.source, axis), !!base);
+  }
+
+  /** The other face toward the viewer (turned 180° about Y). */
+  flipFrame(): void {
+    const f = this.store.state.specimen.frame;
+    if (f) this.setFrame(flipFrame(f.matrix), turnedSource(f.source, 'y'));
   }
 
   clearFrame(): void {
@@ -2668,8 +2739,8 @@ export class App implements AppApi {
     };
   }
 
-  /** Render the figure with the current settings and annotations; `only`: just this section's drawing. */
-  private makeFigure(only?: Section): Figure | null {
+  /** Render the figure with the current settings and annotations; `only`: just this section's drawing; `pixelScale`: drawn smaller (the preview). */
+  private makeFigure(only?: Section, pixelScale = 1): Figure | null {
     const ctx = this.figureContext();
     const frame = this.figureFrame();
     if (!ctx || !frame) return null;
@@ -2681,7 +2752,7 @@ export class App implements AppApi {
     this.regionLayer?.useFigureStyle(true);
     this.upperLayer?.useFigureStyle(true);
     try {
-      return renderFigure(ctx, frame, st.specimen.unit, settings, this.figureOverlays(only));
+      return renderFigure(ctx, frame, st.specimen.unit, settings, this.figureOverlays(only), pixelScale);
     } finally {
       this.regionLayer?.useFigureStyle(false);
       this.upperLayer?.useFigureStyle(false);
@@ -2795,6 +2866,73 @@ export class App implements AppApi {
       this.syncAnnotations();
       this.sidebar.refresh('sections');
     });
+  }
+
+  /** Whether the figure's preview is wanted: the present mode, a model, and the figure's card open. */
+  private previewWanted(): boolean {
+    const card = this.sidebar.el.querySelector<HTMLDetailsElement>('#sec-figure');
+    return this.mode === 'present' && this.hasMesh() && !this.batchInfo() && !!card?.open && !card.hidden;
+  }
+
+  /** Make the figure's preview again once nothing has changed for FIGURE_PREVIEW.DELAY_MS. */
+  schedulePreview(): void {
+    if (this.previewTimer > 0) clearTimeout(this.previewTimer);
+    this.previewTimer = 0;
+    if (!this.previewWanted()) return;
+    this.previewTimer = window.setTimeout(() => this.makePreview(), FIGURE_PREVIEW.DELAY_MS);
+  }
+
+  /** The figure drawn small, as exporting it now would give it (at most FIGURE_PREVIEW.WIDTH × MAX_HEIGHT px). */
+  private makePreview(): void {
+    this.previewTimer = 0;
+    if (!this.previewWanted()) return;
+    // not while a button is held (the view dragged, a slider moved: once let go), nor while the view moves or fades
+    if (this.pointerHeld) {
+      this.previewTimer = -1;
+      return;
+    }
+    // (without a specimen frame the figure is drawn as the view is: not while the camera moves)
+    if ((this.viewer?.moving && !this.store.state.specimen.frame) || this.viewer?.tweening) {
+      this.schedulePreview();
+      return;
+    }
+    const token = ++this.previewToken;
+    let fig: Figure | null = null;
+    try {
+      const full = this.figureLayout();
+      if (full) fig = this.makeFigure(undefined, Math.min(1, FIGURE_PREVIEW.WIDTH / full.width, FIGURE_PREVIEW.MAX_HEIGHT / full.height));
+    } catch {
+      fig = null;
+    } finally {
+      this.viewer?.requestRender();
+    }
+    if (!fig) {
+      this.setPreview(null);
+      return;
+    }
+    void fig.png().then(
+      (bytes) => {
+        if (token === this.previewToken) this.setPreview(URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/png' })));
+      },
+      () => token === this.previewToken && this.setPreview(null),
+    );
+  }
+
+  private setPreview(url: string | null): void {
+    if (this.previewUrl) URL.revokeObjectURL(this.previewUrl);
+    this.previewUrl = url;
+    if (url) this.previewMade++;
+    this.sidebar.refresh('figurePreview');
+  }
+
+  figurePreview(): string | null {
+    return this.previewUrl;
+  }
+
+  /** The axes in the view's lower left: the specimen frame's, else the model file's; shown with a model, when the display asks for them. */
+  private syncAxisGizmo(): void {
+    const f = this.store.state.specimen.frame;
+    this.axisGizmo?.set(f?.matrix ?? null, t(f ? 'axes.specimen' : 'axes.model'), this.display.axes && this.hasMesh());
   }
 
   exportFigure(format: 'png' | 'svg'): void {
@@ -8213,6 +8351,16 @@ export class App implements AppApi {
       exportPlanesCsvText: () => planesCsv(this.store.state, this.planes, { excelBom: false }),
       towardViewer: () => this.viewer?.towardViewer() ?? null,
       cameraUp: () => this.viewer?.cameraUp() ?? null,
+      /** The axes in the view's lower left: shown, the letters, the line below, which axes (`specimen` or `model`), and where each one's end is drawn. */
+      axisGizmo: () => {
+        const el = this.axisGizmo?.el;
+        if (!el) return null;
+        const ends = [...el.querySelectorAll('line')].map((l) => [Number(l.getAttribute('x2')), Number(l.getAttribute('y2'))]);
+        return { shown: !el.hidden && el.getClientRects().length > 0, letters: this.axisGizmo!.letters(), caption: el.querySelector('.axis-gizmo-caption')?.textContent ?? '', frame: el.dataset.frame ?? '', ends };
+      },
+      /** The figure's preview: its picture's URL (null: none), and how many have been made. */
+      // 'scheduled': made after the delay; 'held': waiting for the button to be let go; 'idle': nothing to come
+      figurePreview: () => ({ url: this.previewUrl, made: this.previewMade, timer: this.previewTimer < 0 ? 'held' : this.previewTimer > 0 ? 'scheduled' : 'idle' }),
       /** Render the figure; PNG bytes as base64, or the SVG text. */
       figure: async (format: 'png' | 'svg') => {
         const fig = this.makeFigure();

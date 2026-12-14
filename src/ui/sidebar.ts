@@ -82,6 +82,7 @@ import { workingEdgeColor } from '../render/workingEdgeLayer';
 import { MEASURE_COLORS } from '../render/measureLayer';
 import { planeColor } from '../render/planeLayer';
 import { FIGURE_BACKGROUNDS, FIGURE_VIEWS, type FigureBackground, type FigureSettings } from '../render/figure';
+import type { FrameAxis } from '../core/frame';
 import { SECTION_COLORS } from '../render/sectionLayer';
 import { regionColorOf } from '../render/regionLayer';
 import { relationInputs, relationProblems, stratigraphy, type RelationProblem, type Stratigraphy } from '../compute/relations';
@@ -102,13 +103,15 @@ import { keepFocus } from './boxes';
 /** The trash can, in the danger colour. */
 const deleteButton = (id: string, onClick: () => void) => iconButton(ICONS.trash, t('arrows.delete'), onClick, { id, danger: true });
 
-export type RefreshKind = 'hidden' | 'retouch' | 'station' | 'all' | 'flake' | 'edge' | 'arrows' | 'curves' | 'measurements' | 'measure' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'configuration' | 'compare' | 'workspace' | 'nodule' | 'symmetry' | 'figure' | 'selection' | 'specimen' | 'display' | 'mesh' | 'mode' | 'symmetryProgress';
+export type RefreshKind = 'hidden' | 'retouch' | 'station' | 'all' | 'flake' | 'edge' | 'arrows' | 'curves' | 'measurements' | 'measure' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'configuration' | 'compare' | 'workspace' | 'nodule' | 'symmetry' | 'figure' | 'selection' | 'specimen' | 'display' | 'mesh' | 'mode' | 'symmetryProgress' | 'figurePreview';
 
 interface Section {
   el: HTMLElement;
   refresh: (kind: RefreshKind) => void;
   /** Only the progress of a computation moved (no values with it). */
   progress?: () => void;
+  /** Only the figure's preview changed. */
+  preview?: () => void;
   /** Shown only while this holds (besides the work mode). */
   visible?: () => boolean;
   /** Shown on a specimen of this type, whatever it holds: also what the empty sidebar shows of it before a model is open. */
@@ -864,6 +867,7 @@ function displaySection(api: AppApi): Section {
     input.addEventListener('change', () => onChange(input.checked));
     return { el: h('label', { class: 'ctl', for: id }, h('span', { class: 'ctl-label' }, label), h('span', { class: 'ctl-check' }, input)), input };
   };
+  const axes = panelRow('axes-show', t('display.axes'), d.axes, (v) => api.setDisplay((x) => (x.axes = v), 'axes'));
   const config = panelRow('config-show', t('sec.configuration'), d.configuration, (v) => api.setDisplay((x) => (x.configuration = v), 'configuration'));
   const harris = panelRow('harris-show', t('harris.title'), d.harris, (v) => api.setDisplay((x) => (x.harris = v), 'harris'));
   const profile = panelRow('profile-show', t('profile.title'), d.profile, (v) => api.setDisplay((x) => (x.profile = v), 'profile'));
@@ -875,7 +879,7 @@ function displaySection(api: AppApi): Section {
     panelRow('retouch-edge-show', t('retouch.edge'), d.retouchEdge, (v) => api.setDisplay((x) => (x.retouchEdge = v), 'retouch')),
   ];
 
-  body.append(shading.el, curvGroup, heightGroup, symGroup, lightRow, colorMode.el, config.el, harris.el, profile.el, gmPoints.el, ...retouchRows.map((r) => r.el), h('div', { class: 'check-row' }, labels, hidden, regions));
+  body.append(shading.el, curvGroup, heightGroup, symGroup, lightRow, colorMode.el, axes.el, config.el, harris.el, profile.el, gmPoints.el, ...retouchRows.map((r) => r.el), h('div', { class: 'check-row' }, labels, hidden, regions));
 
   const refresh = (kind: RefreshKind) => {
     // these panels belong to the annotate mode
@@ -886,6 +890,7 @@ function displaySection(api: AppApi): Section {
     // what a generic specimen's arrows do not have is not offered, nor what was chosen on another type shown
     for (const o of colorMode.el.querySelectorAll('option')) o.hidden = o.disabled = arrowColorModeOf(o.value as ArrowColorMode, type) !== o.value;
     colorMode.set(arrowColorModeOf(api.display.arrows.colorMode, type));
+    axes.input.checked = api.display.axes;
     config.input.checked = api.display.configuration;
     harris.input.checked = api.display.harris;
     // a flake's: it needs the technological axis
@@ -1925,7 +1930,7 @@ function planesSection(api: AppApi): Section {
 /** Where the specimen frame came from, in words: "Plane P1 · Arrow S1" (stored as `plane:P1; vertical:S1`). */
 function frameSourceText(source: string): string {
   const part = (s: string): string | null =>
-    s === 'view' ? t('frame.src.view') : s === 'technological_axis' ? t('frame.src.technological') : s === 'turned' ? t('frame.src.turned') : s.startsWith('plane:') ? t('frame.src.plane', { label: s.slice(6) }) : s.startsWith('vertical:') ? t('frame.src.vertical', { label: s.slice(9) }) : null;
+    s === 'view' ? t('frame.src.view') : s === 'technological_axis' ? t('frame.src.technological') : s === 'model' ? t('frame.src.model') : s === 'normals' ? t('frame.src.normals') : s === 'turned' ? t('frame.src.turned') : s.startsWith('plane:') ? t('frame.src.plane', { label: s.slice(6) }) : s.startsWith('vertical:') ? t('frame.src.vertical', { label: s.slice(9) }) : null;
   const parts = source.split('; ').map(part);
   return parts.every((p) => p !== null) ? parts.join(' · ') : t('frame.src.other');
 }
@@ -1936,6 +1941,9 @@ function orientationSection(api: AppApi): Section {
   const btn = (id: string, label: string, onclick: () => void, kind = '') =>
     h('button', { type: 'button', class: `btn ${kind} btn-sm`.replace('  ', ' '), id, onclick }, label) as HTMLButtonElement;
   const fromView = btn('frame-from-view', t('frame.fromView'), () => api.setFrameFromView());
+  // the model file's own axes; by the surface normals
+  const fromModel = btn('frame-from-model', t('frame.fromModel'), () => api.setFrameFromModel());
+  const fromNormals = btn('frame-from-normals', t('frame.fromNormals'), () => api.setFrameFromNormals());
   /** A button with a menu of items; when unusable it says why (a tooltip) instead of opening. */
   const menuButton = (id: string, label: string) => {
     const menu = h('div', { class: 'popover menu menu-left', id: `${id}-menu`, role: 'menu', hidden: true });
@@ -1955,34 +1963,48 @@ function orientationSection(api: AppApi): Section {
   };
   const fromPlane = menuButton('frame-from-plane', t('frame.fromPlane'));
   const vertical = menuButton('frame-vertical', t('frame.vertical'));
-  const turnBtn = (id: string, ic: string, label: string, deg: number) => {
-    const b = h('button', { type: 'button', class: 'icon-btn', id, 'aria-label': label, onclick: () => api.turnFrame(deg) }, icon(ic)) as HTMLButtonElement;
+  const iconBtn = (id: string, ic: string, label: string, onclick: () => void) => {
+    const b = h('button', { type: 'button', class: 'icon-btn', id, 'aria-label': label, onclick }, icon(ic)) as HTMLButtonElement;
     tip(b, label);
     return b;
   };
+  const turnBtn = (id: string, ic: string, label: string, deg: number, axis: FrameAxis = 'z') => iconBtn(id, ic, label, () => api.turnFrame(deg, undefined, axis));
+  // about Z (on the page), X (tipping toward or away from the viewer) and Y (turning left or right)
   const ccw = turnBtn('frame-rot-ccw', ICONS.rotateLeft, t('frame.ccw'), 90);
   const cw = turnBtn('frame-rot-cw', ICONS.rotateRight, t('frame.cw'), -90);
-  // fine turning: keep turning the frame the slider started from, then let the slider go back to 0
-  let fineBase: number[] | null = null;
-  const fine = slider({
-    id: 'frame-fine',
-    label: t('frame.fine'),
-    min: -45,
-    max: 45,
-    step: 0.5,
-    value: 0,
-    format: (v) => `${v > 0 ? '+' : ''}${v}°`,
-    onInput: (v) => {
-      const f = api.store.state.specimen.frame;
-      if (!f) return;
-      fineBase ??= [...f.matrix];
-      api.turnFrame(-v, fineBase);
-    },
-  });
-  fine.el.querySelector('input')?.addEventListener('change', () => {
-    fineBase = null;
-    fine.set(0);
-  });
+  const tiltForward = turnBtn('frame-tilt-forward', ICONS.tiltForward, t('frame.tiltForward'), 90, 'x');
+  const tiltBack = turnBtn('frame-tilt-back', ICONS.tiltBack, t('frame.tiltBack'), -90, 'x');
+  const swivelLeft = turnBtn('frame-swivel-left', ICONS.swivelLeft, t('frame.swivelLeft'), -90, 'y');
+  const swivelRight = turnBtn('frame-swivel-right', ICONS.swivelRight, t('frame.swivelRight'), 90, 'y');
+  const flip = iconBtn('frame-flip', ICONS.flip, t('frame.flip'), () => api.flipFrame());
+  /** Fine turning: keep turning the frame the slider started from, then let the slider go back to 0. `sign`: which way is +. */
+  const fineSlider = (id: string, label: string, axis: FrameAxis, sign: number) => {
+    let base: number[] | null = null;
+    const s = slider({
+      id,
+      label,
+      min: -45,
+      max: 45,
+      step: 0.5,
+      value: 0,
+      format: (v) => `${v > 0 ? '+' : ''}${v}°`,
+      onInput: (v) => {
+        const f = api.store.state.specimen.frame;
+        if (!f) return;
+        base ??= [...f.matrix];
+        api.turnFrame(sign * v, base, axis);
+      },
+    });
+    s.el.querySelector('input')?.addEventListener('change', () => {
+      base = null;
+      s.set(0);
+    });
+    return s;
+  };
+  // to the right: clockwise on the page; the top toward the viewer; the front to the right
+  const fine = fineSlider('frame-fine', t('frame.fine'), 'z', -1);
+  const fineX = fineSlider('frame-fine-x', t('frame.fineX'), 'x', 1);
+  const fineY = fineSlider('frame-fine-y', t('frame.fineY'), 'y', 1);
   const view = btn('frame-view', t('frame.view'), () => api.viewFrame());
   const clearBtn = btn('frame-clear', t('frame.clear'), () => api.clearFrame(), 'btn-danger-line');
   // front view, vertical, turning: a label column and the controls
@@ -1991,11 +2013,15 @@ function orientationSection(api: AppApi): Section {
       'div',
       { class: 'frame-rows' },
       h('span', { class: 'ctl-label' }, t('frame.front')),
-      h('div', { class: 'btn-row' }, fromView, fromPlane.el),
+      h('div', { class: 'btn-row' }, fromView, fromPlane.el, fromModel, fromNormals),
       h('span', { class: 'ctl-label' }, t('frame.axis')),
       h('div', { class: 'btn-row' }, vertical.el),
-      h('span', { class: 'ctl-label' }, t('frame.turn')),
+      h('span', { class: 'ctl-label' }, t('frame.aboutZ')),
       h('div', { class: 'frame-turn' }, ccw, cw, fine.el),
+      h('span', { class: 'ctl-label' }, t('frame.aboutX')),
+      h('div', { class: 'frame-turn' }, tiltForward, tiltBack, fineX.el),
+      h('span', { class: 'ctl-label' }, t('frame.aboutY')),
+      h('div', { class: 'frame-turn' }, swivelLeft, swivelRight, flip, fineY.el),
     ),
     h('div', { class: 'frame-foot' }, view, clearBtn),
   );
@@ -2015,9 +2041,9 @@ function orientationSection(api: AppApi): Section {
       arrows.map((s) => ({ id: s.label, label: s.label, pick: () => api.setFrameVertical(s.id) })),
       !f ? t('frame.needFront') : arrows.length ? null : t('frame.noArrows'),
     );
-    fromView.disabled = !api.hasMesh();
-    for (const b of [ccw, cw, view, clearBtn]) b.disabled = !f;
-    (fine.el.querySelector('input') as HTMLInputElement).disabled = !f;
+    for (const b of [fromView, fromModel, fromNormals]) b.disabled = !api.hasMesh();
+    for (const b of [ccw, cw, tiltForward, tiltBack, swivelLeft, swivelRight, flip, view, clearBtn]) b.disabled = !f;
+    for (const s of [fine, fineX, fineY]) (s.el.querySelector('input') as HTMLInputElement).disabled = !f;
   };
   refresh('all');
   return { el, refresh };
@@ -2025,6 +2051,15 @@ function orientationSection(api: AppApi): Section {
 
 function figureSection(api: AppApi): Section {
   const { el, body } = section('figure', t('sec.figure'));
+  // what exporting now would give, drawn small (made in the present mode while this card is open)
+  const previewImg = h('img', { id: 'fig-preview', alt: t('figure.preview') }) as HTMLImageElement;
+  const previewBox = h('div', { class: 'fig-preview', id: 'fig-preview-box', hidden: true }, previewImg);
+  const showPreview = () => {
+    const url = api.figurePreview();
+    previewBox.hidden = !url;
+    if (url && previewImg.getAttribute('src') !== url) previewImg.src = url;
+  };
+  el.addEventListener('toggle', () => el.open && api.schedulePreview());
   const views = h('div', { class: 'fig-views', role: 'group', 'aria-label': t('figure.views') });
   const viewBoxes = FIGURE_VIEWS.map((v) => {
     const box = checkbox(`fig-view-${v}`, t(`figure.view.${v}`), api.figure.views.includes(v), (on) =>
@@ -2079,7 +2114,7 @@ function figureSection(api: AppApi): Section {
   const svg = h('button', { type: 'button', class: 'btn', id: 'fig-svg', onclick: () => api.exportFigure('svg') }, 'SVG') as HTMLButtonElement;
   // with a folder open: one figure per model instead
   const all = checkbox('fig-folder', t('figure.folder'), api.figureFolder, (on) => (api.figureFolder = on));
-  body.append(views, light.el, overlays, scale.el, dpi.el, ground.el, sizeEl, h('div', { class: 'btn-row' }, png, svg, all));
+  body.append(previewBox, views, light.el, overlays, scale.el, dpi.el, ground.el, sizeEl, h('div', { class: 'btn-row' }, png, svg, all));
   const refresh = (kind: RefreshKind) => {
     if (!['all', 'mesh', 'figure', 'specimen', 'sections', 'workspace'].includes(kind)) return;
     const f = api.figure;
@@ -2104,9 +2139,10 @@ function figureSection(api: AppApi): Section {
       const size = layout.mmPerPx ? `${fmtNum(layout.width * layout.mmPerPx, 0)} × ${fmtNum(layout.height * layout.mmPerPx, 0)} mm · ` : '';
       sizeEl.append(...metaRow(t('figure.size'), h('span', { class: 'mono', id: 'fig-size' }, `${size}${layout.width} × ${layout.height} px`)));
     }
+    showPreview();
   };
   refresh('all');
-  return { el, refresh };
+  return { el, refresh, preview: showPreview };
 }
 
 function regionsSection(api: AppApi, setType: (id: string, type: string) => void): Section {
@@ -3702,8 +3738,9 @@ const ALL_MODES: AppMode[] = ['annotate', 'measure', 'retouch', 'present', 'comp
 /** The sidebar sections, in order, and the work modes that show them. */
 const SECTIONS: Array<[(api: AppApi) => Section, AppMode[]]> = [
   [workspaceSection, ALL_MODES],
-  [orientationSection, ['present']],
+  // the orientation just over the figure, whose preview follows it
   [sectionsSection, ['present']],
+  [orientationSection, ['present']],
   [figureSection, ['present']],
   [axisSection, ['annotate']],
   [arrowsSection, ['annotate']],
@@ -3851,6 +3888,10 @@ export function buildSidebar(api: AppApi): Sidebar {
     refresh: (kind) => {
       if (kind === 'symmetryProgress') {
         for (const s of sections) s.progress?.();
+        return;
+      }
+      if (kind === 'figurePreview') {
+        for (const s of sections) s.preview?.();
         return;
       }
       // a box that had the focus and is drawn anew keeps it (a press drawn anew is kept by keepPresses)

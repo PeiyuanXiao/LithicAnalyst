@@ -78,6 +78,13 @@ export const ICONS = {
   check: 'M5 12.5l4.5 4.5L19 7.5',
   rotateLeft: 'M4 4v5h5|M4.6 9A8 8 0 1 1 6 16.5',
   rotateRight: 'M20 4v5h-5|M19.4 9A8 8 0 1 0 18 16.5',
+  // turning about the frame's X (a narrow ellipse, its near side moving down or up) and Y (a flat one, moving right or left)
+  tiltForward: 'M12 3.5a4 8.5 0 0 1 0 17|M12 3.5a4 8.5 0 0 0-4 8.5|M5.5 9.5 8 12l2.5-2.5',
+  tiltBack: 'M12 3.5a4 8.5 0 0 1 0 17|M12 20.5a4 8.5 0 0 1-4-8.5|M5.5 14.5 8 12l2.5 2.5',
+  swivelRight: 'M3.5 12a8.5 4 0 0 1 17 0|M3.5 12a8.5 4 0 0 0 8.5 4|M9.5 13.5 12 16l-2.5 2.5',
+  swivelLeft: 'M3.5 12a8.5 4 0 0 1 17 0|M20.5 12a8.5 4 0 0 1-8.5 4|M14.5 13.5 12 16l2.5 2.5',
+  // the other face: a mirror line, arrows either way
+  flip: 'M12 3v18|M8.5 8 4.5 12l4 4|M15.5 8l4 4-4 4|M4.5 12H9|M15 12h4.5',
 };
 
 /** Inline SVG icon on the 20 × 20 grid from SVG markup (stroked; elements may carry their own fill). */
