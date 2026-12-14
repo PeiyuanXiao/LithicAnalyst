@@ -25,7 +25,7 @@ test('each mode shows its own tools and sections; switching keeps the selection 
   const id = before.scars[0].id;
 
   // M: annotate → measure
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
   await expect(page.locator('#app-mode-measure')).toHaveAttribute('aria-checked', 'true');
   expect(await visibleSections(page)).toEqual(['measure-auto']);
   await expect(page.locator('#mode-draw')).toBeHidden();
@@ -47,13 +47,13 @@ test('each mode shows its own tools and sections; switching keeps the selection 
   await expect(page.locator('#app-mode-present')).toHaveAttribute('aria-checked', 'true');
   expect(await visibleSections(page)).toEqual(['orientation']);
 
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
   await expect(page.locator('#app-mode-compare')).toHaveAttribute('aria-checked', 'true');
   expect(await visibleSections(page)).toEqual(['observers']);
   await expect(page.locator('#sec-observers')).toBeVisible();
 
   // M wraps around to annotate: selection and history are still there
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
   await expect(page.locator('#app-mode-annotate')).toHaveAttribute('aria-checked', 'true');
   expect(await visibleSections(page)).toEqual(['arrows', 'curves']);
   await expect(page.locator('#mode-select')).toBeVisible();

@@ -22,7 +22,7 @@ test('fits a sphere to the cortex and reports its radius', async ({ page }) => {
   fit.center.forEach((x, k) => expect(x).toBeCloseTo(SPHERE.center[k], 3));
   expect(fit.rms).toBeLessThan(1e-3);
 
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
   await expect(page.locator('#nodule-radius')).toHaveText('20.000');
   await expect(page.locator('#nodule-radius-unit')).toHaveText('mm');
   await page.locator('#nodule-show').check();

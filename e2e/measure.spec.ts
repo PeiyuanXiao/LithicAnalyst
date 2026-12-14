@@ -7,7 +7,7 @@ const MEASUREMENTS_HEADER =
 const MANUAL_HEADER = 'specimen_id,measure_id,type,value,unit,p1_x,p1_y,p1_z,p2_x,p2_y,p2_z,p3_x,p3_y,p3_z';
 
 async function measureMode(page: Page): Promise<void> {
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
   await expect(page.locator('#app-mode-measure')).toHaveAttribute('aria-checked', 'true');
 }
 
@@ -130,14 +130,14 @@ test('takes distance, along-surface and angle measurements; undo, redo, export a
   // measurements are not shown, nor deleted, in the annotate mode
   await page.locator('#measure-list .measure-row', { hasText: 'M1' }).click();
   // measure → present → compare → annotate
-  await page.keyboard.press('m');
-  await page.keyboard.press('m');
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
+  await page.keyboard.press('Shift+M');
+  await page.keyboard.press('Shift+M');
   await expect(page.locator('#app-mode-annotate')).toHaveAttribute('aria-checked', 'true');
   await expect(page.locator('.measure-label', { hasText: 'M1' })).toBeHidden();
   await page.keyboard.press('Delete');
   expect((await state(page)).measurements).toHaveLength(3);
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
 
   st = await state(page);
   const csv = await exportFile(page, 'manual');

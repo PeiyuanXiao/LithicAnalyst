@@ -29,7 +29,7 @@ test('it opens on the start page: three cards, its two controls and the version;
   expect(await page.evaluate(() => document.querySelector('main')!.inert)).toBe(true);
 
   // the app's keys are off
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
   await page.keyboard.press('Shift+Slash');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(await page.evaluate(() => window.lithicanalyst.module())).toBeNull();

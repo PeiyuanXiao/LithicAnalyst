@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildEdges, type EdgeTable } from '../src/compute/meshGeometry';
-import { joinOpenEndsSteps, polylineEdges, regionsSteps, type Partition } from '../src/compute/regions';
+import { joinOpenEndsSteps, JOIN_REACH_EDGES, polylineEdges, regionsSteps, type Partition } from '../src/compute/regions';
 import { retouchAngles, type RetouchAngleResult, type RetouchPiece, type RetouchStretch } from '../src/compute/retouchAngle';
 import { runSync } from '../src/compute/steps';
 import { addCurve, addRegion, setRegionRetouchLayer, setRegionType } from '../src/core/actions';
@@ -205,13 +205,55 @@ describe('curves that stop short of another', () => {
     const path = (a: number, b: number) => straight(a, b);
     const before = runSync(regionsSteps(m.positions, m.index, edges, [...left, ...right, ...across]));
     expect(before.count).toBe(3);
-    const joined = runSync(joinOpenEndsSteps([left, right, across], [true, true, true], m.positions, 1.5, path));
+    const joined = runSync(joinOpenEndsSteps([left, right, across], [true, true, true], m.positions, 1.5, path)).chains;
     expect(joined[2].length).toBe(across.length + 2);
     const after = runSync(regionsSteps(m.positions, m.index, edges, joined.flat()));
     expect(after.count).toBe(4);
     // out of reach: left as it is
-    const far = runSync(joinOpenEndsSteps([left, right, across], [true, true, true], m.positions, 0.5, path));
+    const far = runSync(joinOpenEndsSteps([left, right, across], [true, true, true], m.positions, 0.5, path)).chains;
     expect(far[2]).toEqual(across);
+  });
+
+  it('say for each end whether it is joined and how far the nearest curve lies, within reach or not', () => {
+    const n = 20;
+    const { m, v } = grid(n);
+    const me = meanEdge(buildEdges(m.index, m.positions.length / 3), m);
+    const reach = JOIN_REACH_EDGES * me;
+    const column = (i: number) => walk(Array.from({ length: n + 1 }, (_, j) => v(i, j)));
+    // the start 3 squares from the line on the left (about 3 mean edges: in reach), the end 7 from the one on the right (about 6: out of it)
+    const left = column(2), right = column(18);
+    const line = walk([5, 6, 7, 8, 9, 10, 11].map((i) => v(i, 10)));
+    expect(3 / me).toBeGreaterThan(2.5);
+    expect(3 / me).toBeLessThan(JOIN_REACH_EDGES);
+    expect(7 / me).toBeGreaterThan(6);
+    const out = runSync(joinOpenEndsSteps([left, right, line], [true, true, true], m.positions, reach, straight));
+    const [start, end] = out.ends[2]!;
+    expect(start).toEqual({ joined: true, distance: 3, curve: 0 });
+    expect(end.joined).toBe(false);
+    expect(end.distance).toBeCloseTo(7, 12);
+    expect(end.curve).toBe(1);
+    // the joined end got its link, the other nothing
+    expect(out.chains[2]).toEqual([...line, v(5, 10), v(2, 10)]);
+    // the two lines run from edge to edge of the grid: their ends touch no curve
+    expect(out.ends[0]!.map((e) => e.joined)).toEqual([false, false]);
+    // closed: no ends
+    expect(runSync(joinOpenEndsSteps([left, line], [false, true], m.positions, reach, straight)).ends[0]).toBeNull();
+  });
+
+  it('a curve that goes to the boundary curves first is joined only when it reaches one of them', () => {
+    const { m, v } = grid(20);
+    const me = meanEdge(buildEdges(m.index, m.positions.length / 3), m);
+    const column = (i: number) => walk(Array.from({ length: 21 }, (_, j) => v(i, j)));
+    // a boundary curve 8 squares off, another curve a square off: the end links to the near one, but the boundary is not reached
+    const boundary = column(2), near = column(9);
+    const ridge = walk([10, 11, 12, 13].map((i) => v(i, 10)));
+    const out = runSync(joinOpenEndsSteps([boundary, near, ridge], [true, true, true], m.positions, 4 * me, straight, [true, false, true]));
+    const [start] = out.ends[2]!;
+    expect(start).toEqual({ joined: false, distance: 8, curve: 0 });
+    expect(out.chains[2]).toContain(v(9, 10));
+    // the boundary curve in reach: joined to it
+    const close = runSync(joinOpenEndsSteps([column(8), near, ridge], [true, true, true], m.positions, 4 * me, straight, [true, false, true]));
+    expect(close.ends[2]![0]).toEqual({ joined: true, distance: 2, curve: 0 });
   });
 
   it('a closed curve, or an end already on the other, has nothing to join', () => {
@@ -223,7 +265,7 @@ describe('curves that stop short of another', () => {
       called.push(a);
       return [a, b];
     };
-    const out = runSync(joinOpenEndsSteps([line, branch], [false, true], m.positions, 10, path));
+    const out = runSync(joinOpenEndsSteps([line, branch], [false, true], m.positions, 10, path)).chains;
     expect(out[0]).toEqual(line);
     // the branch's far end does reach back to the line, its near end is on it
     expect(called.every((a) => a === v(2, 3))).toBe(true);

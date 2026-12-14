@@ -17,12 +17,12 @@ test('sets the specimen frame from the view, a plane and an arrow; turns it; len
   await nextFrames(page);
   await page.keyboard.press('a');
   await dragArrow(page, boxPoint(-10, 0, 5), boxPoint(10, 0, 5));
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
   await page.locator('#plane-add').click();
   await expect.poll(async () => (await auto(page))?.length ?? null).not.toBeNull();
   const before = await auto(page);
 
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
   await expect(page.locator('#sec-orientation')).toBeVisible();
   await expect(page.locator('#frame-status')).toHaveText('Not set');
   await expect(page.locator('#frame-rot-cw')).toBeDisabled();

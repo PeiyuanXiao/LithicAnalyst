@@ -27,12 +27,19 @@ test('the start page names the author and the licence under the version', async 
   expect(credit.y + credit.height).toBeLessThan(cards.y);
 });
 
-test('the ? button opens on the about page: author, source, where to ask, how to cite, licence', async ({ page, context }) => {
+test('the ? button opens on the shortcuts the first time; the about page: author, source, where to ask, how to cite, licence', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await openApp(page, 'flake');
   await page.locator('#btn-help').click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.locator('.modal-title')).toHaveText('Help');
+  await expect(page.locator('#help-cols')).toBeVisible();
+  await expect(page.locator('#help-tab-shortcuts')).toHaveAttribute('aria-checked', 'true');
+  // the mode key, and Shift + 1–5 in two rows: the arrow's termination, and (a flake) the retouch region's layer
+  await expect(page.locator('#help-cols')).toContainText('Shift+MSwitch mode');
+  await expect(page.locator('#help-cols')).toContainText('Selected arrow: termination');
+  await expect(page.locator('#help-cols')).toContainText('Selected retouch region: retouch layer');
+  await page.locator('#help-tab-about').click();
   await expect(page.locator('#help-about')).toBeVisible();
   await expect(page.locator('#help-cols')).toBeHidden();
   await expect(page.locator('#help-tab-about')).toHaveAttribute('aria-checked', 'true');
@@ -59,6 +66,9 @@ test('the ? button opens on the about page: author, source, where to ask, how to
 test('the dialog keeps the page last looked at; the ? key opens the shortcuts', async ({ page }) => {
   await openApp(page, 'core');
   await page.locator('#btn-help').click();
+  // a core has no retouch layers
+  await expect(page.locator('#help-cols')).toContainText('Selected arrow: termination');
+  await expect(page.locator('#help-cols')).not.toContainText('retouch layer');
   await page.locator('#help-tab-shortcuts').click();
   await expect(page.locator('#help-cols')).toBeVisible();
   await expect(page.locator('#help-about')).toBeHidden();

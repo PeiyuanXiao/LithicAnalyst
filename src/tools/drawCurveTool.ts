@@ -44,6 +44,8 @@ export class DrawCurveTool implements Tool {
   private pointer: { x: number; y: number; shift: boolean } | null = null;
   private target: Target | null = null;
   private busy = false;
+  /** Clicks made while one was being placed (the snap getting ready): placed after it, in order. */
+  private queued: Array<{ h: SurfaceHit | null; shift: boolean; x: number; y: number }> = [];
   private searchMode: SnapMode | null = null;
   private searchCost: Float32Array | null | undefined = undefined;
   private raf = 0;
@@ -71,6 +73,7 @@ export class DrawCurveTool implements Tool {
   }
 
   private reset(): void {
+    this.queued = [];
     this.anchors = [];
     this.segments = [];
     this.target = null;
@@ -146,7 +149,8 @@ export class DrawCurveTool implements Tool {
     return nv;
   }
 
-  private resolveTarget(h: SurfaceHit, mode: SnapMode, x: number, y: number): Target | null {
+  /** The point a click at (x, y) places: the first point (closing), a point of an existing curve near it, else where it hit the surface (`h`; null: missed it). */
+  private resolveTarget(h: SurfaceHit | null, mode: SnapMode, x: number, y: number): Target | null {
     const snap = this.ctx.snap();
     if (!snap) return null;
     if (this.anchors.length >= 3) {
@@ -158,6 +162,8 @@ export class DrawCurveTool implements Tool {
       const onCurve = this.onExistingCurve(x, y);
       if (onCurve !== null) return { v: onCurve, p: snap.point(onCurve), closing: false };
     }
+    // (an existing curve along the outline is taken even where the ray just misses the model)
+    if (!h) return null;
     const v0 = snap.vertexOfHit(h);
     const v = mode === 'off' ? v0 : snap.snap(v0, this.ctx.viewer.worldPerPixel(h.point) * SNAP_PX, mode);
     return { v, p: snap.point(v), closing: false };
@@ -185,6 +191,15 @@ export class DrawCurveTool implements Tool {
   private updateTarget(h: SurfaceHit | null): void {
     const snap = this.ctx.snap();
     const ptr = this.pointer;
+    // off the model but on a curve along its outline: that curve's point
+    const offModel = !h && snap && ptr && snap.ready(this.mode(ptr.shift)) ? this.resolveTarget(null, this.mode(ptr.shift), ptr.x, ptr.y) : null;
+    if (offModel && snap) {
+      this.target = offModel;
+      this.ctx.curves.highlightAnchor(offModel.closing ? 0 : null);
+      this.ctx.arrows.setHover(vec(offModel.p), this.viewNormal(snap.normal(offModel.v), offModel.p), draftCurveColor());
+      this.updateLive();
+      return;
+    }
     if (!h || !snap || !ptr) {
       this.target = null;
       this.ctx.arrows.setHover(null);
@@ -249,42 +264,72 @@ export class DrawCurveTool implements Tool {
     }
   }
 
+  /** A click: placed now, or after the one being placed (none is dropped unsaid). */
   private async click(h: SurfaceHit | null, shift: boolean, x: number, y: number): Promise<void> {
-    const snap = this.ctx.snap();
-    if (!h || !snap || this.busy) return;
+    if (this.busy) {
+      this.queued.push({ h, shift, x, y });
+      return;
+    }
     this.busy = true;
     try {
-      this.pointer = { x, y, shift };
-      const mode = this.mode(shift);
-      if (!(await snap.prepare(mode)) || snap !== this.ctx.snap()) return;
-      const t = this.resolveTarget(h, mode, x, y);
-      if (!t) return;
-      if (this.anchors.length === 0) {
-        this.ctx.selection.set(null);
-        this.anchors.push({ v: t.v, p: t.p });
-        this.ctx.changed();
-      } else {
-        const last = this.anchors[this.anchors.length - 1];
-        if (t.v === last.v) return;
-        const search = this.ensureSearch();
-        if (!search) return;
-        if (!search.reach(t.v)) {
-          this.ctx.notify('toast.curveUnreachable', 'warn');
-          return;
-        }
-        this.segments.push(snap.refine(search.path(t.v)!, this.searchMode ?? mode));
-        if (t.closing) {
-          this.finish(true);
-          return;
-        }
-        this.anchors.push({ v: t.v, p: t.p });
-      }
-      this.showDraft();
-      this.target = t;
-      this.updateLive();
+      await this.place(h, shift, x, y);
+      for (let q = this.queued.shift(); q; q = this.queued.shift()) await this.place(q.h, q.shift, q.x, q.y);
     } finally {
       this.busy = false;
     }
+  }
+
+  private async place(h: SurfaceHit | null, shift: boolean, x: number, y: number): Promise<void> {
+    const snap = this.ctx.snap();
+    if (!snap) return;
+    this.pointer = { x, y, shift };
+    const mode = this.mode(shift);
+    if (!(await snap.prepare(mode)) || snap !== this.ctx.snap()) {
+      this.ctx.notify('toast.curveNotReady', 'warn');
+      return;
+    }
+    const t = this.resolveTarget(h, mode, x, y);
+    if (!t) {
+      // off the model and off any curve: said when it was aimed at the model (drawing, or next to its outline)
+      if (this.anchors.length || this.nearModel(x, y)) this.ctx.notify('toast.curveMissed', 'warn');
+      return;
+    }
+    if (this.anchors.length === 0) {
+      this.ctx.selection.set(null);
+      this.anchors.push({ v: t.v, p: t.p });
+      this.ctx.changed();
+    } else {
+      const last = this.anchors[this.anchors.length - 1];
+      // (the second click of a double click: it finishes the curve)
+      if (t.v === last.v) return;
+      const search = this.ensureSearch();
+      if (!search) {
+        this.ctx.notify('toast.curveNotReady', 'warn');
+        return;
+      }
+      if (!search.reach(t.v)) {
+        this.ctx.notify('toast.curveUnreachable', 'warn');
+        return;
+      }
+      this.segments.push(snap.refine(search.path(t.v)!, this.searchMode ?? mode));
+      if (t.closing) {
+        this.finish(true);
+        return;
+      }
+      this.anchors.push({ v: t.v, p: t.p });
+    }
+    this.showDraft();
+    this.target = t;
+    this.updateLive();
+  }
+
+  /** The model is within a few pixels of (x, y). */
+  private nearModel(x: number, y: number): boolean {
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      if (this.ctx.viewer.pickSurface(x + CURVE_SNAP_PX * Math.cos(a), y + CURVE_SNAP_PX * Math.sin(a))) return true;
+    }
+    return false;
   }
 
   private showDraft(): void {

@@ -92,5 +92,20 @@ test('a back ridge that does not reach the edge: no back, and its details say so
   await openSection(page, 'curves');
   await expect(page.locator('#curve-back-uncut')).toBeVisible();
   expect((await regions(page))!.results.find((r) => r.type === 'back')?.area ?? null).toBeNull();
+  // (34e) each end: joined or not, and how far from the nearest boundary curve; C on the edge, the other end in the middle
+  const ridge = (await state(page)).curves[2].id;
+  const ends = await page.evaluate(() => window.lithicanalyst.curveEnds());
+  expect(ends.states[ridge].map((e) => e.joined)).toEqual([true, false]);
+  expect(ends.states[ridge][1].distance!).toBeGreaterThan(ends.reach!);
+  // drawn on the model in the annotate mode: filled at C, hollow in the middle
+  expect(ends.drawn.filter((e) => e.id === ridge).map((e) => [e.which, e.joined])).toEqual([[0, true], [1, false]]);
+  await page.locator('#curve-back-why').hover();
+  const tip = page.locator('.tip');
+  await expect(tip).toContainText('No back parted off');
+  await expect(tip).toContainText(/Start: .*joining tolerance .*, joined/);
+  await expect(tip).toContainText(/End: .* away, joining tolerance .*, not joined/);
+  // none drawn in the other modes
+  await page.locator('#app-mode-measure').click();
+  await expect.poll(async () => (await page.evaluate(() => window.lithicanalyst.curveEnds())).drawn.length).toBe(0);
   expect(pageErrors).toEqual([]);
 });

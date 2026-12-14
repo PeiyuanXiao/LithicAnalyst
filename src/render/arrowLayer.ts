@@ -452,6 +452,22 @@ export class ArrowLayer {
     return ds <= de ? 'start' : 'end';
   }
 
+  /** An end of the technological axis under the cursor, selected or not (one hidden behind the surface is not). */
+  axisHandleAt(clientX: number, clientY: number, maxPx = 13): 'start' | 'end' | null {
+    const v = this.axis ? this.visuals.get(this.axis.id) : undefined;
+    if (!v || !v.root.visible) return null;
+    const ends = (['start', 'end'] as const)
+      .map((which) => {
+        const p = which === 'start' ? v.shownStart : v.shownEnd;
+        const s = this.viewer.project(p);
+        return { which, p, d: s.visible ? Math.hypot(clientX - s.x, clientY - s.y) : Infinity };
+      })
+      .filter((e) => e.d <= maxPx)
+      .sort((a, b) => a.d - b.d);
+    const near = ends.find((e) => !this.viewer.isOccluded(e.p, v.radius * 6));
+    return near?.which ?? null;
+  }
+
   /** Fade labels whose anchor is hidden behind the surface. */
   updateOcclusion(): void {
     for (const v of this.visuals.values()) {

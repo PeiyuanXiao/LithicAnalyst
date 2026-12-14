@@ -235,3 +235,27 @@ test('older curve types are read, shown with their names and written back as the
   const rows = parseCsv((await exportFile(page, 'curves')).text);
   expect(new Set(rows.map((r) => r.type))).toEqual(new Set(['ridge']));
 });
+
+test('a click just off the model by a curve along its outline places a point on that curve; one off both says so (34e)', async ({ page }) => {
+  await page.keyboard.press('p');
+  // a curve along the sheet's right border (snapping off: where clicked)
+  await curveClick(page, await toScreen(page, roofPoint(19.8, 10)), { shift: true });
+  await curveClick(page, await toScreen(page, roofPoint(19.8, 40)), { shift: true });
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await counts(page)).curves).toBe(1);
+  // 3 px beyond the border, beside that curve: the ray misses the model
+  const border = await toScreen(page, roofPoint(20, 25));
+  const off = { x: border.x + 3, y: border.y };
+  expect(await pick(page, off)).toBeNull();
+  await curveClick(page, off);
+  const first = (await page.evaluate(() => window.lithicanalyst.curveDraft()))![0];
+  expect(Math.abs(first[0] - OFFSET[0] - 19.8)).toBeLessThan(0.6);
+  expect(Math.abs(first[1] - OFFSET[1] - 25)).toBeLessThan(1);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => draftLength(page)).toBe(0);
+  // off the model and far from any curve, next to the outline: a hint, no point
+  const corner = await toScreen(page, roofPoint(20, 48));
+  await page.mouse.click(corner.x + 3, corner.y);
+  await expect(page.locator('.toast-warn')).toContainText('missed the model');
+  expect(await draftLength(page)).toBe(0);
+});

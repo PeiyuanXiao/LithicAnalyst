@@ -351,6 +351,105 @@ export class AnchorDots {
   }
 }
 
+/** An open curve's end as drawn: `which` 0 its start, 1 its end. */
+interface DrawnEnd {
+  id: string;
+  which: 0 | 1;
+  point: Vec3;
+  color: string;
+  joined: boolean;
+}
+
+/**
+ * The ends of the open curves: screen-size rings as large as the anchor handles, in each curve's colour, drawn on top (those hidden
+ * behind the surface are left out). Filled: the end is joined to another curve; hollow: it is not.
+ */
+export class EndRings {
+  readonly points: THREE.Points;
+  private readonly material: THREE.ShaderMaterial;
+  private world: DrawnEnd[] = [];
+  private shown: DrawnEnd[] = [];
+
+  constructor() {
+    this.material = new THREE.ShaderMaterial({
+      uniforms: { size: { value: 10 }, halo: { value: new THREE.Color(CURVE_COLORS.halo) } },
+      vertexShader: /* glsl */ `
+        attribute vec3 aColor;
+        attribute float aFilled;
+        uniform float size;
+        varying vec3 vColor;
+        varying float vFilled;
+        void main() {
+          vColor = aColor;
+          vFilled = aFilled;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = size;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 halo;
+        varying vec3 vColor;
+        varying float vFilled;
+        void main() {
+          vec2 c = gl_PointCoord * 2.0 - 1.0;
+          float r = length(c);
+          if (r > 1.0) discard;
+          // a dark rim outside; hollow: the colour as a ring, a dark rim inside it, and nothing in the middle
+          if (r > 0.78) { gl_FragColor = vec4(halo, 1.0); return; }
+          if (vFilled > 0.5 || r > 0.5) { gl_FragColor = vec4(vColor, 1.0); return; }
+          if (r > 0.34) { gl_FragColor = vec4(halo, 1.0); return; }
+          discard;
+        }`,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+    });
+    this.points = new THREE.Points(new THREE.BufferGeometry(), this.material);
+    // under the anchor handles of the selected curve
+    this.points.renderOrder = 965;
+    this.points.frustumCulled = false;
+    this.points.visible = false;
+  }
+
+  set(ends: DrawnEnd[]): void {
+    this.world = ends;
+  }
+
+  /** The ends drawn (not hidden behind the surface). */
+  get drawn(): ReadonlyArray<{ id: string; which: 0 | 1; joined: boolean }> {
+    return this.shown;
+  }
+
+  rebuild(viewer: Viewer, origin: Vec3, pixelRatio: number): void {
+    this.shown = this.world.filter((e) => !viewer.isOccluded(new THREE.Vector3(e.point[0], e.point[1], e.point[2]), viewer.diagonal * 0.003));
+    const n = this.shown.length;
+    const pos = new Float32Array(n * 3);
+    const col = new Float32Array(n * 3);
+    const filled = new Float32Array(n);
+    const c = new THREE.Color();
+    this.shown.forEach((e, k) => {
+      pos[3 * k] = e.point[0] - origin[0];
+      pos[3 * k + 1] = e.point[1] - origin[1];
+      pos[3 * k + 2] = e.point[2] - origin[2];
+      c.set(e.color);
+      col[3 * k] = c.r;
+      col[3 * k + 1] = c.g;
+      col[3 * k + 2] = c.b;
+      filled[k] = e.joined ? 1 : 0;
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
+    g.setAttribute('aFilled', new THREE.BufferAttribute(filled, 1));
+    this.points.geometry.dispose();
+    this.points.geometry = g;
+    this.points.visible = n > 0;
+    this.material.uniforms.size.value = 10 * pixelRatio;
+  }
+}
+
+/** Whether each end of an open curve is joined to another curve (start, end), by the curve's id. */
+export type CurveEndStates = ReadonlyMap<string, readonly [boolean, boolean]>;
+
 export interface CurveOverride {
   id: string;
   points: Vec3[];
@@ -367,6 +466,9 @@ export class CurveLayer {
   private readonly draft = new CurveVisual(false);
   private readonly live = new CurveVisual(false);
   private readonly dots = new AnchorDots();
+  private readonly endRings = new EndRings();
+  /** Whether the open curves' ends are joined (null: their rings are not drawn). */
+  private endStates: CurveEndStates | null = null;
   private origin: Vec3 = [0, 0, 0];
   private override: CurveOverride | null = null;
   private draftAnchors: Vec3[] | null = null;
@@ -379,7 +481,7 @@ export class CurveLayer {
     this.group.name = 'curves';
     this.draft.root.visible = false;
     this.live.root.visible = false;
-    this.group.add(this.draft.root, this.live.root, this.dots.points);
+    this.group.add(this.draft.root, this.live.root, this.dots.points, this.endRings.points);
     viewer.overlay.add(this.group);
   }
 
@@ -444,7 +546,37 @@ export class CurveLayer {
       }
     }
     this.updateDots();
+    this.updateEnds();
     this.viewer.requestRender();
+  }
+
+  /** Draw the open curves' ends as joined or not (null: not at all; a curve with no state yet has none). */
+  setEnds(states: CurveEndStates | null): void {
+    this.endStates = states;
+    this.updateEnds();
+    this.viewer.requestRender();
+  }
+
+  /** The ends drawn, and whether each is joined (for tests). */
+  drawnEnds(): ReadonlyArray<{ id: string; which: 0 | 1; joined: boolean }> {
+    return this.endRings.drawn.map(({ id, which, joined }) => ({ id, which, joined }));
+  }
+
+  private updateEnds(): void {
+    const states = this.endStates;
+    const last = this.last;
+    const ends: Parameters<EndRings['set']>[0] = [];
+    if (states && last) {
+      for (const c of last.state.curves) {
+        const st = states.get(c.id);
+        // a curve drawn by another layer, or one being dragged, has none for now
+        if (!st || c.closed || c.points.length < 2 || c.id === this.drawnElsewhere || this.override?.id === c.id) continue;
+        const color = c.id === last.selected ? CURVE_COLORS.selected : this.fixedColor ?? curveColor(c);
+        ends.push({ id: c.id, which: 0, point: c.points[0], color, joined: st[0] }, { id: c.id, which: 1, point: c.points[c.points.length - 1], color, joined: st[1] });
+      }
+    }
+    this.endRings.set(ends);
+    this.endRings.rebuild(this.viewer, this.origin, this.viewer.renderer.getPixelRatio());
   }
 
   resync(): void {
@@ -506,6 +638,7 @@ export class CurveLayer {
     if (this.dots.anchors.length) {
       this.dotsVisible = this.dots.rebuild(this.viewer, this.origin, this.viewer.renderer.getPixelRatio());
     }
+    if (this.endStates) this.updateEnds();
     for (const v of this.visuals.values()) {
       const p = v.labelWorld(this.origin);
       if (p) v.label?.element.classList.toggle('is-occluded', this.viewer.isOccluded(p, this.viewer.diagonal * 0.004));
@@ -561,5 +694,6 @@ export class CurveLayer {
     this.live.root.visible = false;
     this.last = null;
     this.updateDots();
+    this.updateEnds();
   }
 }

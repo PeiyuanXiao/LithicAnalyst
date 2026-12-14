@@ -49,6 +49,8 @@ export interface LithicApi {
     ipaBand: import('../src/compute/ipa').IpaBand | null;
   } | null;
   sectionPanel(): { shown: boolean; at: number; width: number | null; thickness: number | null; ring: number };
+  /** The open curves' ends: joined or not, how far the nearest curve they go to lies, which; the rings drawn. */
+  curveEnds(): { states: Record<string, Array<{ joined: boolean; distance: number | null; to: string | null }>>; reach: number | null; drawn: Array<{ id: string; which: 0 | 1; joined: boolean }> };
   exportFlakesCsvText(): string;
   /** A flake's retouch indices as stored, and why what is empty is empty. */
   retouch(): (import('../src/compute/retouchIndex').RetouchIndices & { reasons: Partial<Record<import('../src/compute/retouchIndex').RetouchSummaryKey, import('../src/compute/retouchIndex').RetouchEmptyReason>>; stationReasons: Array<{ curveId: string; station: number; reason: string | null; giurReason: string | null }> }) | null;
@@ -411,6 +413,8 @@ export async function specimenPanel(page: Page): Promise<void> {
 export async function setAnnotator(page: Page, name: string): Promise<void> {
   await specimenPanel(page);
   await page.locator('#specimen-annotator').fill(name);
+  // Enter takes it and leaves the box (Esc there would put the old name back); Esc closes the panel
+  await page.keyboard.press('Enter');
   await page.keyboard.press('Escape');
 }
 

@@ -313,20 +313,21 @@ test.describe('with motion', () => {
     await nextFrames(page, 3);
     const btn = (await page.locator('#btn-theme').boundingBox())!;
     await page.locator('#btn-theme').click();
-    // the circle, held 200 ms in
+    // the circle, held a tenth of the way in (30 of 300 ms; the easing has it about a third grown); a soft-edged mask, not a clip
     const held = await page.evaluate(async () => {
       for (let i = 0; i < 60; i++) {
         const a = document.getAnimations().find((x) => (x.effect as KeyframeEffect | null)?.pseudoElement === '::view-transition-new(root)');
         if (a) {
           a.pause();
-          a.currentTime = 200;
-          return true;
+          a.currentTime = 30;
+          const k = (a.effect as KeyframeEffect).getKeyframes();
+          return { ms: Number(a.effect!.getTiming().duration), mask: k.every((f) => 'maskSize' in f || 'webkitMaskSize' in f), clip: k.some((f) => 'clipPath' in f) };
         }
         await new Promise((r) => requestAnimationFrame(r));
       }
-      return false;
+      return null;
     });
-    expect(held).toBe(true);
+    expect(held).toEqual({ ms: 300, mask: true, clip: false });
     await nextFrames(page, 2);
     const shot = await page.screenshot({ path: `${SHOTS}/theme-switch.png` });
     const img = decodePng(shot);
@@ -555,12 +556,13 @@ test('screenshots: the five modes in both themes, the shortcuts, the profile pan
   }
   await expect(page.locator('#profile-panel')).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/profile-panel.png` });
+  // help opens on the shortcuts (34e)
   await page.locator('#btn-help').click();
-  await expect(page.locator('#help-about')).toBeVisible();
-  await page.screenshot({ path: `${SHOTS}/about.png` });
-  await page.locator('#help-tab-shortcuts').click();
   await expect(page.locator('#help-cols')).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/shortcuts.png` });
+  await page.locator('#help-tab-about').click();
+  await expect(page.locator('#help-about')).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/about.png` });
 });
 
 test('the start page goes on as it was; its theme button switches too', async ({ page }) => {

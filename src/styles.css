@@ -547,6 +547,12 @@ kbd {
   animation: pop-in 140ms ease-out;
 }
 
+/* a value past what it may be (the point of percussion too far from the platform while it is dragged) */
+.tip-warn {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--line));
+}
+
 .tip-lines {
   flex-direction: column;
   align-items: flex-start;
@@ -3592,6 +3598,14 @@ input[type="checkbox"]:disabled {
   mix-blend-mode: normal;
 }
 
+/* the theme switch's circle: solid in the middle, fading over its outer part (its size and place animated by ui/theme.ts) */
+::view-transition-new(root) {
+  -webkit-mask-image: radial-gradient(closest-side, #000 60%, transparent 100%);
+  mask-image: radial-gradient(closest-side, #000 60%, transparent 100%);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
 ::view-transition {
   pointer-events: none;
 }
@@ -5709,3 +5723,43 @@ input[type="checkbox"]:disabled {
 }
 
 
+
+/* a small tag inside a list row (an arrow without a direction, a reference from the bicone) */
+.tag-inline {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  font-size: 10px;
+  line-height: 16px;
+  vertical-align: 1px;
+}
+
+/* a thin line between groups of an option list (a region's upper types) */
+.opt-sep {
+  height: 1px;
+  margin: 2px 6px;
+  background: var(--line);
+}
+
+/* a control with a small tag after it (a symmetry reference from the bicone) */
+.ctl-with-tag {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ctl-with-tag > .ctl-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.ctl-with-tag .tag-inline {
+  margin-right: 0;
+}
+
+/* the folder's "new models" choice: a row of its own above the list, apart from the list's filters */
+.workspace-new-type {
+  padding-bottom: 8px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line-soft);
+}

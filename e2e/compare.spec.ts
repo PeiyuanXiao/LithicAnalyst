@@ -108,6 +108,44 @@ test('compares the open project with other observers\' files of the same model',
   expect(await agreement(page)).toBeNull();
 });
 
+test('the scar regions\' rows are named so; a κ of one category throughout is "—" and says why (34e)', async ({ page }) => {
+  await openApp(page);
+  await loadMesh(page, boxPly());
+  await viewFromTop(page);
+  await setAnnotator(page, 'Ann');
+  await page.keyboard.press('p');
+  for (const p of [boxPoint(-10, -5, 5), boxPoint(10, -5, 5), boxPoint(10, 5, 5), boxPoint(-10, 5, 5)]) await curveClick(page, await toScreen(page, p), { shift: true });
+  const first = await toScreen(page, boxPoint(-10, -5, 5));
+  await page.mouse.move(first.x, first.y, { steps: 3 });
+  await page.keyboard.down('Shift');
+  await page.mouse.click(first.x, first.y);
+  await page.keyboard.up('Shift');
+  await page.keyboard.press('a');
+  await dragArrow(page, boxPoint(-5, 0, 5), boxPoint(5, 2, 5));
+  await expect.poll(() => page.evaluate(() => window.lithicanalyst.regionCount())).toBe(2);
+  await page.keyboard.press('r');
+  const inside = await toScreen(page, boxPoint(3, -2.5, 5));
+  await page.mouse.click(inside.x, inside.y);
+  await expect.poll(async () => (await state(page)).regions.length).toBe(1);
+  // the other observer: the same, every attribute alike
+  const saved = await download(page, () => page.locator('#btn-save-project').click());
+  const other = JSON.parse(saved.text);
+  other.specimen.annotator = 'Bo';
+  await page.locator('#app-mode-compare').click();
+  await addFiles(page, [{ name: 'bo.lithicanalyst.json', text: JSON.stringify(other) }]);
+  await expect.poll(() => agreement(page)).not.toBeNull();
+  // the paired scar regions' rows (no "*"), beside the rows of each region type
+  const names = await page.locator('#agreement-table tr[data-item="region"][data-metric="iou"] td:first-child').allTextContents();
+  expect(names).toContain('Scar regions · IoU');
+  expect(names).toContain('Scar · IoU');
+  expect(names.some((n) => n.includes('*'))).toBe(false);
+  // both rated every scar's completeness the same one way: κ has no value
+  const kappa = page.locator('#agreement-table tr[data-item="scar_attribute"][data-metric="cohen_kappa"]').first().locator('td.num');
+  await expect(kappa).toHaveText('—');
+  await kappa.hover();
+  await expect(page.locator('.tip')).toHaveText('Only one category: κ is undefined');
+});
+
 test('three observers: Fleiss\' κ on what all of them share', async ({ page }) => {
   await openApp(page);
   await loadMesh(page, boxPly());

@@ -68,6 +68,13 @@ export type ConfigStatus = 'computing' | 'not_closed' | 'split_invalid';
 export type EdgeChartMethod = import('../compute/edgeAngle').EdgeAngleMethod | 'layer_face';
 
 /** What the sidebar panels may ask of the application. */
+/** An open curve's end: joined or not, and how far the nearest curve it goes to lies (coordinate units; null: none) and which that is (its id). */
+export interface CurveEndInfo {
+  joined: boolean;
+  distance: number | null;
+  to: string | null;
+}
+
 export interface AppApi {
   readonly store: ProjectStore;
   readonly selection: Selection;
@@ -80,9 +87,14 @@ export interface AppApi {
   hasMesh(): boolean;
   /** The open model's type, or with none the module chosen (what the next model will be). */
   moduleType(): import('../core/fields').SpecimenType;
+  /** What a model not yet annotated becomes (the `specimenType` preference: the start page and the specimen panel set it too). */
+  newSpecimenTypeOf(): import('../core/fields').SpecimenType;
+  setNewSpecimenType(type: import('../core/fields').SpecimenType): void;
   /** The last change was the user's own (not a model or project opened, undo or redo): what it changed may flash. */
   userChanged(): boolean;
   hasScanColors(): boolean;
+  /** Why a shading cannot be chosen now ("Height: needs …"), or null when it can: what greys it out is what it says. */
+  shadingWhyNot(mode: import('../render/meshView').ShadingMode): string | null;
   curvatureBusy(): boolean;
   focusArrow(id: string): void;
   focusCurve(id: string): void;
@@ -123,6 +135,8 @@ export interface AppApi {
   regionHasFaces(id: string): boolean;
   /** Whether a back ridge parts a back from the dorsal face (null: not known yet, or no back follows it). */
   backCut(curveId: string): boolean | null;
+  /** An open curve's two ends (start, end) as the last partition found them, and how near an end must come to join (coordinate units); null: not known (closed, or not partitioned yet). */
+  curveEnds(curveId: string): { ends: [CurveEndInfo, CurveEndInfo]; reach: number } | null;
   /** A region as a PLY mesh of its own (a download). */
   exportRegionPly(id: string): void;
   /** The symmetry references' values (those computed in full). */
@@ -227,6 +241,10 @@ export interface AppApi {
   /** A curve's mean edge angles over all its stations (`edge` null) or a working edge's (by label), and the stations in scope. */
   edgeAngleMeansOf(curveId: string, edge: string | null): { means: import('../compute/edgeAngle').EdgeAngleMeans; stations: number[] } | null;
   flakeEmptyReasons(): Partial<Record<FlakeMeasure, FlakeEmptyReason>> | null;
+  /** How far P lies from the platform region and how far it may (coordinate units; null: not looked at). */
+  flakePopOff(): import('../compute/flake').FlakeResult['popOff'];
+  /** The scars whose arrows start in a region's piece (the start walked toward the end when it lies on a boundary), in their order. */
+  regionScarCandidates(id: string): string[];
   /** Above this mean edge length round P (mm) the flake's card warns that the mesh is sparse there. */
   meshWarnMm(): number;
   gmResult(): GmResult | null;
@@ -248,6 +266,8 @@ export interface AppApi {
   setEdgeMethod(method: import('../compute/edgeAngle').EdgeAngleMethod): void;
   /** A flake's retouch indices (null for a core, or before they are computed). */
   retouchResult(): import('../compute/retouchIndex').RetouchIndexResult | null;
+  /** The retouch mode's section or plan panel is to be shown: so set, and there are retouch regions or the panel was asked for. */
+  retouchPanelShown(which: 'section' | 'plan'): boolean;
   /** The current station of the retouch mode (null: no curve has stations). */
   retouchStationNow(): { curveId: string; station: number; position: number } | null;
   moveRetouchStation(curveId: string, k: number): void;

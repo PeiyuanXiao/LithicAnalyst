@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { convexHull } from '../src/compute/convexHull';
 import { POP_MESH_WARN_MM } from '../src/compute/bulb';
-import { ALL_FLAKE_MEASURES, emptyFlakeMeasures, FLAKE_PARAMETERS, flakeMeasures, FLAKE_MEASURES, meshSparseNearP, morphDimensions, morphTechAngle, type FlakeMeasure, type FlakeMeasures, type FlakeResult } from '../src/compute/flake';
+import { ALL_FLAKE_MEASURES, distanceToFaces, emptyFlakeMeasures, FLAKE_PARAMETERS, flakeMeasures, PLATFORM_REACH_EDGES, platformReach, FLAKE_MEASURES, meshSparseNearP, morphDimensions, morphTechAngle, type FlakeMeasure, type FlakeMeasures, type FlakeResult } from '../src/compute/flake';
 import { buildEdges } from '../src/compute/meshGeometry';
 import { crossSectionAt, lineNear, sectionByPlane } from '../src/compute/meshSection';
 import { regionPlane } from '../src/compute/planes';
@@ -665,6 +665,39 @@ describe('why a measure is empty', () => {
     const r = run({ P: [0, 5, 0] });
     for (const k of PLATFORM_KEYS.filter((x) => !['platform_area', 'platform_width_chord', 'platform_width_path'].includes(x))) expect(r.reasons[k], k).toBe('pop_off_platform');
     for (const k of ['platform_area', 'platform_width_chord', 'platform_width_path'] as const) expect(r.measures[k], k).not.toBeNull();
+  });
+
+  it('P off the platform (34e): how far (20: the platform\'s edge at the origin is nearest) and the tolerance, 1 mm with a unit, 5 mean edges without', () => {
+    const P: Vec3 = [0, 20, 0];
+    const withMm = run({ P }).popOff!;
+    expect(withMm.distance).toBeCloseTo(20, 9);
+    expect(withMm.reach).toBe(1);
+    expect(withMm.edges).toBeNull();
+    // in cm: the same 20 coordinate units, the tolerance 0.1 of them
+    const withCm = run({ P, unit: 'cm' }).popOff!;
+    expect(withCm.distance).toBeCloseTo(20, 9);
+    expect(withCm.reach).toBeCloseTo(0.1, 12);
+    const none = run({ P, unit: '' });
+    expect(none.reasons.platform_depth_chord).toBe('pop_off_platform');
+    expect(none.popOff!.distance).toBeCloseTo(20, 9);
+    expect(none.popOff!.edges).toBe(PLATFORM_REACH_EDGES);
+    expect(none.popOff!.reach).toBeCloseTo(PLATFORM_REACH_EDGES * meanEdge(flakeT1()), 12);
+    // P on the platform: no distance; no platform: not looked at
+    expect(run().popOff!.distance).toBeLessThan(1e-9);
+    expect(run({ platform: false }).popOff).toBeNull();
+  });
+
+  it('platformReach and distanceToFaces (34e): the rule the drag tip shares; a unit square, points beside and above it', () => {
+    expect(platformReach('mm', 0.3)).toEqual({ reach: 1, edges: null });
+    expect(platformReach('in', 0.3).reach).toBeCloseTo(1 / 25.4, 12);
+    expect(platformReach('', 0.3)).toEqual({ reach: PLATFORM_REACH_EDGES * 0.3, edges: PLATFORM_REACH_EDGES });
+    const pos = [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], idx = [0, 1, 2, 0, 2, 3];
+    expect(distanceToFaces(pos, idx, [0, 1], [2, 0.5, 0])).toBeCloseTo(1, 12);
+    expect(distanceToFaces(pos, idx, [0, 1], [0.5, 0.5, 3])).toBeCloseTo(3, 12);
+    expect(distanceToFaces(pos, idx, [0, 1], [2, 2, 0])).toBeCloseTo(Math.SQRT2, 12);
+    // one face only: the point over the other is as far as that face's edge
+    expect(distanceToFaces(pos, idx, [0], [0.1, 0.9, 0])).toBeCloseTo(0.8 / Math.SQRT2, 12);
+    expect(distanceToFaces(pos, idx, [], [0, 0, 0])).toBe(Infinity);
   });
 
   it('no axis: the technological dimensions, not the morphological ones', () => {

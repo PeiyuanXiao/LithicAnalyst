@@ -157,9 +157,9 @@ test('where the browser has no file dialogs, Save downloads, and says so the fir
   const first = await download(page, () => page.keyboard.press('ControlOrMeta+s'));
   expect(first.name).toBe('box.lithicanalyst.json');
   expect(annotatorIn(first.text)).toBe('A');
-  const note = page.locator('.toast').filter({ hasText: 'This browser can only download' });
+  const note = page.locator('.toast').filter({ hasText: 'this browser cannot save in place' });
   await expect(note).toHaveCount(1);
-  await expect(note).toContainText('Downloaded box.lithicanalyst.json');
+  await expect(note).toHaveText('Downloaded box.lithicanalyst.json (this browser cannot save in place)');
   await expect(dirty(page)).toHaveAttribute('data-dirty', 'false');
 
   await setAnnotator(page, 'B');

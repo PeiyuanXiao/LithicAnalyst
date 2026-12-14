@@ -716,6 +716,21 @@ export interface FlakeResult {
   ipaBand: IpaBand | null;
   /** The BSA's reference as fitted (stored with the results): its reach round P and the surface's noise over it (coordinate units); null: none. */
   bsaReference: { radius: number; noise: number } | null;
+  /**
+   * How far P lies from the platform region and how far it may (coordinate units): why `pop_off_platform`, for the screen; neither
+   * stored nor exported. `edges`: the tolerance is that many mean edge lengths (no unit stated), else `PLATFORM_REACH_MM`. Null: not
+   * looked at (no platform region, or the measures stopped before).
+   */
+  popOff: { distance: number; reach: number; edges: number | null } | null;
+}
+
+/**
+ * How far P may lie from the platform region (coordinate units): `PLATFORM_REACH_MM` when the unit is stated, else
+ * `PLATFORM_REACH_EDGES` mean edge lengths (`edges` says how many; null: the unit was used).
+ */
+export function platformReach(unit: string, meanEdge: number): { reach: number; edges: number | null } {
+  const mm = mmPerUnit(unit);
+  return mm !== null ? { reach: PLATFORM_REACH_MM / mm, edges: null } : { reach: PLATFORM_REACH_EDGES * meanEdge, edges: PLATFORM_REACH_EDGES };
 }
 
 /** How far a point lies from a set of triangles (Infinity: none). */
@@ -729,6 +744,10 @@ function* distanceToFacesSteps(positions: ArrayLike<number>, index: ArrayLike<nu
   }
   return best;
 }
+
+/** How far a point (in the positions' coordinates) lies from a set of triangles, at once (Infinity: none). */
+export const distanceToFaces = (positions: ArrayLike<number>, index: ArrayLike<number>, faces: ArrayLike<number>, q: Vec3): number =>
+  runSync(distanceToFacesSteps(positions, index, faces, q));
 
 /** Every measurement of a flake from its annotations. */
 export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
@@ -768,7 +787,7 @@ export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
   } else why('no_hull', ['morph_length', 'morph_width', 'morph_thickness']);
   if (!matrix || !P) {
     why(P ? 'frame_failed' : 'no_axis', AXIS_MEASURES);
-    return { measures: m, reasons, geometry, section: null, construction, ipaBand, bsaReference };
+    return { measures: m, reasons, geometry, section: null, construction, ipaBand, bsaReference, popOff: null };
   }
   const axes = frameAxes(matrix);
   const frame: FrameAxes = { ...axes, origin: toLocal(axes.origin) };
@@ -829,7 +848,8 @@ export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
   }
   const section = input.section !== undefined ? input.section : lineNear(sectionByPlane(positions, index, frame.origin, frame.x, input.candidates ?? null), localP);
   yield;
-  const done = (): FlakeResult => ({ measures: m, reasons, geometry, section, construction, ipaBand, bsaReference });
+  let popOff: FlakeResult['popOff'] = null;
+  const done = (): FlakeResult => ({ measures: m, reasons, geometry, section, construction, ipaBand, bsaReference, popOff });
   if (!platformFaces?.length) {
     why('no_platform', PLATFORM_MEASURES);
     return done();
@@ -846,8 +866,9 @@ export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
     construction.width = { ends: [ends[0], ends[1]], path: width ? width.points.map(toOriginal) : null };
   } else why('no_ends', ['platform_width_chord', 'platform_width_path']);
   // what is taken on the section: P must lie near the platform, and the section's platform stretch start near P (at S)
-  const reach = mm !== null ? PLATFORM_REACH_MM / mm : PLATFORM_REACH_EDGES * meanEdge;
+  const { reach, edges: reachEdges } = platformReach(unit, meanEdge);
   const off = yield* distanceToFacesSteps(positions, index, platformFaces, localP);
+  popOff = { distance: off, reach, edges: reachEdges };
   if (off > reach) {
     why('pop_off_platform', SECTION_MEASURES);
     return done();

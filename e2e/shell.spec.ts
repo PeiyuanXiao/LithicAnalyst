@@ -119,7 +119,7 @@ test('keeps the top bar on one line and the resolution buttons on one row at 102
   await expect(page.locator('#app-mode-annotate .mode-label')).toBeVisible();
   await page.locator('#app-mode-measure').hover();
   await expect(page.locator('.tip')).toContainText('Measure');
-  await expect(page.locator('.tip kbd')).toHaveText('M');
+  await expect(page.locator('.tip kbd')).toHaveText('Shift+M');
 
   await page.locator('#app-mode-present').click();
   const dpi = await page.evaluate(() =>

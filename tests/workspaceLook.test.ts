@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { addLandmark, addScarVector, setScarLabel } from '../src/core/actions';
 import { emptyProject, ProjectStore } from '../src/core/store';
 import { cubicBezier, EASE, EASE_POP } from '../src/render/easing';
-import { getTheme, THEME_SWITCH, toggleThemeFrom } from '../src/ui/theme';
+import { getTheme, THEME_SWITCH, themeMask, toggleThemeFrom } from '../src/ui/theme';
 
 // ---------------------------------------------------------------- the theme's circle (ui/theme.ts)
 
@@ -41,7 +41,7 @@ afterEach(() => {
 });
 
 describe('toggleThemeFrom', () => {
-  it('with view transitions and motion: switches inside one, and grows a circle from the button to the farthest corner', async () => {
+  it('with view transitions and motion: switches inside one, and grows a soft circle (a mask) from the button past the farthest corner', async () => {
     const page = fakePage({ transitions: true, reduced: false });
     toggleThemeFrom(buttonAt(900, 20));
     expect(page.doc.startViewTransition).toHaveBeenCalledTimes(1);
@@ -50,10 +50,29 @@ describe('toggleThemeFrom', () => {
     await Promise.resolve();
     expect(page.animate).toHaveBeenCalledTimes(1);
     const [frames, options] = page.animate.mock.calls[0];
-    // the farthest corner from (900, 20) is (0, 600)
-    const r = Math.hypot(900, 580);
-    expect(frames.clipPath).toEqual(['circle(0px at 900px 20px)', `circle(${r}px at 900px 20px)`]);
-    expect(options).toMatchObject({ duration: THEME_SWITCH.MS, easing: THEME_SWITCH.EASING, pseudoElement: '::view-transition-new(root)' });
+    // the farthest corner from (900, 20) is (0, 600); the mask's square ends 2 Rm wide, centred on the button
+    const Rm = Math.hypot(900, 580) / THEME_SWITCH.SOLID + 2;
+    expect(frames.maskSize).toEqual(['12px 12px', `${2 * Rm}px ${2 * Rm}px`]);
+    expect(frames.maskPosition).toEqual(['894px 14px', `${900 - Rm}px ${20 - Rm}px`]);
+    expect(frames.clipPath).toBeUndefined();
+    expect(options).toMatchObject({ duration: 300, easing: THEME_SWITCH.EASING, pseudoElement: '::view-transition-new(root)', fill: 'both' });
+  });
+
+  it('the mask at its end: the farthest corner lies inside its solid part, for a button in a corner and one in the middle', () => {
+    const solidAtEnd = (x: number, y: number, w: number, h: number) => {
+      const m = themeMask(x, y, w, h);
+      // closest-side of a 2 Rm square is Rm; solid to SOLID of it
+      const corners = [[0, 0], [w, 0], [0, h], [w, h]].map(([cx, cy]) => Math.hypot(cx - x, cy - y));
+      return { far: Math.max(...corners), solid: THEME_SWITCH.SOLID * m.Rm, R: m.R };
+    };
+    for (const [x, y] of [[1000, 0], [990, 12], [500, 300]]) {
+      const s = solidAtEnd(x, y, 1000, 600);
+      expect(s.R).toBeCloseTo(s.far, 9);
+      expect(s.far).toBeLessThan(s.solid);
+    }
+    // the corner button: R is the window's diagonal
+    expect(themeMask(1000, 0, 1000, 600).R).toBeCloseTo(Math.hypot(1000, 600), 9);
+    expect(themeMask(500, 300, 1000, 600).R).toBeCloseTo(Math.hypot(500, 300), 9);
   });
 
   it('pressed again while it runs: the first is skipped, and the second goes back', () => {

@@ -74,8 +74,15 @@ off the interaction path (after loading, in idle time or a worker), never per po
   the feature from `snapToFeature`, then the nearest vertex of its band, then goes uphill across it only.
 * `tools/surfaceSnap.ts` ties these to one loaded mesh: adjacency and curvature come from the
   `CurvatureService` at the shading scale (what you see is what snaps), closest points from the BVH.
-* `tools/drawCurveTool.ts` places points and shows the live stretch; `tools/selectTool.ts`
-  drags curve points and retraces the two neighbouring stretches. It drags landmarks as well: a platform end along the outline (`ToolContext.onPlatformOutline`),
+* `tools/drawCurveTool.ts` places points and shows the live stretch. A click is never dropped unsaid:
+  one made while another is placed (the snap getting ready) is queued and placed after it; one that misses
+  the model but lies by a curve (along the outline, say) takes that curve's point; one that misses both
+  says so (`toast.curveMissed`) when it was aimed at the model. `tools/selectTool.ts`
+  drags curve points and retraces the two neighbouring stretches. The technological axis's ends are taken
+  hold of without selecting it first (`ArrowLayer.axisHandleAt`; the press selects it); while its start is
+  dragged, `ToolContext.axisStartAt` has the app show by the cursor how far it lies from the platform region
+  (`distanceToFaces` on the faces the flake's measures last took, `platformReach`), in the warning colour past
+  the reach, with a platform region only. It drags landmarks as well: a platform end along the outline (`ToolContext.onPlatformOutline`),
   the others to what `landmarkTarget` in `tools/landmarkTool.ts` finds; not `pop`, which goes with the technological axis.
 * `render/curveLayer.ts` draws curves as screen-space lines (`Line2`) with a dark halo; the
   stretch a loop was completed with (`autoEdges` in `core/curveGeometry.ts`) is a second, dashed
@@ -205,8 +212,12 @@ Nothing else needs to know the type: flake-only code already stops at `isFlake`.
   (`--viewport-bg-top` → `--viewport-bg-bottom`), so it follows the theme without touching the
   renderer. Figures render into their own transparent targets and are unaffected. Both theme
   buttons call `toggleThemeFrom(button)`: in a view transition, `setTheme` in its update (the app's
-  listener draws a frame at once, `Viewer.renderNow`), then a `clip-path` circle on
-  `::view-transition-new(root)` from the button's middle to the farthest corner (`THEME_SWITCH`);
+  listener draws a frame at once, `Viewer.renderNow`), then a soft-edged circle: `styles.css` gives
+  `::view-transition-new(root)` a radial mask (`radial-gradient(closest-side, #000 60%, transparent 100%)`,
+  no repeat, with the `-webkit-` names too) and the script animates its `mask-size` from 2 × `START_PX`
+  to 2 × Rm, its `mask-position` keeping it centred on the button (`fill: 'both'`). Rm = R / `SOLID` + 2,
+  R the distance from the button's middle to the farthest corner, so at the end the solid middle covers
+  the window (`themeMask`). `THEME_SWITCH`: `MS` 300, `SOLID` 0.6, `START_PX` 6, the one easing.
   `::view-transition` lets the pointer through, a second press skips the first. Without view
   transitions, or with reduced motion, `setTheme` at once. No element has a `view-transition-name`.
 * **Icons**: `icon()` draws the 24-unit path icons of the top bar and sidebar; `icon20(markup)`
@@ -218,7 +229,25 @@ Nothing else needs to know the type: flake-only code already stops at `isFlake`.
   them instead of `title`, as do `iconButton` and `plusButton` (`ui/controls.ts`): a button whose
   icon says what it does shows no words; its name is in the tooltip and in `aria-label`. A tip is at
   most 320 px wide: a short text stays on its line, a long one (a status pill's why, an empty value's
-  reason) wraps inside it.
+  reason) wraps inside it. `warn` gives a tip the warning colour (`.tip-warn`); `tips.again(el)` shows an
+  element's tip anew after the pause while the pointer stays on it (a press hides it), which the undo and
+  redo buttons use: they are `aria-disabled`, not `disabled`, with nothing to undo or redo, so their tip
+  ("Nothing to undo") shows in every browser. A greyed choice says what it needs in its tip from the
+  same code that greys it (`App.shadingWhyNot`; `fieldLock` in `core/fields.ts` for the termination a
+  completeness without one locks to NA).
+* **Keys and focus** (`ui/boxes.ts`, wired in `App.wireKeyboard`): a key in a text box goes to
+  `Boxes.key` before any shortcut (Ctrl/Cmd+S excepted), and a composing key (IME) to nothing. A one-line
+  box (text or number) is selected whole when it takes the focus, by a click too (a mouse-up that would
+  collapse the selection selects it again); Enter (after the box's own handler) leaves it; Esc gives back
+  what it had when it took the focus, the data included, by `CommandHistory.revertTo` the state it was
+  then (the steps typed are undone and dropped from the redo stack, so no step is added), and leaves.
+  A notes box keeps Enter for a new line; Ctrl/Cmd+Enter or Esc leaves it. Boxes that stop the key
+  themselves (a custom type's) keep their own ways. A sidebar rebuild (`buildSidebar.refresh`) goes through
+  `keepFocus`, which gives the focus back to the box of the same id with its selection; `keepPresses`
+  sees a press whose control a rebuild took away before the button came up and clicks (or focuses) the
+  control of the same signature now under the pointer, so the first click after a change always counts.
+  Only a change of the selection scrolls the sidebar to it (`focusSelection`). The mode switches on
+  Shift+M; M alone does nothing.
 * **Hover** (select tool): `SelectTool` picks at most once a frame with the same pick as a click
   (arrows, curves, landmarks, measurements; BVH rays only) and tells each layer
   (`setHoverItem`) and the app (`ToolContext.hovered`, which shows "label · kind" after a pause).
@@ -385,6 +414,7 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
   one mesh each, sharing the scan's vertex buffer; it sits in the scene (not the annotation
   overlay), so figures can include the colours.
 * `App.curveChains` joins open curves to others they stop just short of (`joinOpenEndsSteps`), or the two sides would run together through the gap. An end of a boundary curve goes to another boundary curve when one is within reach, whatever lies nearer, or the upper layer would stay open; with none in reach it goes to what is, for the lower layer. Each chain keeps its links, and the lower layer takes them all, so it still holds all that the upper does.
+* **Open ends**: `joinOpenEndsSteps` returns `JoinedCurves`, the chains and, per open curve, its two ends (`CurveEnd`: joined, the distance to the nearest curve it is judged against and which; null for a closed curve). An end is judged against the boundary curves when the curve goes to them (a boundary curve, a flake's retouch curve) and there are any, else against every curve; it is joined when it lies on that curve or was linked to it within `JOIN_REACH_EDGES` mean edges. `App.updatePartition` keeps them by curve id (`curveEndsOf`, view state, never in the file) for `App.curveEnds`, which the curve's details read: a back ridge that parts off no back says per end how far the nearest boundary curve is, the reach and whether it joined (`backWhy`), in the declared unit or coordinate units. In the annotate mode `CurveLayer.setEnds` draws each open curve's ends (`EndRings`: points the anchors' size in the curve's colour, filled joined, hollow not; hidden curves and ends behind the model are left out).
 * **Two layers**: the type says the layer (`isUpperRegion`). `App.updatePartition` cuts twice: the lower layer along all the curves' mesh edges,
   the upper along those of the boundary curves (`isBoundaryCurve`, by the specimen's type), kept while they do not change. Since one set of edges holds
   the other, each lower piece lies in one upper piece (`overPiecesSteps`), so a lower region has one parent. `App.seedComponent` and
@@ -410,6 +440,16 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
   (`regionSourceOf`); the grid needs no regions, so its points do not change with a back.
 * `addRegion` / `setRegionType` create a scar without a direction in the same undo step when a
   scar region has no arrow, and remove it again when it is no longer used (`CompoundCommand`).
+  Which arrow a new scar region takes (`App.scarsStartingIn`, `scarCandidates` in `compute/regions.ts`): those
+  whose arrow starts in its piece (`startPiece`); a start whose nearest vertex lies on a curve that divides the
+  lower layer (`App.lowerBarrier`) is in no piece, as on a core's edge, and is walked toward the arrow's end, at
+  most `START_WALK_SHARE` of the arrow and `START_WALK_EDGES` mean edges, to the first piece. One candidate not
+  yet linked: that one; none or more: a scar without a direction (the user says which). The region's scar list
+  has its piece's candidates first, a line, then the rest (`App.regionScarCandidates`); the arrow list tags a
+  scar without a direction. `setRegionScar` drops the scar the region made only when no other region, relation
+  or sequence has it. A click on a core's whole face (the lower piece is the upper piece, the edge has cut the
+  surface, no region there) makes a flaking surface with no scar. The region type list sets the upper types
+  apart with a thin line before and after (`.opt-sep`).
 * **Notes**: regions, fixed landmarks and working edges have a `note` (`setRegionNote`, `setLandmarkNote`, `setWorkingEdgeNote`;
   typing merges into one step by a merge key, as scars' and curves' notes do: `UpdateRegionCommand`, `SetLandmarksCommand`,
   `SetWorkingEdgesCommand`). A generic specimen's arrows show the note field alone. `landmarks.csv` takes the fixed landmarks' notes by
@@ -489,7 +529,8 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
   share of the way to the projected curve) for drawing. `coreConfiguration` picks the model; the
   derived results, the batch (with the project's stored symmetry results; no box needed) and the app all use
   it. The picked face is a `ConfigPick` (a face of the box or a cone); a pick of the other model is
-  let go. `App.configStatus` says why the bicone shows nothing (the references still being computed, an
+  let go. The reference the bicone stands on is tagged "Bicone" in the symmetry list and its details
+  (`#symmetry-bicone`). `App.configStatus` says why the bicone shows nothing (the references still being computed, an
   open mesh, a curve that parts nothing). Choosing the bicone from the panel needs no visit to the symmetry card:
   `soleEdgeCurve` names the curve when it goes without saying, else the panel asks (`edgeCurves`);
   `App.useEdgeCurve` applies `useBiconeCurve` (the curve's reference, found or made, and the model in one `CompoundCommand`), with
@@ -594,7 +635,7 @@ What each needs (32b), so that one failing does not take the others with it:
 | PSIA | P and two platform ends |
 | platform area | the platform region |
 | platform width (chord, path) | the platform region and two ends |
-| platform depth, EPA, bulb angle, IPA | the section: P within the reach (`PLATFORM_REACH_MM`, or `PLATFORM_REACH_EDGES` mean edges without a unit) of the platform region (`distanceToFacesSteps`), else `pop_off_platform`; and the section's platform stretch starting within the reach of P (at S₀), else `section_misses_platform`. IPA also the ventral region |
+| platform depth, EPA, bulb angle, IPA | the section: P within the reach (`platformReach`: `PLATFORM_REACH_MM`, or `PLATFORM_REACH_EDGES` mean edges without a unit) of the platform region (`distanceToFacesSteps`), else `pop_off_platform` (`FlakeResult.popOff`: the distance and the reach, for the empty values' tips, neither stored nor exported); and the section's platform stretch starting within the reach of P (at S₀), else `section_misses_platform`. IPA also the ventral region |
 | BSA, VI | the ventral region near P, a unit, and a bulb (found, above the noise, closed at the sides) |
 | mesh edge at P | P and a unit |
 
@@ -701,7 +742,7 @@ after the usual delay, its stations on the model (hint `edgemean:<curve>|<edge>|
 
 ## The retouch mode
 
-`App.retouching` is the mode on a flake with a model. Annotating stays in the annotate mode; here one tool, `tools/stationTool.ts`, always on with no button or key, moves the current station (`App.retouchStation`: a curve and a station number, view state, never in the file), which goes by itself to the largest missing area until the user moves it (`stationAuto`). `App.syncStation` runs at most once a frame (`queueStation`) and tells everything that shows the station: the section's line and the mark on the model, the section panel, the plan's mark (moved, not drawn again), the chart's line (`sidebar.refresh('station')`). A station with no layer keeps no section, so its section is cut when asked for (`sectionAtStation`, one cached).
+`App.retouching` is the mode on a flake with a model. With no retouch region the indices' card is one line (the indices are 0, and exported so) and the section and plan panels open only when turned on by hand (`App.retouchPanelShown`, `retouchPanelAsked`). Annotating stays in the annotate mode; here one tool, `tools/stationTool.ts`, always on with no button or key, moves the current station (`App.retouchStation`: a curve and a station number, view state, never in the file), which goes by itself to the largest missing area until the user moves it (`stationAuto`). `App.syncStation` runs at most once a frame (`queueStation`) and tells everything that shows the station: the section's line and the mark on the model, the section panel, the plan's mark (moved, not drawn again), the chart's line (`sidebar.refresh('station')`). A station with no layer keeps no section, so its section is cut when asked for (`sectionAtStation`, one cached).
 
 * **One drawing** (`render/retouchDrawing.ts`, no DOM): `sectionModel` lays a station's section out on the page's plane; `sectionDrawing` and `planDrawing` turn that and the plan into a list of primitives in a palette. The panels (`ui/retouchPanels.ts`) write them as SVG in `SCREEN_PALETTE` (the shell's variables, so the theme follows); an export takes the same primitives in `PRINT_PALETTE` to scale (`svgFile`, in mm), and `drawingPng` rasterises that SVG, or calls `drawPrims` on a canvas where the browser will not hand back one an SVG was drawn on.
 * **The plan** (`compute/retouchPlan.ts`, pure): `planShape` from the outline's cells; `planRegionsSteps` projects the borders of the retouch regions, not their triangles, so the drawing stays small on any scan. `segmentLinesSteps` gives the same lines on the model as level lines of a field over the vertices (`isoLines`), kept while the frame stays. `penetrationAt` runs on across the rows, so the line between the zones is one level line and closes by itself: on the model over the vertices, on the plan over a grid of the outline's cells (`levelRings`). `drawnOutline` closes notches of three cells or less for drawing only: a cell holds the furthest vertex that falls into it, so with rim vertices further apart than the cells the raw outline is a saw. The indices use the raw cells.
@@ -801,6 +842,9 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   files in `LithicAnalyst/projects/` and, from earlier versions, any `.json` next to the models.
   `specimenIds` names the models (file name; path where names are shared), `timeStamp` /
   `freshFolder` name export folders that never overwrite one.
+* The folder's card starts with "New models" (`#workspace-new-type`): the type a model without a
+  project starts as, the `specimenType` preference that the start page's cards and the specimen panel
+  also write (`App.setNewSpecimenType`); the list's type filter (`#workspace-type`) stays apart below it.
 * The app's files go into `LithicAnalyst/`: the open model's project is written to
   `projects/<model path>.lithicanalyst.json` (debounced like the autosave, and at once on Save: see
   "Saving the project"); when a model opens,
@@ -846,7 +890,9 @@ stored coordinates never do, and each import is recorded in the project (`Projec
 * Each observer's arrows, curves and landmarks are drawn by its own `ArrowLayer`, `CurveLayer`
   and `LandmarkLayer` (`fixedColor`; labels only for the open project); the open project's
   normal layers step aside meanwhile.
-* The sidebar groups the long table by object and observer pair. A click on a row of arrows,
+* The sidebar groups the long table by object and observer pair. The paired scar regions' rows are named
+  "Scar regions"; a κ with no value (one category throughout) shows "—" and says why, one near 0
+  (`KAPPA_NEAR_ZERO`) gives the agreement rate in its tip. A click on a row of arrows,
   curves, landmarks or semilandmarks calls `App.focusAgreement`, which finds the pair (or point)
   with the largest value of that metric and draws it selected in both observers' layers.
 * Only what the observers annotated is compared (34d): arrows, scar attributes, relations, curves,
@@ -1062,7 +1108,7 @@ prefix, or by a prefix passed as a literal), and one English text said two ways 
 
 Who made the program, where to ask, how to cite it and its licence are written in one place: `package.json` (`author` with `name`, `email` and `url`, the contact; `contributors`; `repository`; `bugs`; `homepage`), the authors in `CITATION.cff` and the copyright line of `LICENSE`. `vite.config.ts` reads them into `__APP_ABOUT__` (`author`, the top-level authors of `CITATION.cff` joined with commas (`cffAuthors`); `email`, `repository` without `git+` and `.git`, `license`, `copyright`, `year`, the build's year, and `doi`), declared in `src/env.d.ts`. From there:
 
-* **Help.** The "?" button (`App.showHelp`) opens one dialog with a segmented control (`#help-tab-about`, `#help-tab-shortcuts`) over two pages: `aboutPanel()` in `ui/about.ts` (`#help-about`) and the shortcut columns (`#help-cols`). The page last looked at is `App.helpTab` (view state, about at first); the ? key opens the shortcuts. The about page is labels and links only: author, source, requests and issues (`ISSUES_URL`, mailto), the reference with a copy button (plain text through the clipboard; without one the reference is selected), the licence (`LICENSE_URL`) and the third-party libraries (`THIRD_PARTY`). Links open in a new tab.
+* **Help.** The "?" button (`App.showHelp`) opens one dialog with a segmented control (`#help-tab-about`, `#help-tab-shortcuts`) over two pages: `aboutPanel()` in `ui/about.ts` (`#help-about`) and the shortcut columns (`#help-cols`). The page last looked at is `App.helpTab` (view state, the shortcuts at first); the ? key opens the shortcuts. The about page is labels and links only: author, source, requests and issues (`ISSUES_URL`, mailto), the reference with a copy button (plain text through the clipboard; without one the reference is selected), the licence (`LICENSE_URL`) and the third-party libraries (`THIRD_PARTY`). Links open in a new tab.
 * **The reference.** `core/citation.ts` writes it in APA 7 for software from the authors, the year, the version and the address (`apaCitationParts` gives the title apart, for italics). The authors are those of the `preferred-citation` in `CITATION.cff` (`cffCitationAuthors`, read by `vite.config.ts` into `citationAuthors`), so the reference can give initials apart from the display name: "Xiao, P. Y." for Peiyuan Xiao. GitHub's "Cite this repository" reads the same entry. Its DOI (`cffCitationDoi`: the `preferred-citation`'s, else the top-level one), read into `doi`, is Zenodo's concept DOI, which stands for all versions; with one the reference ends "Zenodo. https://doi.org/…" in place of "GitHub." and the repository's address. A preprint or paper later goes into the `preferred-citation` as well.
 * **The start page.** `#start-credit` (`creditLine()`) sits under the version, right-aligned and out of the flow (`.start-title` is its containing block), so the page's layout is unchanged.
 * **The file.** The `credit()` plugin in `vite.config.ts` puts a comment on the line after the doctype (`<!-- LithicAnalyst <version> · © <copyright> · MIT License · <repository> -->`), the third-party notices after it (`<!-- Third-party software notices … -->`: for each package in `THIRD_PARTY`, its name, version and `LICENSE` in full, read from `node_modules` at build time; three.js keeps its own `@license` comment in the script) and an author meta in the head; `scripts/make-artifact.mjs` keeps all three in `dist/artifact.html` (and stops if the notices are missing), and `npm run pages` leaves them as they are.

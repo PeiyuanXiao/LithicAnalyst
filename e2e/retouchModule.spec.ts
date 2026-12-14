@@ -41,14 +41,14 @@ test('the mode is a flake\'s: it shows, and goes, with the type', async ({ page 
   const order: string[] = [];
   for (let i = 0; i < 4; i++) {
     order.push(await page.evaluate(() => window.lithicanalyst.mode()));
-    await page.keyboard.press('m');
+    await page.keyboard.press('Shift+M');
   }
   expect(order).toEqual(['annotate', 'measure', 'present', 'compare']);
   await expect.poll(() => page.evaluate(() => window.lithicanalyst.mode())).toBe('annotate');
   await setType(page, 'flake');
   await expect(button).toBeVisible();
-  await page.keyboard.press('m');
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
+  await page.keyboard.press('Shift+M');
   await expect.poll(() => page.evaluate(() => window.lithicanalyst.mode())).toBe('retouch');
   // its one tool, always on, with no button or key of its own
   await expect(page.locator('#retouch-tool-station')).toHaveCount(0);

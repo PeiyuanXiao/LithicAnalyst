@@ -40,7 +40,7 @@ test('places, names, orders and moves landmarks; semilandmarks follow; exports a
 
   // name it; drag it to the top of the list; undo, redo
   await page.locator('#landmark-name').fill('apex');
-  await page.keyboard.press('Escape');
+  await page.keyboard.press('Enter');
   await page.locator('#landmark-list .landmark-row', { hasText: 'apex' }).dragTo(page.locator('#landmark-list .landmark-row', { hasText: 'LM1' }));
   await expect.poll(() => names(page)).toEqual(['apex', 'LM1', 'LM2']);
   await page.keyboard.press('ControlOrMeta+z');
@@ -115,8 +115,8 @@ test('places, names, orders and moves landmarks; semilandmarks follow; exports a
   expect(sliders.text).toBe('before,slider,after\n2,4,5\n4,5,6\n5,6,7\n6,7,3\n');
 
   // figure: landmarks drawn as dots in the view from the top
-  await page.keyboard.press('m');
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
+  await page.keyboard.press('Shift+M');
   await expect(page.locator('#fig-landmarks')).toBeChecked();
   const fig = await page.evaluate(() => window.lithicanalyst.figure('svg'));
   const front = /<g id="view-front"[\s\S]*?<\/g>\n<\/g>/.exec(fig!.data)?.[0] ?? '';

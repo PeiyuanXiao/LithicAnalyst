@@ -77,6 +77,6 @@ export function onT1() {
     faceAt,
     chain: (pts: Vec3[], closed: boolean) => polylineEdges(pts, closed, nearestVertex, edges, path),
     pieces: (barrier: number[]) => runSync(regionsSteps(pos, idx, edges, barrier)),
-    join: (chains: number[][], open: boolean[], boundary?: boolean[]) => runSync(joinOpenEndsSteps(chains, open, pos, 4 * meanEdge, path, boundary)),
+    join: (chains: number[][], open: boolean[], boundary?: boolean[]) => runSync(joinOpenEndsSteps(chains, open, pos, 4 * meanEdge, path, boundary)).chains,
   };
 }

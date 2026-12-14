@@ -48,8 +48,27 @@ export function onThemeChange(fn: (t: Theme) => void): () => void {
   return () => listeners.delete(fn);
 }
 
-/** The circle that brings the other theme in: its length and easing. */
-export const THEME_SWITCH = { MS: 480, EASING: 'cubic-bezier(.2,.7,.2,1)' } as const;
+/**
+ * The soft circle that brings the other theme in: its length and easing; the share of its radius that is solid (the mask's
+ * radial gradient fades out beyond it); and its radius at the start (px).
+ */
+export const THEME_SWITCH = { MS: 300, EASING: 'cubic-bezier(.2,.7,.2,1)', SOLID: 0.6, START_PX: 6 } as const;
+
+/**
+ * The mask's square at the start and at the end, centred on (x, y) in a window `w` × `h`: from `START_PX` to `Rm` = R / SOLID + 2,
+ * R the distance to the farthest corner, so that at the end the solid middle covers the whole window.
+ */
+export function themeMask(x: number, y: number, w: number, h: number): { R: number; Rm: number; size: [string, string]; position: [string, string] } {
+  const R = Math.hypot(Math.max(x, w - x), Math.max(y, h - y));
+  const Rm = R / THEME_SWITCH.SOLID + 2;
+  const r0 = THEME_SWITCH.START_PX;
+  return {
+    R,
+    Rm,
+    size: [`${2 * r0}px ${2 * r0}px`, `${2 * Rm}px ${2 * Rm}px`],
+    position: [`${x - r0}px ${y - r0}px`, `${x - Rm}px ${y - Rm}px`],
+  };
+}
 
 interface ViewTransitionLike {
   ready: Promise<void>;
@@ -65,9 +84,9 @@ let running: { transition: ViewTransitionLike; to: Theme } | null = null;
 const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
- * The other theme, coming in as a circle that grows from the middle of `button` until it covers the window
- * (a view transition). Without view transitions, or with reduced motion, it changes at once. A second press
- * while the circle grows ends that one where it is going and starts again from the new state.
+ * The other theme, coming in as a soft-edged circle (a radial mask, see styles.css) that grows from the middle of `button`
+ * until it covers the window (a view transition). Without view transitions, or with reduced motion, it changes at once.
+ * A second press while the circle grows ends that one where it is going and starts again from the new state.
  */
 export function toggleThemeFrom(button: Element | null): void {
   const doc = document as DocumentWithTransitions;
@@ -83,8 +102,7 @@ export function toggleThemeFrom(button: Element | null): void {
   const r = button?.getBoundingClientRect();
   const x = r ? r.left + r.width / 2 : w / 2;
   const y = r ? r.top + r.height / 2 : 0;
-  // as far as the farthest corner of the window
-  const radius = Math.hypot(Math.max(x, w - x), Math.max(y, hgt - y));
+  const mask = themeMask(x, y, w, hgt);
   const transition = doc.startViewTransition(() => {
     // (a press while it waited has moved on: this update still runs, to the theme it was for)
     setTheme(next);
@@ -94,8 +112,8 @@ export function toggleThemeFrom(button: Element | null): void {
   transition.ready
     .then(() => {
       doc.documentElement.animate(
-        { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
-        { duration: THEME_SWITCH.MS, easing: THEME_SWITCH.EASING, pseudoElement: '::view-transition-new(root)' },
+        { maskSize: mask.size, maskPosition: mask.position, WebkitMaskSize: mask.size, WebkitMaskPosition: mask.position } as PropertyIndexedKeyframes,
+        { duration: THEME_SWITCH.MS, easing: THEME_SWITCH.EASING, pseudoElement: '::view-transition-new(root)', fill: 'both' },
       );
     })
     .catch(() => {

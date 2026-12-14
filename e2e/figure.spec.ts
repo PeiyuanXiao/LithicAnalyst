@@ -42,8 +42,8 @@ test.beforeEach(async ({ page }) => {
   await nextFrames(page);
   await page.keyboard.press('a');
   await dragArrow(page, boxPoint(-15, -5, 5), boxPoint(-2, 4, 5));
-  await page.keyboard.press('m');
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
+  await page.keyboard.press('Shift+M');
   await page.evaluate(() => window.lithicanalyst.view([0, 0, 1], [0, 1, 0]));
   await page.locator('#frame-from-view').click();
 });

@@ -145,7 +145,7 @@ export function* projectLayersSteps(st: RegionInput, mesh: RegionMesh): Steps<Re
   const chainsOf = function* (curves: readonly Curve[]): Steps<number[][]> {
     const chains: number[][] = [];
     for (const c of curves) chains.push(yield* polylineEdgesSteps(c.points, c.closed, nearestVertex, edges, path));
-    return yield* joinOpenEndsSteps(chains, curves.map((c) => !c.closed), pos, JOIN_REACH_EDGES * meanEdge, path, curves.map((c) => isBoundaryCurve(c.attributes.type, type)), curves.map((c) => isBoundaryCurve(c.attributes.type, type) || (type === 'flake' && c.attributes.type === 'retouch')));
+    return (yield* joinOpenEndsSteps(chains, curves.map((c) => !c.closed), pos, JOIN_REACH_EDGES * meanEdge, path, curves.map((c) => isBoundaryCurve(c.attributes.type, type)), curves.map((c) => isBoundaryCurve(c.attributes.type, type) || (type === 'flake' && c.attributes.type === 'retouch')))).chains;
   };
   const chains = yield* chainsOf(st.curves);
   const cuts = layerCurves(st.curves.map((c, i) => ({ attributes: c.attributes, chain: chains[i] })), type);

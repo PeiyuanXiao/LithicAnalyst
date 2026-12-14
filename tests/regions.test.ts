@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { buildAdjacency } from '../src/compute/curvature';
 import { buildEdges, surfaceArea } from '../src/compute/meshGeometry';
-import { polylineEdges, regionsSteps, resolveRegions } from '../src/compute/regions';
+import { polylineEdges, regionsSteps, resolveRegions, scarCandidates, startPiece } from '../src/compute/regions';
 import { runSync } from '../src/compute/steps';
 import { PathSearch } from '../src/compute/surfacePath';
-import { addRegion, addScarVector, deleteRegion, setRegionType } from '../src/core/actions';
+import { addRegion, addScarVector, deleteRegion, setRegionScar, setRegionType, setRelation } from '../src/core/actions';
 import { parseProjectFile, serializeProject } from '../src/core/schema';
 import { ProjectStore } from '../src/core/store';
 import type { Vec3 } from '../src/core/types';
@@ -104,5 +104,59 @@ describe('regions bounded by curves', () => {
 
     expect(regionsCsv(s.state, results, { excelBom: false })).toBe('specimen_id,region_id,type,scar_id,area,unit,parent_region,retouch_layer,note\n,R1,scar,S1,12,mm,,,\n,R2,cortex,,12,mm,,,\n');
     expect(measurementsCsv(s.state, null, { excelBom: false }, totals).split('\n')[1].endsWith(',12,12,0,0,0.5,,,')).toBe(true);
+  });
+});
+
+describe('the scar a region links to (34e)', () => {
+  // a plane cut by a boundary band |x| < 0.5 (a core's edge): piece 0 on its left, piece 1 on its right; mean edge 0.25
+  const pieceAt = (p: Vec3) => (p[0] <= -0.5 ? 0 : p[0] >= 0.5 ? 1 : -1);
+  const edge = 0.25;
+
+  it('an arrow starting in a piece: that piece', () => {
+    expect(startPiece([2, 0, 0], [8, 0, 0], edge, pieceAt)).toBe(1);
+    expect(startPiece([-2, 0, 0], [-8, 0, 0], edge, pieceAt)).toBe(0);
+  });
+
+  it('an arrow starting on the boundary: the piece it points into, walked at most 10 % of it and 4 mean edges', () => {
+    expect(startPiece([0, 0, 0], [10, 0, 0], edge, pieceAt)).toBe(1);
+    expect(startPiece([0, 0, 0], [-10, 0, 0], edge, pieceAt)).toBe(0);
+    // 10 % of 3 is 0.3: short of the piece
+    expect(startPiece([0, 0, 0], [3, 0, 0], edge, pieceAt)).toBe(-1);
+    // 4 mean edges of 0.1 is 0.4: short of it however long the arrow
+    expect(startPiece([0, 0, 0], [100, 0, 0], 0.1, pieceAt)).toBe(-1);
+    // along the boundary: nowhere
+    expect(startPiece([0, 0, 0], [0, 10, 0], edge, pieceAt)).toBe(-1);
+  });
+
+  it('one candidate is linked; two are not (the user says which); one of two already taken leaves the other', () => {
+    const a = { id: 'a', vector: { start: [0, 0, 0] as Vec3, end: [10, 0, 0] as Vec3 } };
+    const b = { id: 'b', vector: { start: [3, 0, 0] as Vec3, end: [9, 1, 0] as Vec3 } };
+    const c = { id: 'c', vector: { start: [0, 0, 0] as Vec3, end: [-10, 0, 0] as Vec3 } };
+    const none = { id: 'n', vector: null };
+    expect(scarCandidates([a, c, none], 1, edge, pieceAt)).toEqual({ ids: ['a'], sole: 'a' });
+    expect(scarCandidates([a, b, c], 1, edge, pieceAt)).toEqual({ ids: ['a', 'b'], sole: null });
+    expect(scarCandidates([a, b, c], 1, edge, pieceAt, new Set(['b']))).toEqual({ ids: ['a', 'b'], sole: 'a' });
+    expect(scarCandidates([a, b, c], 0, edge, pieceAt).sole).toBe('c');
+    expect(scarCandidates([a, b, c], -1, edge, pieceAt)).toEqual({ ids: [], sole: null });
+  });
+
+  it('linked to another scar: the scar the region made goes in the same step, unless a relation or a sequence uses it', () => {
+    const arrow = (x: number) => ({ start: [x, 0, 1] as Vec3, end: [x + 0.5, 0, 1] as Vec3, startNormal: [0, 0, 1] as Vec3, endNormal: [0, 0, 1] as Vec3 });
+    const s = new ProjectStore();
+    const other = addScarVector(s, arrow(0));
+    const r = addRegion(s, [0, 0, 1], 'scar', null);
+    const made = r.scarId!;
+    expect(s.scar(made)?.vector).toBeNull();
+    setRegionScar(s, r.id, other.id);
+    expect(s.scar(made)).toBeUndefined();
+    expect(s.region(r.id)?.scarId).toBe(other.id);
+    s.history.undo();
+    expect(s.scar(made)).toBeDefined();
+    expect(s.region(r.id)?.scarId).toBe(made);
+    // in a relation: it stays
+    setRelation(s, made, other.id, 'a_cuts_b');
+    setRegionScar(s, r.id, other.id);
+    expect(s.scar(made)).toBeDefined();
+    expect(s.region(r.id)?.scarId).toBe(other.id);
   });
 });

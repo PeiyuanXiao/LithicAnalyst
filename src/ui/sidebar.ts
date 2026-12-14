@@ -57,7 +57,7 @@ import {
 import { curveLength } from '../core/curveGeometry';
 import { measuredLine } from '../compute/measuredLine';
 import { planeMethodsOf } from '../compute/planes';
-import { BACK_RIDGE, BICONE_ROLES, CONFIG_MODELS, CONFIG_ROLES, CURVE_FIELDS, customValue, fieldLocked, hasEdgeAngles, isCustomValue, isUpperRegion, measuresEdgeAngle, offeredOptions, optionKey, PLATFORM_OUTLINE, POLARITIES, REGION_FIELDS, RETOUCH_LAYERS, UPPER_REGION_TYPES, SCAR_FIELDS, SPECIMEN_TYPES, type BiconeRole, type ConfigFace, type ConfigModel, type ConfigRole, type FieldDef, type Polarity, type SpecimenType } from '../core/fields';
+import { BACK_RIDGE, BICONE_ROLES, CONFIG_MODELS, CONFIG_ROLES, CURVE_FIELDS, customValue, fieldLock, hasEdgeAngles, isCustomValue, isUpperRegion, measuresEdgeAngle, offeredOptions, optionKey, PLATFORM_OUTLINE, POLARITIES, REGION_FIELDS, RETOUCH_LAYERS, UPPER_REGION_TYPES, SCAR_FIELDS, SPECIMEN_TYPES, type BiconeRole, type ConfigFace, type ConfigModel, type ConfigRole, type FieldDef, type Polarity, type SpecimenType } from '../core/fields';
 import { biconeRefOf, edgeCurves, isBicone, soleEdgeCurve, type BiconeResult } from '../compute/bicone';
 import type { SymmetryReason, SymmetryValues } from '../compute/symmetry';
 import { EDGE_ANGLE_DISTANCES_MM, EDGE_ANGLE_METHODS, type EdgeAngleMean, type EdgeAngleMethod, type EdgeAngleResult } from '../compute/edgeAngle';
@@ -96,6 +96,7 @@ import { t, tl } from './i18n';
 import { lightBall } from './lightBall';
 import { reducedMotion } from './motion';
 import { tip, tips } from './tooltip';
+import { keepFocus } from './boxes';
 
 
 /** The trash can, in the danger colour. */
@@ -211,6 +212,20 @@ function noteRow(id: string, value: string, onInput: (v: string) => void): { el:
 // ---------------------------------------------------------------- arrows
 
 /** An enum value as shown: its option's label, the user's own text, or — when not filled in. */
+/** A small tag in a list row, with a tooltip. */
+function rowTag(label: string, why: string, cls = ''): HTMLElement {
+  const el = h('span', { class: `tag tag-inline${cls ? ` ${cls}` : ''}` }, label);
+  tip(el, why);
+  return el;
+}
+
+/** A symmetry reference the configuration panel's bicone stands on (made by it, or chosen there). */
+const fromBicone = (api: AppApi, id: string): boolean => api.store.state.specimen.type === 'core' && api.store.state.configuration.biconeRef === id;
+const biconeTag = (): HTMLElement => rowTag(t('symmetry.bicone'), t('symmetry.bicone.why'), 'tag-bicone');
+
+/** A scar without a direction: made by a region. */
+const noDirectionTag = (): HTMLElement => rowTag(t('arrows.noDirection'), t('arrows.noDirection.why'), 'tag-no-direction');
+
 function fieldText(f: FieldDef, v: AttributeValue | undefined): string {
   const opt = f.options?.find((o) => o.value === v);
   return opt ? tl(opt.label) : isCustomValue(f, v) ? v : MISSING;
@@ -288,7 +303,7 @@ function arrowsSection(api: AppApi): Section {
         },
         h('span', { class: 'chip', style: `--chip:${color}` }),
         h('span', { class: 'arrow-id mono' }, a.label, toCheck.has(a.id) ? h('span', { class: 'check-dot', role: 'img', title: t('arrows.toCheck'), 'aria-label': t('arrows.toCheck') }) : null),
-        h('span', { class: 'arrow-meta' }, generic ? '' : listSummary(a.attributes)),
+        h('span', { class: 'arrow-meta' }, a.vector ? null : noDirectionTag(), generic ? '' : listSummary(a.attributes)),
         ...valueCells(a.vector ? quantity('length', vectorLength(a.vector), unit) : [MISSING, '']),
         rowEye(api, a.id, a.label),
       );
@@ -310,10 +325,15 @@ function arrowsSection(api: AppApi): Section {
         return k === undefined ? undefined : `${f.shiftNumberKeys ? '⇧' : ''}${k}`;
       };
       const ctl = optionList(id, tl(f.label), f.options.map((o, i) => ({ value: o.value, label: tl(o.label), key: key(i) })), String(current), onPick);
+      // a greyed option says what greys it (the same lock that does)
+      let lockedBy = '';
+      for (const b of ctl.el.querySelectorAll<HTMLButtonElement>('button')) tips.attach(b, () => (b.disabled && lockedBy ? { label: lockedBy } : null));
       const set = (x: Scar) => {
         ctl.set(String(x.attributes[f.key]));
-        const locked = fieldLocked(x.attributes, f.key);
-        ctl.enable((v) => !locked || v === 'na');
+        const lock = fieldLock(x.attributes, f.key);
+        const by = lock ? SCAR_FIELDS.find((g) => g.key === lock.key) : undefined;
+        lockedBy = lock && by ? t('field.lockedNa', { field: tl(by.label), value: fieldText(by, lock.value), what: tl(f.label) }) : '';
+        ctl.enable((v) => !lock || v === 'na');
       };
       set(a);
       return { el: h('div', { class: 'field', 'data-field': f.key }, ctl.el), set };
@@ -399,6 +419,35 @@ function arrowsSection(api: AppApi): Section {
 }
 
 // ---------------------------------------------------------------- curves
+
+/** Why a back ridge parts no back: each end, how far the nearest boundary curve lies, how near it must come, and whether it is joined; or that both are, and no face parted. */
+/**
+ * How far P lies from the platform region and how far it may: "P 0.74 mm from the platform region, tolerance 1.00 mm"; without a
+ * unit the tolerance says how many mean edges it is.
+ */
+export function popOffText(distance: number, reach: number, edges: number | null, unit: string): string {
+  const u = quantityUnit('length', unit);
+  const len = (v: number) => `${fmtQuantity('length', v)}${u ? ` ${u}` : ''}`;
+  return edges === null ? t('flake.popOff', { d: len(distance), reach: len(reach) }) : t('flake.popOffEdges', { d: len(distance), n: String(edges), reach: len(reach) });
+}
+
+function backWhy(api: AppApi, curveId: string): { label: string; lines?: string[] } | null {
+  const info = api.curveEnds(curveId);
+  if (!info) return null;
+  const st = api.store.state;
+  if (info.ends.every((e) => e.joined)) return { label: t('curves.backBothJoined') };
+  const u = quantityUnit('length', st.specimen.unit) || t('unit.coordUnits');
+  const len = (v: number) => `${fmtQuantity('length', v)} ${u}`;
+  const lines = info.ends.map((e, i) => {
+    const to = st.curves.find((x) => x.id === e.to);
+    return t(i === 0 ? 'curves.endStart' : 'curves.endEnd', {
+      what: e.distance === null || !to ? t('curves.endNone') : t('curves.endFrom', { curve: fieldText(CURVE_FIELDS[0], to.attributes.type), d: len(e.distance) }),
+      reach: len(info.reach),
+      state: t(e.joined ? 'curves.endJoined' : 'curves.endOpen'),
+    });
+  });
+  return { label: t('curves.noBack'), lines };
+}
 
 function curvesSection(api: AppApi): Section {
   const badge = h('span', { class: 'badge mono' }, '0');
@@ -524,7 +573,11 @@ function curvesSection(api: AppApi): Section {
     // the platform outline must be closed before it means anything
     if (c.attributes.type === PLATFORM_OUTLINE && !c.closed) refs.meta.append(h('dt', {}), h('dd', { class: 'text', id: 'curve-outline-open' }, h('span', { class: 'pill pill-warn' }, t('curves.notClosed'))));
     // a back ridge that parts no back from the dorsal face (its ends not on the edge or the outline)
-    if (c.attributes.type === BACK_RIDGE && st.specimen.type === 'flake' && api.backCut(c.id) === false) refs.meta.append(h('dt', {}), h('dd', { class: 'text', id: 'curve-back-uncut' }, h('span', { class: 'pill pill-warn' }, t('curves.noBack'))));
+    if (c.attributes.type === BACK_RIDGE && st.specimen.type === 'flake' && api.backCut(c.id) === false) {
+      const pill = h('span', { class: 'pill pill-warn', id: 'curve-back-why' }, t('curves.noBack'));
+      tips.attach(pill, () => backWhy(api, c.id));
+      refs.meta.append(h('dt', {}), h('dd', { class: 'text', id: 'curve-back-uncut' }, pill));
+    }
     // what runs along the platform is not measured as edge: say how much is
     const line = measuredLine(c, st);
     if (line.points !== c.points) refs.meta.append(numRow(t('curves.measuredLength'), ...quantity('length', curveLength(line), u), 'curve-measured-length'));
@@ -686,6 +739,13 @@ function customField(api: AppApi, f: FieldDef, id: string, current: string, spec
       onPick(v);
     },
   );
+  // a region's upper types (parts the boundary curves cut out) set apart by a thin line before and after; order and keys unchanged
+  const upper = [...ctl.el.querySelectorAll<HTMLElement>('.opt-btn')].filter((b) => REGION_FIELDS.includes(f) && isUpperRegion(b.dataset.value ?? '', specimenType));
+  if (upper.length) {
+    const line = () => h('div', { class: 'opt-sep', role: 'separator' });
+    if (upper[0].previousElementSibling) upper[0].before(line());
+    if (upper[upper.length - 1].nextElementSibling) upper[upper.length - 1].after(line());
+  }
   const customLabel = ctl.el.querySelector(`#${id}-${CUSTOM} span`) as HTMLElement;
   const list = h('datalist', { id: `${id}-suggest` });
   const input = h('input', { class: 'ctl-text', id: `${id}-text`, type: 'text', list: `${id}-suggest`, autocomplete: 'off', spellcheck: 'false', 'aria-label': t('field.custom'), hidden: true }) as HTMLInputElement;
@@ -733,11 +793,18 @@ function displaySection(api: AppApi): Section {
   const d = api.display;
   const shading = segmented('shading', t('display.shading'), [
     { value: 'plain', label: t('shading.plain') },
-    { value: 'scan', label: t('shading.scan'), disabled: !api.hasScanColors() },
+    { value: 'scan', label: t('shading.scan'), disabled: !!api.shadingWhyNot('scan') },
     { value: 'curvature', label: t('shading.curvature') },
-    { value: 'height', label: t('shading.height'), disabled: !api.heightReferences().length },
-    { value: 'symmetry', label: t('shading.symmetry'), disabled: !api.symmetryReferences().length },
+    { value: 'height', label: t('shading.height'), disabled: !!api.shadingWhyNot('height') },
+    { value: 'symmetry', label: t('shading.symmetry'), disabled: !!api.shadingWhyNot('symmetry') },
   ], d.shading, (v) => api.setDisplay((x) => (x.shading = v as ShadingMode), 'shading'));
+  // a greyed one says what it needs
+  for (const b of shading.el.querySelectorAll<HTMLButtonElement>('button')) {
+    tips.attach(b, () => {
+      const why = b.disabled ? api.shadingWhyNot(b.dataset.value as ShadingMode) : null;
+      return why ? { label: why } : null;
+    });
+  }
   // by mirror deviation: which reference, and up to what the colours go
   const symRef = h('select', { id: 'symmetry-shading-ref', class: 'ctl-select' }) as HTMLSelectElement;
   symRef.addEventListener('change', () => api.setDisplay((x) => (x.symmetryRef = symRef.value), 'symmetry'));
@@ -829,20 +896,21 @@ function displaySection(api: AppApi): Section {
     gmPoints.input.checked = api.display.gmPoints;
     // the retouch mode's own
     for (const r of retouchRows) r.el.hidden = api.mode !== 'retouch';
-    retouchRows[0].input.checked = api.display.retouchSection;
-    retouchRows[1].input.checked = api.display.retouchPlan;
+    // as they are: without retouch regions they do not open by themselves
+    retouchRows[0].input.checked = api.retouchPanelShown('section');
+    retouchRows[1].input.checked = api.retouchPanelShown('plan');
     retouchRows[2].input.checked = api.display.retouchLines;
     retouchRows[3].input.checked = api.display.retouchEdge;
     if (kind !== 'all' && kind !== 'display' && kind !== 'mesh') return;
     shading.set(api.display.shading);
     const scanBtn = shading.el.querySelector('[data-value="scan"]') as HTMLButtonElement | null;
-    if (scanBtn) scanBtn.disabled = !api.hasScanColors();
+    if (scanBtn) scanBtn.disabled = !!api.shadingWhyNot('scan');
     curvGroup.hidden = api.display.shading !== 'curvature';
     curvBusy.hidden = !api.curvatureBusy();
     // the planes there are to go by; none: no shading by height
     const refs = api.heightReferences();
     const heightBtn = shading.el.querySelector('[data-value="height"]') as HTMLButtonElement | null;
-    if (heightBtn) heightBtn.disabled = !refs.length;
+    if (heightBtn) heightBtn.disabled = !!api.shadingWhyNot('height');
     heightGroup.hidden = api.display.shading !== 'height' || !refs.length;
     const shown = refs.map((r) => `${r.value}:${r.label}`).join();
     if (heightRef.dataset.refs !== shown) {
@@ -854,7 +922,7 @@ function displaySection(api: AppApi): Section {
     // the references there are to go by; none: no shading by deviation
     const syms = api.symmetryReferences();
     const symBtn = shading.el.querySelector('[data-value="symmetry"]') as HTMLButtonElement | null;
-    if (symBtn) symBtn.disabled = !syms.length;
+    if (symBtn) symBtn.disabled = !!api.shadingWhyNot('symmetry');
     symGroup.hidden = api.display.shading !== 'symmetry' || !syms.length;
     const symShown = syms.map((r) => `${r.value}:${r.label}`).join();
     if (symRef.dataset.refs !== symShown) {
@@ -1091,7 +1159,10 @@ function flakeSection(api: AppApi): Section {
     rebuildHints(api, box, () => {
       const empty = api.flakeEmptyReasons();
       const value = (k: FlakeMeasure) => m?.[k] ?? null;
-      const reason = (k: FlakeMeasure) => (empty?.[k] ? t(`flake.empty.${empty[k]}`) : undefined);
+      const off = api.flakePopOff();
+      // P off the platform: how far and how far it may be
+      const reason = (k: FlakeMeasure) =>
+        empty?.[k] === 'pop_off_platform' && off ? popOffText(off.distance, off.reach, off.edges, u) : empty?.[k] ? t(`flake.empty.${empty[k]}`) : undefined;
       const row = (k: FlakeMeasure, label = t(`flake.${k}`), unit: string | false = u) => measureRow(label, flakeQuantity(k), value(k), unit, `flake-${k}`, `flake:${k}`, reason(k));
       const cell = (k: FlakeMeasure): MeasureCell => ({ id: `flake-${k}`, hint: `flake:${k}`, value: value(k), label: t(`flake.${k}`), reason: reason(k) });
       const a = api.autoMeasurements();
@@ -1472,13 +1543,22 @@ function retouchIndicesSection(api: AppApi): Section {
     const r = api.retouchResult();
     paint();
     paintEdges();
+    // no retouch region at all: one line (the indices are 0 by definition, and exported so)
+    const unmarked = !api.store.state.regions.some((x) => x.type === 'retouch');
+    if (unmarked) edgeTable.hidden = true;
     // the cells stay under the pointer, with their tips, as long as what they say does
-    const key = JSON.stringify([r?.indices.erp, r?.indices.giur, r?.indices.invasiveness, r?.indices.retouch_perimeter, r?.indices.edge_curvature, r?.reasons]);
+    const key = JSON.stringify([unmarked, r?.indices.erp, r?.indices.giur, r?.indices.invasiveness, r?.indices.retouch_perimeter, r?.indices.edge_curvature, r?.reasons]);
     if (key === shownKey) return;
     shownKey = key;
     clear(scores);
     clear(values);
     clear(empty);
+    if (unmarked) {
+      empty.hidden = false;
+      scores.hidden = grids.hidden = values.hidden = true;
+      empty.append(h('span', { class: 'measure-empty-dash' }, MISSING), h('span', { class: 'measure-empty-why' }, t('retouch.unmarked')));
+      return;
+    }
     const why = (k: RetouchSummaryKey) => {
       const reason = (r?.indices[k] ?? null) === null ? r?.reasons[k] : undefined;
       return reason ? t(`retouch.empty.${reason}`) : undefined;
@@ -2092,7 +2172,11 @@ function regionsSection(api: AppApi, setType: (id: string, type: string) => void
       if (r) {
         inspector.append(customField(api, typeField, 'region-type', r.type, st.specimen.type, (v) => setType(r.id, v)).el);
         if (r.type === 'scar' && !generic) {
-          const scars = h('select', { id: 'region-scar', class: 'ctl-select' }, ...st.scars.map((s) => h('option', { value: s.id }, s.label))) as HTMLSelectElement;
+          // the scars whose arrows start in this piece first, then the others
+          const near = new Set(api.regionScarCandidates(r.id));
+          const first = st.scars.filter((s) => near.has(s.id)), rest = st.scars.filter((s) => !near.has(s.id));
+          const option = (s: Scar) => h('option', { value: s.id }, s.label);
+          const scars = h('select', { id: 'region-scar', class: 'ctl-select' }, ...first.map(option), first.length && rest.length ? h('hr') : null, ...rest.map(option)) as HTMLSelectElement;
           scars.value = r.scarId ?? '';
           scars.addEventListener('change', () => setRegionScar(api.store, r.id, scars.value));
           inspector.append(h('div', { class: 'ctl' }, h('label', { class: 'ctl-label', for: 'region-scar' }, t('region.scarOf')), scars));
@@ -3180,7 +3264,7 @@ function symmetrySection(api: AppApi): Section {
         const it = symmetrySources(api).flatMap((g) => g.items).find((x) => x.value === select.value);
         if (it) setSymmetrySource(api.store, s.id, it.source, upHintOf(api, it.source));
       });
-      const sourceRow = h('div', { class: 'ctl' }, h('label', { class: 'ctl-label', for: 'symmetry-source' }, t('symmetry.source')), select);
+      const sourceRow = h('div', { class: 'ctl' }, h('label', { class: 'ctl-label', for: 'symmetry-source' }, t('symmetry.source')), h('div', { class: 'ctl-with-tag' }, select, h('span', { id: 'symmetry-bicone', hidden: true }, biconeTag())));
       const noteBox = noteRow('symmetry-note', s.note, (v) => setSymmetryNote(api.store, s.id, v));
       note = noteBox.input;
       const actions = h(
@@ -3192,6 +3276,7 @@ function symmetrySection(api: AppApi): Section {
       inspector.append(labelRow.el, sourceRow, progress, results, noteBox.el, actions);
     }
     // the parts that follow the reference and its results
+    (inspector.querySelector('#symmetry-bicone') as HTMLElement).hidden = !fromBicone(api, s.id);
     softSet(label!, s.label);
     softSet(note!, s.note);
     const select = inspector.querySelector('#symmetry-source') as HTMLSelectElement;
@@ -3224,7 +3309,7 @@ function symmetrySection(api: AppApi): Section {
         { class: `arrow-row symmetry-row${api.isHidden(s.id) ? ' is-hidden' : ''}`, role: 'option', 'aria-selected': String(isSel), 'data-id': s.id, onclick: () => api.selection.set(s.id) },
         h('span', { class: 'chip', style: `--chip:${planeColor(s.label)}` }),
         h('span', { class: 'arrow-id mono' }, s.label),
-        h('span', { class: 'arrow-meta' }, symmetrySourceText(api, s)),
+        h('span', { class: 'arrow-meta' }, fromBicone(api, s.id) ? biconeTag() : null, symmetrySourceText(api, s)),
         ...valueCells([value, '']),
         rowEye(api, s.id, s.label),
       );
@@ -3335,7 +3420,10 @@ function workspaceSection(api: AppApi): Section {
   const barText = h('span', { class: 'mono', id: 'batch-status' });
   const cancel = iconButton(ICONS.close, t('dlg.cancel'), () => api.cancelBatch(), { id: 'batch-cancel' });
   const progress = h('div', { class: 'batch-row' }, barText, bar, cancel);
-  body.append(name, h('div', { class: 'workspace-filters' }, filter, typeFilter), list, h('div', { class: 'workspace-nav' }, prev, next, nextNew, download), progress);
+  // what a model not yet annotated becomes: the same choice as the start page's and the specimen panel's
+  const newType = segmented('workspace-new-type', t('workspace.newType'), SPECIMEN_TYPES.map((x) => ({ value: x, label: t(`specimen.type.${x}`) })), api.newSpecimenTypeOf(), (v) => api.setNewSpecimenType(v as SpecimenType));
+  newType.el.classList.add('workspace-new-type');
+  body.append(newType.el, name, h('div', { class: 'workspace-filters' }, filter, typeFilter), list, h('div', { class: 'workspace-nav' }, prev, next, nextNew, download), progress);
 
   let shown: number[] = [];
   let lastIndex = -2;
@@ -3378,6 +3466,8 @@ function workspaceSection(api: AppApi): Section {
   typeFilter.addEventListener('change', applyFilter);
 
   const refresh = (kind: RefreshKind) => {
+    // (the specimen panel sets it as well)
+    if (['all', 'workspace', 'mesh', 'specimen'].includes(kind)) newType.set(api.newSpecimenTypeOf());
     if (!['all', 'workspace', 'mesh'].includes(kind)) return;
     const ws = api.workspaceInfo();
     if (!ws) return;
@@ -3468,6 +3558,9 @@ const AGREE_GROUPS: Array<[string, string[]]> = [
 /** Item types whose rows compare pairs of drawn items: a click shows the most different pair. */
 const AGREE_PAIRS = new Set(['arrow', 'curve', 'landmark', 'semilandmark']);
 
+/** A κ this close to 0 has its hover say the agreement rate too (very uneven categories keep κ near 0 however alike the ratings). */
+const KAPPA_NEAR_ZERO = 0.05;
+
 function agreementSection(api: AppApi): Section {
   const { el, body } = section('agreement', t('sec.agreement'));
   const status = h('p', { class: 'agree-status', id: 'agreement-status' });
@@ -3503,8 +3596,9 @@ function agreementSection(api: AppApi): Section {
         const f = SCAR_FIELDS.find((x) => x.key === key);
         return f ? tl(f.label) : key;
       }
-      if (itemType === 'region' && !key.includes('|')) return fieldText(REGION_FIELDS[0], key);
-      if (itemType === 'region') return t('agree.scarRegions');
+      // the scar regions' rows are pooled over the pairs ('*')
+      if (itemType === 'region' && (key === '*' || key.includes('|'))) return t('agree.scarRegions');
+      if (itemType === 'region') return fieldText(REGION_FIELDS[0], key);
       if (itemType === 'region_type') return t('agree.regionTypes');
       if (itemType === 'measurement') return key;
       return '';
@@ -3541,20 +3635,33 @@ function agreementSection(api: AppApi): Section {
         const lines: HTMLElement[] = [];
         // one line per metric (and per key where the key names a quantity)
         const perKey = group === 'scar_attribute' || group === 'region' || group === 'measurement';
-        const seen = new Map<string, { type: string; key: string; metric: string; values: number[] }>();
+        const seen = new Map<string, { type: string; key: string; keys: Set<string>; metric: string; values: number[]; undefinedCount: number }>();
         for (const r of rows) {
           if (['matched', 'unmatched_a', 'unmatched_b', 'n_items'].includes(r.metric) || (r.itemType === 'region_type' && r.metric === 'area')) continue;
           const keyed = perKey && (r.itemType !== 'region' || !r.itemKey.includes('|'));
           const id = `${r.itemType}\u0000${keyed ? r.itemKey : '*'}\u0000${r.metric}`;
-          const g = seen.get(id) ?? seen.set(id, { type: r.itemType, key: keyed ? r.itemKey : '*', metric: r.metric, values: [] }).get(id)!;
+          const g = seen.get(id) ?? seen.set(id, { type: r.itemType, key: keyed ? r.itemKey : '*', keys: new Set(), metric: r.metric, values: [], undefinedCount: 0 }).get(id)!;
+          g.keys.add(r.itemKey);
           if (Number.isFinite(r.value)) g.values.push(r.value);
+          else g.undefinedCount++;
         }
         for (const g of seen.values()) {
           const name = [g.key === '*' && g.type !== 'region' ? '' : keyName(g.type, g.key), t(`agree.metric.${g.metric}`)].filter(Boolean).join(' · ');
           const v = mean(g.values);
+          // κ: undefined when one category was all either used; near 0 its hover gives the agreement rate as well
+          let kappaWhy: string | undefined;
+          if (g.metric.endsWith('_kappa')) {
+            if (!g.values.length && g.undefinedCount) kappaWhy = t('agree.kappaUndefined');
+            else if (g.values.length && Math.abs(v) < KAPPA_NEAR_ZERO) {
+              const rate = rows.find((r) => r.itemType === g.type && g.keys.has(r.itemKey) && r.metric === 'agreement')?.value;
+              if (rate !== undefined && Number.isFinite(rate)) kappaWhy = t('agree.kappaNearZero', { rate: fmtQuantity('ratio', rate) });
+            }
+          }
           const clickable = AGREE_PAIRS.has(g.type) && g.values.length > 0;
           const rowKey = `${g.type}|${g.metric}|${a}|${b}`;
           const q = kindOf(g.metric, g.type, g.key);
+          const valueCell = h('td', { class: 'num' }, fmtQuantity(q, v));
+          if (kappaWhy) tip(valueCell, kappaWhy);
           const tr = h(
             'tr',
             {
@@ -3565,7 +3672,7 @@ function agreementSection(api: AppApi): Section {
               onclick: clickable ? () => api.focusAgreement(g.type, g.metric, a, b) : undefined,
             },
             h('td', {}, name),
-            h('td', { class: 'num' }, fmtQuantity(q, v)),
+            valueCell,
             h('td', { class: 'agree-unit' }, quantityUnit(q, u)),
           );
           lines.push(tr);
@@ -3746,16 +3853,20 @@ export function buildSidebar(api: AppApi): Sidebar {
         for (const s of sections) s.progress?.();
         return;
       }
-      showMode();
-      if (kind === 'mode') {
-        for (const s of sections) s.refresh('figure');
-        display.refresh('mode');
-        return;
-      }
-      for (const s of sections) s.refresh(kind);
-      display.refresh(kind);
-      config.refresh(kind);
-      showMode();
+      // a box that had the focus and is drawn anew keeps it (a press drawn anew is kept by keepPresses)
+      keepFocus([el, display.el, config.el], () => {
+        showMode();
+        if (kind === 'mode') {
+          for (const s of sections) s.refresh('figure');
+          display.refresh('mode');
+          return;
+        }
+        for (const s of sections) s.refresh(kind);
+        display.refresh(kind);
+        config.refresh(kind);
+        showMode();
+      });
+      // only a new selection brings its section into view: a change to what is selected scrolls nothing
       if (kind === 'selection') focusSelection();
     },
     displayEl: display.el,

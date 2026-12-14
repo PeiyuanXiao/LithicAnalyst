@@ -51,6 +51,8 @@ export interface ToolContext {
   hovered: (item: { id: string; x: number; y: number } | null) => void;
   /** An end of the technological axis was dragged to here. */
   moveAxisEnd: (which: 'start' | 'end', point: Vec3, normal: Vec3) => void;
+  /** The technological axis's start is being dragged: where it is now and the cursor (null: let go). */
+  axisStartAt: (point: Vec3 | null, x: number, y: number) => void;
   edgeEnds: EdgeEnds;
 }
 

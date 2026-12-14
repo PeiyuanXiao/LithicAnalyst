@@ -81,6 +81,27 @@ export class CommandHistory {
     return cmd;
   }
 
+  /**
+   * Back to state `id`, the steps since it cancelled: undone and not kept for redo (a box left with Esc). Returns how many steps
+   * were undone (0: it is the present state), or null when `id` is not on the way back (a step from before it took the later ones in).
+   */
+  revertTo(id: number): number | null {
+    let n = 0;
+    for (let i = this.undoStack.length - 1; i >= 0 && this.stateId !== id; i--) {
+      const below = i > 0 ? this.ids.get(this.undoStack[i - 1])! : this.baseId;
+      n++;
+      if (below === id) break;
+      if (i === 0) return null;
+    }
+    if (this.stateId !== id && n === 0) return null;
+    for (let k = 0; k < n; k++) this.undo();
+    if (n) {
+      this.redoStack.splice(this.redoStack.length - n, n);
+      this.emit();
+    }
+    return n;
+  }
+
   /** The state as it is now, to hand to `markSaved` once a save of it has gone through. */
   get stateId(): number {
     const top = this.undoStack[this.undoStack.length - 1];

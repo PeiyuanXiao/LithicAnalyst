@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Changed: the mode switches with Shift+M; M alone does nothing, so a letter typed where the focus is not no longer changes the mode.
+- Changed: in a one-line box Enter leaves it and Esc gives back what it had (the data too, with no extra undo step) and leaves; a box is selected whole when it takes the focus. A notes box keeps Enter for a new line and leaves with Ctrl+Enter (Cmd+Enter) or Esc.
+- Changed: Help opens on the shortcuts; Shift+1–5 is two rows, termination (annotate) and retouch layer (retouch). The undo and redo buttons always have a tooltip, “Nothing to undo” when there is nothing.
+- Changed: what is not computed says why. A back ridge that parts off no back says, for each end, how far the nearest boundary curve is, the reach and whether it joined; in the annotate mode the ends of open curves are drawn filled when joined and hollow when not. A point of percussion off the platform says how far it is and the tolerance, in the empty measures’ tooltips and beside the cursor while the axis start is dragged (in the warning colour past the tolerance). Greyed shadings and termination options say what they need.
+- Changed: the technological axis’s ends can be dragged without selecting the axis first.
+- Changed: the retouch mode without retouch regions is one line in the sidebar (the indices are 0, and exported so) and opens no panels; the display panel opens them when asked.
+- Changed: a scar region takes an arrow that starts on its border, such as a core’s edge, and points into it; with two such arrows it makes a scar without a direction, tagged “No direction” in the arrow list, and its scar list has the candidates first. Linking a region to another scar drops the one it made, unless a relation or sequence uses it.
+- Changed: clicking a core’s whole face cut out by the edge makes a flaking surface, not a scar; the region type list sets the upper types apart with thin lines.
+- Changed: the symmetry reference the bicone stands on is tagged “Bicone”; the folder card has a “New models” row for the type a model without a project starts as; the Compare results name the scar regions’ rows “Scar regions”, and a κ with one category throughout shows “—” and says why (one near 0 gives the agreement rate).
+- Changed: a quicker theme switch (300 ms) with a soft-edged circle.
+- Fixed: the first click after a change in the sidebar (a rebuild) is no longer lost, and the focus stays in the box being typed in.
+- Fixed: the curve tool no longer drops a click: a click made while the snap gets ready is placed after it, one just off the model by a curve takes that curve’s point, and a click that misses both says so.
+
 - Changed: IPA is empty without a declared unit (“No coordinate unit stated”), as EPA, the bulb angle, BSA and VI are: the bulb its band starts from is sought in millimetres. Without a unit the proximal ventral plane is not fitted either, so shading by height no longer offers it then.
 - Changed: observer agreement compares annotations only: arrows, scar attributes, relations, curves, regions, landmarks, semilandmarks, the technological axis and manual measurements. Fitted planes and the measures computed from the annotations (length, width, thickness, region areas, the cortex ratio, a flake’s measures) are no longer in `agreement.csv` or the Compare results, and `icc.csv` holds the ICC of manual measurements only.
 - Changed: summary exports have one set of rows per project file, with an `annotator` column after `specimen_id`: the model’s own project file first, other observers’ after it by annotator, so measures computed from each observer’s annotations can be compared in R. The points of geometric morphometrics (`gm_*`, `landmarks.tps`) stay one set per model, from its own project file; with one project file per model the tables are as before but for the new column.

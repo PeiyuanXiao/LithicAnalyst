@@ -55,7 +55,7 @@ import { SequenceTool } from '../tools/sequenceTool';
 import { chainEdges, scarBordersSteps, type ScarBorder } from '../compute/adjacency';
 import { BorderLayer } from '../render/borderLayer';
 import { arcLengths, landmarkName, landmarkTable, nearestArc, platformSides, pointAtArc, shownLandmarks, type LandmarkTable } from '../compute/landmarks';
-import { FLAKE_PARAMETERS, flakeMeasuresSteps, morphDimensionsSteps, type FlakeMeasure, type FlakeMeasures, type FlakeResult, type MorphConstruction, type MorphDimensions } from '../compute/flake';
+import { distanceToFaces, FLAKE_PARAMETERS, flakeMeasuresSteps, morphDimensionsSteps, platformReach, type FlakeMeasure, type FlakeMeasures, type FlakeResult, type MorphConstruction, type MorphDimensions } from '../compute/flake';
 import { EDGE_ANGLE_DISTANCES_MM, EDGE_ANGLE_METHODS, EDGE_ANGLE_PARAMETERS, edgeAngleMeans, edgeAnglesSteps, valuesAlongCurve, type EdgeAngleMeans, type EdgeAngleMethod, type EdgeAngleResult } from '../compute/edgeAngle';
 import { gmAnchorRows, gmLandPairs, gmMissingInputs, gmSteps, type GmMissing, type GmResult } from '../compute/gm';
 import { anchorsHashOf, gmCacheKey, gmConfigSummary, gmInUse, gmManifest, gmStanding, GM_TEMPLATE_PARAMETERS, layPatchSteps, regionsHashOf, sameGmConfig, usesTemplate } from '../compute/gmTemplate';
@@ -95,7 +95,7 @@ import { AGREEMENT_CURVE_MATCH_SAMPLES, AGREEMENT_CURVE_SAMPLES, compareObserver
 import { uuid } from '../core/ids';
 import { agreementCsv, agreementSummaryCsv } from '../io/csv';
 import type { HitProvider } from '../tools/tool';
-import { facesOfPiecesSteps, overPiecesSteps, pieceSeedSteps, piecesBesideSteps, joinOpenEndsSteps, JOIN_REACH_EDGES, polylineEdgesSteps, regionsSteps, resolveRegions, smallerPieceSteps, type Partition, type RegionResult, type RegionTotals } from '../compute/regions';
+import { facesOfPiecesSteps, overPiecesSteps, pieceSeedSteps, piecesBesideSteps, joinOpenEndsSteps, JOIN_REACH_EDGES, polylineEdgesSteps, regionsSteps, resolveRegions, scarCandidates, smallerPieceSteps, type CurveEnd, type JoinedCurves, type Partition, type RegionResult, type RegionTotals } from '../compute/regions';
 import { fitSphere, type SphereFit } from '../compute/sphere';
 import { dimensionsHint, flakeHint, MEASURE_HINT_PARAMETERS, noduleHint, sharpHint, stationsHint, symmetryHint, wholeModelHint, type MeasureHint } from '../compute/measureHint';
 import { HintLayer } from '../render/hintLayer';
@@ -108,7 +108,7 @@ import { ConfigSketch } from '../render/configSketch';
 import { ViewCube } from '../render/viewCube';
 import { curveColor } from '../render/curveLayer';
 import { DEFAULT_LIGHT, LightRig } from '../render/lighting';
-import { MeshView } from '../render/meshView';
+import { MeshView, type ShadingMode } from '../render/meshView';
 import { Viewer, type SurfaceHit } from '../render/viewer';
 import { DrawArrowTool } from '../tools/drawArrowTool';
 import { DrawCurveTool } from '../tools/drawCurveTool';
@@ -118,7 +118,7 @@ import { Selection } from '../tools/selection';
 import { SurfaceSnap } from '../tools/surfaceSnap';
 import type { EdgeEnd, ToolContext } from '../tools/tool';
 import { ToolController } from '../tools/toolController';
-import { APP_MODES, type AppApi, type AppMode, type EdgeChartMethod, type ConfigPick, type ConfigStatus, type DisplayAspect, type DisplaySettings } from './appApi';
+import { APP_MODES, type AppApi, type AppMode, type CurveEndInfo, type EdgeChartMethod, type ConfigPick, type ConfigStatus, type DisplayAspect, type DisplaySettings } from './appApi';
 import { fmtCount, fmtNum, fmtQuantity, MISSING, mmPerUnit, quantityUnit, type Quantity } from '../core/format';
 import { numRow, rowCells, segmented, softSet, textRow, textValueRow } from './controls';
 import { floatingPanel } from './floatingPanel';
@@ -128,10 +128,11 @@ import { Feedback } from './feedback';
 import { BRAND, brandEl, svgFrom } from './brand';
 import { aboutPanel, appInfo } from './about';
 import { dateLocale, getLang, htmlLang, langInfo, LANGS, onLangChange, setLang, t, tl } from './i18n';
-import { buildSidebar, type RefreshKind, type Sidebar } from './sidebar';
+import { buildSidebar, popOffText, type RefreshKind, type Sidebar } from './sidebar';
 import { buildStartPage, RINGS, type StartPage } from './startPage';
 import { getTheme, onThemeChange, toggleThemeFrom } from './theme';
 import { tip, tips } from './tooltip';
+import { Boxes, isTextBox, keepPresses } from './boxes';
 
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 
@@ -498,8 +499,8 @@ export class App implements AppApi {
   private mainEl!: HTMLElement;
   /** A module has been chosen: the workspace shows, with or without a model. */
   private entered = false;
-  /** The page the "?" button opens the dialog on: the about page first, then the one last looked at. */
-  private helpTab: 'about' | 'shortcuts' = 'about';
+  /** The page the "?" button opens the dialog on: the shortcuts first, then the one last looked at. */
+  private helpTab: 'about' | 'shortcuts' = 'shortcuts';
   private startOnScreen = false;
   private readonly statusEl: HTMLElement;
   /** The view's lower left: the colour scales over the status pills, one column (they never overlap). */
@@ -568,6 +569,13 @@ export class App implements AppApi {
   private bulbToken = 0;
   /** The ventral face's triangles as last measured (the bulb page's lines and an end let go off the outline). */
   private ventralFaces: Uint32Array | null = null;
+  /** The platform region's faces as the flake's measures last took them (the axis start's distance while it is dragged). */
+  private platformFaces: Uint32Array | null = null;
+  /** The mesh vertices along the curves the lower layer is divided by (a point on one is in no piece). */
+  private lowerBarrier: Set<number> | null = null;
+  private axisStartTip = false;
+  /** The retouch panels turned on by hand for this model (they open by themselves only when there are retouch regions). */
+  private retouchPanelAsked = { section: false, plan: false };
   /** The profile panel's section across, as a share of the technological length (a view state, never in the file). */
   private profileAt = 0.5;
   private profileCross: CrossSection | null = null;
@@ -586,6 +594,8 @@ export class App implements AppApi {
   private retouchToken = 0;
   /** Counts the partitions made: the retouch layers go by the pieces. */
   private partitionVersion = 0;
+  /** How the open curves' ends stand (joined, how far the nearest curve they would go to lies), by the curve's id, as the last partition found them. */
+  private curveEndsOf = new Map<string, [CurveEndInfo, CurveEndInfo]>();
   /** A flake's retouch indices, and what they were made from. */
   private retouchIndex: RetouchIndexResult | null = null;
   private retouchIndexKey = '';
@@ -845,6 +855,7 @@ export class App implements AppApi {
       takeNextCurveType: () => this.takeNextCurveType(),
       onPlatformOutline: (p) => this.onPlatformOutline(p),
       moveAxisEnd: (which, point, normal) => this.moveAxisEnd(which, point, normal),
+      axisStartAt: (p, x, y) => this.axisStartAt(p, x, y),
       edgeEnds: {
         at: (x, y) => this.workingEdgeLayer?.handleAt(x, y, this.selection.id) ?? null,
         highlight: (end) => this.workingEdgeLayer?.highlight(end),
@@ -953,11 +964,12 @@ export class App implements AppApi {
   private buildHeader(): HTMLElement {
     const btn = (id: string, iconPath: string, label: string, onclick: () => void) =>
       h('button', { type: 'button', id, class: 'btn btn-quiet hdr-btn', onclick }, icon(iconPath), h('span', { class: 'btn-text' }, label)) as HTMLButtonElement;
-    this.undoBtn = h('button', { type: 'button', class: 'icon-btn', id: 'btn-undo', 'aria-label': t('header.undo'), onclick: () => this.undo() }, icon(ICONS.undo)) as HTMLButtonElement;
-    this.redoBtn = h('button', { type: 'button', class: 'icon-btn', id: 'btn-redo', 'aria-label': t('header.redo'), onclick: () => this.redo() }, icon(ICONS.redo)) as HTMLButtonElement;
-    const history = (key: 'header.undo' | 'header.redo', what: string | null) => (what ? `${t(key)}: ${t(what)}` : t(key));
-    tips.attach(this.undoBtn, () => ({ label: history('header.undo', this.store.history.undoLabelKey), key: 'Ctrl+Z' }));
-    tips.attach(this.redoBtn, () => ({ label: history('header.redo', this.store.history.redoLabelKey), key: 'Ctrl+Shift+Z' }));
+    this.undoBtn = h('button', { type: 'button', class: 'icon-btn', id: 'btn-undo', 'aria-label': t('header.undo'), onclick: () => (this.undo(), tips.again(this.undoBtn)) }, icon(ICONS.undo)) as HTMLButtonElement;
+    this.redoBtn = h('button', { type: 'button', class: 'icon-btn', id: 'btn-redo', 'aria-label': t('header.redo'), onclick: () => (this.redo(), tips.again(this.redoBtn)) }, icon(ICONS.redo)) as HTMLButtonElement;
+    // "Undo: <what>", or that there is nothing to undo: the buttons stay hoverable when there is none (aria-disabled, not disabled, which takes no pointer)
+    const history = (key: 'header.undo' | 'header.redo', can: boolean, what: string | null) => (!can ? t(key === 'header.undo' ? 'header.undoNone' : 'header.redoNone') : what ? `${t(key)}: ${t(what)}` : t(key));
+    tips.attach(this.undoBtn, () => ({ label: history('header.undo', this.store.history.canUndo, this.store.history.undoLabelKey), key: 'Ctrl+Z' }));
+    tips.attach(this.redoBtn, () => ({ label: history('header.redo', this.store.history.canRedo, this.store.history.redoLabelKey), key: 'Ctrl+Shift+Z' }));
     this.saveBtn = btn('btn-save-project', ICONS.save, t('header.save'), () => this.saveProject());
     tip(this.saveBtn, t('header.saveProject'), 'Ctrl+S');
     this.paintSaveButton();
@@ -1066,7 +1078,7 @@ export class App implements AppApi {
   }
 
   /**
-   * The work modes: icon and name (the name drops in narrow windows), M cycles through them. One amber block
+   * The work modes: icon and name (the name drops in narrow windows), Shift+M cycles through them. One amber block
    * slides under the chosen one; it is placed without sliding when the switch first shows or changes size.
    */
   private buildModeSwitch(): ToolRow {
@@ -1078,7 +1090,7 @@ export class App implements AppApi {
         icon20(MODE_ICONS[m]),
         h('span', { class: 'mode-label' }, name),
       );
-      tip(b, name, 'M');
+      tip(b, name, 'Shift+M');
       return b;
     });
     const thumb = h('span', { class: 'mode-thumb', 'aria-hidden': 'true' });
@@ -1135,9 +1147,9 @@ export class App implements AppApi {
     );
     const type = h('select', { id: 'specimen-type', class: 'ctl-select' }, ...SPECIMEN_TYPES.map((x) => h('option', { value: x }, t(`specimen.type.${x}`)))) as HTMLSelectElement;
     type.addEventListener('change', () => {
-      setSpecimenType(this.store, type.value as SpecimenType);
-      // the next new specimen starts as this one
+      // the next new specimen starts as this one (set first: the folder's row reads it as the change is shown)
       writePref('specimenType', type.value);
+      setSpecimenType(this.store, type.value as SpecimenType);
     });
     const typeRow = h('div', { class: 'ctl' }, h('label', { class: 'ctl-label', for: 'specimen-type' }, t('field.specimenType')), type);
     const annotator = textRow('specimen-annotator', t('field.annotator'), '', (v) => {
@@ -1426,6 +1438,17 @@ export class App implements AppApi {
     );
   }
 
+  newSpecimenTypeOf(): SpecimenType {
+    return this.newSpecimenType();
+  }
+
+  setNewSpecimenType(type: SpecimenType): void {
+    writePref('specimenType', type);
+    // with no model open, the empty view shows that module's drawing
+    if (!this.hasMesh() && type !== this.emptyType) this.buildEmptyView();
+    this.sidebar.refresh('workspace');
+  }
+
   /** A card of the start page: what a new model will be, and on into the workspace. */
   private enterModule(type: SpecimenType): void {
     writePref('specimenType', type);
@@ -1597,8 +1620,8 @@ export class App implements AppApi {
 
   private updateUndoButtons(): void {
     const hst = this.store.history;
-    this.undoBtn.disabled = !hst.canUndo;
-    this.redoBtn.disabled = !hst.canRedo;
+    this.undoBtn.setAttribute('aria-disabled', String(!hst.canUndo));
+    this.redoBtn.setAttribute('aria-disabled', String(!hst.canRedo));
   }
 
   private updateMeshDependentUi(): void {
@@ -2176,6 +2199,7 @@ export class App implements AppApi {
     this.syncEdgeColors();
     if (this.curves) this.curves.drawnElsewhere = this.edgeColorKey ? this.edgeColorCurve : null;
     this.curves?.sync(shown, this.selection.id, this.display.arrows, handles);
+    this.syncCurveEnds();
     this.syncWorkingEdges();
     this.measures?.sync(this.store.state, this.selection.id, this.mode === 'measure', (m) => `${m.label}  ${this.formatMeasurement(m)}`);
     this.landmarkLayer?.sync(
@@ -2293,6 +2317,14 @@ export class App implements AppApi {
   // ------------------------------------------------------------ AppApi
 
   setDisplay(change: (d: DisplaySettings) => void, aspect: DisplayAspect): void {
+    // a retouch panel turned on by hand opens even without retouch regions. Its row shows the panel, not the setting, so
+    // the setting may be on already: which panel this change turns on is found by trying it with both off.
+    if (aspect === 'retouch') {
+      const probe = { ...this.display, retouchSection: false, retouchPlan: false };
+      change(probe);
+      if (probe.retouchSection) this.retouchPanelAsked.section = true;
+      if (probe.retouchPlan) this.retouchPanelAsked.plan = true;
+    }
     change(this.display);
     writePref('display', this.display);
     switch (aspect) {
@@ -2374,6 +2406,19 @@ export class App implements AppApi {
 
   hasScanColors(): boolean {
     return !!this.loaded?.scanColors;
+  }
+
+  shadingWhyNot(mode: ShadingMode): string | null {
+    switch (mode) {
+      case 'scan':
+        return this.hasScanColors() ? null : t('shading.why.scan');
+      case 'height':
+        return this.heightReferences().length ? null : t(this.isFlake() ? 'shading.why.heightFlake' : 'shading.why.height');
+      case 'symmetry':
+        return this.symmetryReferences().length ? null : t('shading.why.symmetry');
+      default:
+        return null;
+    }
   }
 
   curvatureBusy(): boolean {
@@ -2811,11 +2856,24 @@ export class App implements AppApi {
     return this.partition && f >= 0 ? this.partition.region[f] : -1;
   }
 
-  /** A scar whose arrow starts in this piece of surface and has no region yet. */
-  private scarStartingIn(component: number): string | null {
+  /** The scars whose arrows start in this piece of surface (walked a little toward the end from a start on a boundary), and the one a new scar region there takes. */
+  private scarsStartingIn(component: number): { ids: string[]; sole: string | null } {
     const st = this.store.state;
-    const taken = new Set(st.regions.map((r) => r.scarId));
-    return st.scars.find((s) => s.vector && !taken.has(s.id) && this.componentAt(s.vector.start) === component)?.id ?? null;
+    // a point whose nearest vertex lies on a curve dividing the surface is in no piece (its nearest face may be either side's)
+    const snap = this.surfaceSnap, barrier = this.lowerBarrier;
+    const pieceAt = (p: Vec3) => (snap && barrier?.has(snap.nearestVertex(p)) ? -1 : this.componentAt(p));
+    return scarCandidates(st.scars, component, this.measureBase?.meanEdge ?? 0, pieceAt, new Set(st.regions.map((r) => r.scarId)));
+  }
+
+  /** The only scar whose arrow starts in this piece of surface and has no region yet (none, or more than one: null). */
+  private scarStartingIn(component: number): string | null {
+    return this.scarsStartingIn(component).sole;
+  }
+
+  regionScarCandidates(id: string): string[] {
+    const i = this.store.state.regions.findIndex((r) => r.id === id);
+    const c = i >= 0 ? (this.seedComponent[i] ?? -1) : -1;
+    return c >= 0 ? this.scarsStartingIn(c).ids : [];
   }
 
   /** Region tool: select the region under the click, or start one there (a scar by default). */
@@ -2832,17 +2890,25 @@ export class App implements AppApi {
     }
     // a part of the specimen not divided further: the part itself
     const up = this.upper?.partition;
+    let whole = false;
     if (up) {
       const u = up.region[face];
+      // (the edge has cut the surface: a surface not cut at all is no face)
+      whole = up.areas.length > 1 && Math.abs(up.areas[u] - part.areas[c]) <= 1e-9 * part.areas[c];
       const j = this.upperComponent.indexOf(u);
       if (j >= 0 && Math.abs(up.areas[u] - part.areas[c]) <= 1e-9 * part.areas[c]) {
-        const whole = this.store.state.regions[j];
-        if (!this.isHidden(whole.id)) this.selection.set(whole.id);
+        const there = this.store.state.regions[j];
+        if (!this.isHidden(there.id)) this.selection.set(there.id);
         return;
       }
     }
     const at: Vec3 = [point.x, point.y, point.z];
-    const r = this.isGeneric() ? addRegion(this.store, at, GENERIC_REGION_TYPE, null) : addRegion(this.store, at, 'scar', this.scarStartingIn(c));
+    // a core's whole face, cut out by its edge alone: a flaking surface, no scar (a number key makes it the platform)
+    const r = this.isGeneric()
+      ? addRegion(this.store, at, GENERIC_REGION_TYPE, null)
+      : whole && this.store.state.specimen.type === 'core'
+        ? addRegion(this.store, at, 'flaking_surface', null)
+        : addRegion(this.store, at, 'scar', this.scarStartingIn(c));
     this.selection.set(r.id);
   }
 
@@ -2889,8 +2955,9 @@ export class App implements AppApi {
     void (async () => {
       const base = this.measureBase, loaded = this.loaded;
       const st = this.store.state;
-      const chains = await this.curveChains(st.curves);
-      if (!chains || !base || !loaded || token !== this.partitionToken) return;
+      const joined = await this.curveChains(st.curves);
+      if (!joined || !base || !loaded || token !== this.partitionToken) return;
+      const chains = joined.chains;
       const g = loaded.geometry;
       const pos = g.getAttribute('position').array as Float32Array;
       const idx = g.index!.array as Uint32Array;
@@ -2905,7 +2972,11 @@ export class App implements AppApi {
       const ridges = await this.ridgePieces(st, chains, upperPart);
       if (token !== this.partitionToken || this.loaded !== loaded) return;
       this.partition = part;
+      this.lowerBarrier = new Set(cuts.lower.flatMap((c) => c.chain));
       this.partitionVersion++;
+      const endOf = (e: CurveEnd): CurveEndInfo => ({ joined: e.joined, distance: e.distance, to: st.curves[e.curve]?.id ?? null });
+      this.curveEndsOf = new Map(st.curves.flatMap((c, i) => { const e = joined.ends[i]; return e ? [[c.id, [endOf(e[0]), endOf(e[1])]] as [string, [CurveEndInfo, CurveEndInfo]]] : []; }));
+      this.syncCurveEnds();
       this.upper = { key, partition: upperPart, over, ridges };
       this.rawLower = { partition: part, over };
       this.retouchBands = bands;
@@ -2923,6 +2994,19 @@ export class App implements AppApi {
     if (!base) return out;
     for (const c of backRidges(st, st.curves)) out.set(c.id, await runSliced(piecesBesideSteps(upper, base.edges, chains[st.curves.indexOf(c)])));
     return out;
+  }
+
+  /** The open curves' ends, filled when joined, hollow when not: in the annotate mode only, as the last partition found them. */
+  private syncCurveEnds(): void {
+    if (!this.curves) return;
+    const on = this.mode === 'annotate' && this.hasMesh();
+    this.curves.setEnds(on ? new Map([...this.curveEndsOf].map(([id, e]) => [id, [e[0].joined, e[1].joined] as const])) : null);
+  }
+
+  curveEnds(curveId: string): { ends: [CurveEndInfo, CurveEndInfo]; reach: number } | null {
+    const ends = this.curveEndsOf.get(curveId);
+    const base = this.measureBase;
+    return ends && base ? { ends, reach: JOIN_REACH_EDGES * base.meanEdge } : null;
   }
 
   /** Whether a back ridge parts a back from the dorsal face: its back found beside it (null: not known yet, or no back follows it). */
@@ -3146,6 +3230,25 @@ export class App implements AppApi {
     return this.isFlake() ? (this.flake?.reasons ?? null) : null;
   }
 
+  flakePopOff(): FlakeResult['popOff'] {
+    return this.isFlake() ? (this.flake?.popOff ?? null) : null;
+  }
+
+  /** Dragging the axis's start: how far it lies from the platform region, beside the cursor (only when there is one). */
+  private axisStartAt(p: Vec3 | null, x: number, y: number): void {
+    const faces = this.platformFaces, base = this.measureBase, loaded = this.loaded;
+    if (!p || !faces?.length || !base || !loaded || !this.isFlake()) {
+      if (this.axisStartTip) tips.hideAt();
+      this.axisStartTip = false;
+      return;
+    }
+    const g = loaded.geometry, o = loaded.offset;
+    const d = distanceToFaces(g.getAttribute('position').array, g.index!.array, faces, [p[0] - o[0], p[1] - o[1], p[2] - o[2]]);
+    const { reach, edges } = platformReach(this.store.state.specimen.unit, base.meanEdge);
+    this.axisStartTip = true;
+    tips.showAt(x, y, { label: popOffText(d, reach, edges, this.store.state.specimen.unit), warn: d > reach });
+  }
+
   meshWarnMm(): number {
     return this.meshWarn;
   }
@@ -3233,6 +3336,7 @@ export class App implements AppApi {
     const leftOutFaces = leftPieces.size && this.partition ? await runSliced(facesOfPiecesSteps(this.partition, leftPieces)) : null;
     if (token !== this.flakeToken) return;
     this.ventralFaces = ventralFaces;
+    this.platformFaces = faces;
     const bsa = bsaSettingsOf(st.flake);
     const axis = st.flake.axis;
     // the longitudinal section changes only with the axis
@@ -3950,12 +4054,18 @@ export class App implements AppApi {
     return this.mode === 'retouch' && this.isFlake() && this.hasMesh();
   }
 
+  retouchPanelShown(which: 'section' | 'plan'): boolean {
+    const set = which === 'section' ? this.display.retouchSection : this.display.retouchPlan;
+    // without a retouch region there is nothing in them: they open only when asked for
+    return set && (this.retouchPanelAsked[which] || this.store.state.regions.some((r) => r.type === 'retouch'));
+  }
+
   /** Show or hide what the retouch mode shows, and draw it. */
   private updateRetouch(): void {
     const on = this.retouching();
     const wasSection = !!this.sectionEl && !this.sectionEl.hidden, wasPlan = !!this.planEl && !this.planEl.hidden;
-    if (this.sectionEl) this.sectionEl.hidden = !on || !this.display.retouchSection;
-    if (this.planEl) this.planEl.hidden = !on || !this.display.retouchPlan;
+    if (this.sectionEl) this.sectionEl.hidden = !on || !this.retouchPanelShown('section');
+    if (this.planEl) this.planEl.hidden = !on || !this.retouchPanelShown('plan');
     if (!on) {
       this.retouchLayer?.clear();
       return;
@@ -4683,11 +4793,11 @@ export class App implements AppApi {
 
   /** The mesh edges along these curves (in slices), as vertex pairs; null when the mesh is not ready or changed meanwhile. */
   private async barrierFor(curves: readonly Curve[], specimen?: SpecimenType): Promise<number[] | null> {
-    return (await this.curveChains(curves, specimen))?.flat() ?? null;
+    return (await this.curveChains(curves, specimen))?.chains.flat() ?? null;
   }
 
-  /** The mesh edges along each of these curves (in slices), as vertex pairs; null when the mesh is not ready or changed meanwhile. */
-  private async curveChains(curves: readonly Curve[], specimen: SpecimenType = this.store.state.specimen.type): Promise<number[][] | null> {
+  /** The mesh edges along each of these curves (in slices), as vertex pairs, and how their open ends stand; null when the mesh is not ready or changed meanwhile. */
+  private async curveChains(curves: readonly Curve[], specimen: SpecimenType = this.store.state.specimen.type): Promise<JoinedCurves | null> {
     const base = this.measureBase;
     const loaded = this.loaded;
     const snap = this.surfaceSnap;
@@ -5954,7 +6064,7 @@ export class App implements AppApi {
     if (!st.regions.length) return null;
     const key = JSON.stringify([st.specimen.type, st.flake.axis?.end, st.curves.map((c) => [c.points, c.closed, c.attributes.type, c.retouchSide]), st.regions.map((r) => [r.seed, r.type, r.auto, r.curveId])]);
     if (o.faces?.key === key) return o.faces;
-    const chains = await this.curveChains(st.curves, st.specimen.type);
+    const chains = (await this.curveChains(st.curves, st.specimen.type))?.chains;
     const raw = await this.partitionFor(st.curves, st.specimen.type);
     if (!raw || !chains) return null;
     // its retouch bands one piece each, as the open project's
@@ -7128,6 +7238,8 @@ export class App implements AppApi {
 
   /** Let go of the model and of everything drawn or computed for it (another model follows, or none). */
   private releaseMesh(): void {
+    this.retouchPanelAsked = { section: false, plan: false };
+    this.lowerBarrier = null;
     // what was hidden belongs to this model (a batch run comes back to it)
     if (!this.batch) this.hiddenBy.clear();
     this.endAlign();
@@ -7153,6 +7265,7 @@ export class App implements AppApi {
     this.upperLayer?.clear();
     this.borderLayer?.clear();
     this.partition = null;
+    this.curveEndsOf = new Map();
     this.rawLower = null;
     this.retouchBands = new Map();
     this.retouchSides.clear();
@@ -7536,8 +7649,17 @@ export class App implements AppApi {
   }
 
   private wireKeyboard(): void {
+    const boxes = new Boxes(() => this.store.history);
+    keepPresses();
     window.addEventListener('keydown', (e) => {
       if (document.querySelector('.modal-backdrop')) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      // a box's keys are its own: Enter leaves it, Esc puts it back and leaves it (before a panel's Esc: the next Esc closes the panel), Ctrl+S still saves
+      if (isTextBox(e.target) && !(mod && key === 's')) {
+        boxes.key(e);
+        return;
+      }
       // a menu open (the start page's language menu too) goes with Esc
       if (e.key === 'Escape' && this.popovers.close()) {
         e.preventDefault();
@@ -7545,14 +7667,13 @@ export class App implements AppApi {
       }
       // the start page's keys are its controls' own
       if (this.startShown()) return;
-      const mod = e.ctrlKey || e.metaKey;
-      const key = e.key.toLowerCase();
       // Ctrl+S saves, Ctrl+Shift+S asks for a file
       if (mod && key === 's') {
         e.preventDefault();
         this.saveProject(e.shiftKey);
         return;
       }
+      // a list (select) with the focus: Esc leaves it
       if (isTyping(e.target)) {
         if (e.key === 'Escape') (e.target as HTMLElement).blur();
         return;
@@ -7606,8 +7727,8 @@ export class App implements AppApi {
       if (e.repeat && !['BracketLeft', 'BracketRight', 'Backspace', 'ArrowLeft', 'ArrowRight'].includes(e.code)) return;
       switch (e.code) {
         case 'KeyM':
-          // (no model: the modes are not shown)
-          if (this.hasMesh()) this.cycleMode();
+          // Shift+M: M alone does nothing, so a letter typed where no box has the focus does not leave the mode (no model: the modes are not shown)
+          if (e.shiftKey && this.hasMesh()) this.cycleMode();
           return;
         case 'KeyA':
           if (this.hasMesh() && this.mode === 'annotate') this.setTool('draw');
@@ -7816,7 +7937,7 @@ export class App implements AppApi {
 
   /**
    * The "?" dialog: the about page (author, links, how to cite, licence) and the shortcuts (two columns: general and
-   * mouse; the modes; keys as key caps, no explanations). The button opens it on the page last looked at, the about page
+   * mouse; the modes; keys as key caps, no explanations). The button opens it on the page last looked at, the shortcuts
    * the first time; the ? key on the shortcuts.
    */
   private showHelp(tab: 'about' | 'shortcuts' = this.helpTab): void {
@@ -7840,7 +7961,7 @@ export class App implements AppApi {
       'div',
       { class: 'help-col' },
       ...group(t('help.group.general'), [
-        ['M', 'help.k.mode'],
+        ['Shift+M', 'help.k.mode'],
         ['V', 'help.k.select'],
         ['H', 'help.k.fit'],
         ['C', 'help.k.centre'],
@@ -7886,6 +8007,8 @@ export class App implements AppApi {
               // the tenth choice takes 0
               [count > 9 ? '1 – 9 · 0' : `1 – ${count}`, 'help.k.complete'],
               [`Shift+1 – ${shiftNumberKeyField(SCAR_FIELDS)?.options?.length ?? 5}`, 'help.k.termination'],
+              // a retouch region's layer: only a flake has retouch layers
+              ...((this.hasMesh() ? this.isFlake() : this.newSpecimenType() === 'flake') ? ([[`Shift+1 – ${RETOUCH_LAYERS.length}`, 'help.k.retouchLayer']] as Row[]) : []),
             ] as Row[])),
         ['S', 'help.k.snap'],
         ['Shift', 'help.k.shift', true],
@@ -8037,6 +8160,8 @@ export class App implements AppApi {
         const lm = this.landmarkLayer?.drawn() ?? { fixed: [], semi: 0 };
         return { arrows: this.arrows?.drawnIds() ?? [], curves: this.curves?.drawnIds() ?? [], landmarks: lm.fixed, semilandmarks: lm.semi, regions: [...this.paintedRegions], workingEdges: this.workingEdgeLayer?.drawnIds() ?? [], edgeColored: this.edgeColorCurve };
       },
+      /** The open curves' ends as the last partition found them (joined, distance, the curve they go to), and the rings drawn for them. */
+      curveEnds: () => ({ states: Object.fromEntries(this.curveEndsOf), reach: this.measureBase ? JOIN_REACH_EDGES * this.measureBase.meanEdge : null, drawn: this.curves?.drawnEnds() ?? [] }),
       /** How many triangles a region's piece has (what its PLY holds). */
       regionFaceCount: async (id: string) => (await this.regionFaces(id))?.length ?? 0,
       /** Shading by height: the mode, the plane in use and those there are, the range, and the lines of equal height drawn. */

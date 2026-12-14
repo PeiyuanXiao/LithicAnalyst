@@ -250,8 +250,8 @@ test('a figure draws landmarks at their size on paper, whatever the scale, the r
   await page.keyboard.press('k');
   await clickLandmark(page, await toScreen(page, boxPoint(0, 0, 5)));
   await expect.poll(async () => (await landmarkIds(page)).length).toBe(1);
-  await page.keyboard.press('m');
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
+  await page.keyboard.press('Shift+M');
   await page.evaluate(() => window.lithicanalyst.view([0, 0, 1], [0, 1, 0]));
   await page.locator('#frame-from-view').click();
 

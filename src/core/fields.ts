@@ -307,9 +307,16 @@ export const shiftNumberKeyField = (fields: FieldDef[] = SCAR_FIELDS): FieldDef 
 /** Completeness codes without a termination: the termination is then `na`, and stays so. */
 export const TERMINATION_MISSING: readonly string[] = ['point_truncated', 'bulb_truncated', 'both_missing'];
 
+/**
+ * What keeps the field from being set by hand, as the other field and its value (the termination of a scar whose termination is
+ * missing: its completeness); null: nothing.
+ */
+export function fieldLock(attributes: Readonly<Record<string, AttributeValue>>, key: string): { key: string; value: string } | null {
+  return key === 'termination' && TERMINATION_MISSING.includes(String(attributes.completeness)) ? { key: 'completeness', value: String(attributes.completeness) } : null;
+}
+
 /** The field cannot be set by hand (the termination of a scar whose termination is missing). */
-export const fieldLocked = (attributes: Readonly<Record<string, AttributeValue>>, key: string): boolean =>
-  key === 'termination' && TERMINATION_MISSING.includes(String(attributes.completeness));
+export const fieldLocked = (attributes: Readonly<Record<string, AttributeValue>>, key: string): boolean => fieldLock(attributes, key) !== null;
 
 /**
  * The attributes with one field set, and the fields that follow from it: a

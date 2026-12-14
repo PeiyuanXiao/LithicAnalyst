@@ -17,8 +17,8 @@ async function drawSection(page: Page, y: number): Promise<void> {
 test('draws a section across the model, cuts it open, and exports the section drawing', async ({ page }) => {
   await openApp(page);
   await loadMesh(page, boxPly());
-  await page.keyboard.press('m');
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
+  await page.keyboard.press('Shift+M');
   await page.evaluate(() => window.lithicanalyst.view([0, 0, 1], [0, 1, 0]));
   await nextFrames(page);
   await page.locator('#frame-from-view').click();
@@ -36,11 +36,11 @@ test('draws a section across the model, cuts it open, and exports the section dr
   // keep one side: the model is cut open in the present mode only
   await page.locator('#section-keep-front').click();
   expect(await page.evaluate(() => window.lithicanalyst.clipping())).toBe(1);
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
   expect(await page.evaluate(() => window.lithicanalyst.clipping())).toBe(0);
-  await page.keyboard.press('m');
-  await page.keyboard.press('m');
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
+  await page.keyboard.press('Shift+M');
+  await page.keyboard.press('Shift+M');
   expect(await page.evaluate(() => window.lithicanalyst.clipping())).toBe(1);
 
   // the section drawing alone: the box's cross-section, 40 × 10 mm, hatched, with a scale bar
@@ -105,8 +105,8 @@ async function marks(page: Page) {
 test('marks a section where it cuts the model on the figure’s views, labelled at both ends, and labels its drawing', async ({ page }) => {
   await openApp(page);
   await loadMesh(page, boxPly());
-  await page.keyboard.press('m');
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
+  await page.keyboard.press('Shift+M');
   await page.evaluate(() => window.lithicanalyst.view([0, 0, 1], [0, 1, 0]));
   await nextFrames(page);
   await page.locator('#frame-from-view').click();

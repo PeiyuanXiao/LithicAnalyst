@@ -667,11 +667,16 @@ function bandGivenUp(store: ProjectStore, region: Region): Command[] {
   return [new UpdateCurveCommand('cmd.editRegion', structuredClone(c), { ...structuredClone(c), retouchSide: 'off', modifiedAt: nowIso() })];
 }
 
-/** The scar created for a region (no direction) is removed with it when nothing else uses it. */
-function dropAreaScar(store: ProjectStore, region: Region): Command[] {
+/**
+ * The scar created for a region (no direction) is removed with it when nothing else uses it: no other region, and (`orUsed`, when
+ * the region goes to another scar) no relation or sequence.
+ */
+function dropAreaScar(store: ProjectStore, region: Region, orUsed = false): Command[] {
   const scar = region.scarId ? store.scar(region.scarId) : undefined;
   if (!scar || scar.vector) return [];
-  if (store.state.regions.some((r) => r.id !== region.id && r.scarId === scar.id)) return [];
+  const st = store.state;
+  if (st.regions.some((r) => r.id !== region.id && r.scarId === scar.id)) return [];
+  if (orUsed && (st.relations.some((r) => r.a === scar.id || r.b === scar.id) || st.sequences.some((q) => q.scarIds.includes(scar.id)))) return [];
   return deleteScarCommands(store, scar.id);
 }
 
@@ -709,7 +714,7 @@ export function setRegionScar(store: ProjectStore, id: string, scarId: string): 
   const before = store.region(id);
   if (!before || before.type !== 'scar' || before.scarId === scarId || !store.scar(scarId)) return;
   const update = new UpdateRegionCommand(structuredClone(before), { ...structuredClone(before), scarId, modifiedAt: nowIso() });
-  const drop = dropAreaScar(store, before);
+  const drop = dropAreaScar(store, before, true);
   store.history.execute(drop.length ? new CompoundCommand('cmd.editRegion', [update, ...drop]) : update);
 }
 

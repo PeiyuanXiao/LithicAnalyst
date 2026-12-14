@@ -31,7 +31,7 @@ test('fits planes by all four methods, follows their inputs, and exports them', 
   await page.keyboard.press('Enter');
   await expect.poll(() => counts(page)).toEqual({ arrows: 4, curves: 1 });
 
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
   await expect(page.locator('#sec-planes')).toBeVisible();
   expect(await exportAvailable(page, 'planes')).toBe(false);
 
@@ -93,7 +93,7 @@ test('fits planes by all four methods, follows their inputs, and exports them', 
   expect((await plane(page, 'P1')).valid).toBe(false);
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(async () => (await plane(page, 'P1')).inputCount).toBe(3);
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
 
   // view along the normal; hide one plane
   await page.locator('#plane-list .plane-row', { hasText: 'P3' }).click();

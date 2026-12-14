@@ -94,7 +94,7 @@ test('a discoid core as a bicone: a symmetry reference on the core edge, two tra
   await page.keyboard.press('v');
 
   // a symmetry reference on the curve: side A toward the side with more scars (above)
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
   await page.locator('#plane-add').click();
   await page.locator('#symmetry-add').click();
   await expect(page.locator('#symmetry-add-menu .menu-item')).toHaveText(['P1', 'C1', 'Specimen X', 'Specimen Y', 'Specimen Z']);
@@ -165,9 +165,14 @@ test('a discoid core as a bicone: a symmetry reference on the core edge, two tra
   expect(Number(m.volume_a)).toBeCloseTo((area * BICONE.lower) / 3, 0);
   expect(m.source).toBe('curve');
   // the same Command in the symmetry card
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
   await page.locator('#symmetry-list li').first().click();
   await expect(page.locator('#symmetry-swap')).toBeVisible();
+  // (34e) the reference the bicone made is tagged so, in the list and in its details
+  await expect(page.locator('#symmetry-list li').first().locator('.tag-bicone')).toHaveText('Bicone');
+  await expect(page.locator('#symmetry-bicone')).toBeVisible();
+  await page.locator('#symmetry-bicone .tag-bicone').hover();
+  await expect(page.locator('.tip')).toHaveText('Set up by the bicone model of the configuration panel');
   await page.evaluate(() => window.lithicanalyst.setMode('annotate'));
 
   // exports: the model column; the cones as flaking surfaces; no platforms
@@ -239,7 +244,7 @@ test('two closed curves: the edge curve is asked for first; it can be changed th
   await page.locator('#config-edge-curve').selectOption('ring');
   await expect.poll(async () => ((await biconeRef(page))?.source as { curveId?: string } | undefined)?.curveId).toBe('ring');
   await expect.poll(async () => (await bicone(page))?.radius ?? 0).toBeLessThan(BICONE.radius * 0.8);
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
   await expect(page.locator('#symmetry-list li')).toHaveCount(2);
   await expect(page.locator('#symmetry-list li').nth(1)).toContainText('C2');
   await page.evaluate(() => window.lithicanalyst.setMode('annotate'));
@@ -276,7 +281,7 @@ test('a new reference on a curve: side A is the side with more scars, wherever i
   // looking from above, at the side with fewer scars
   await fromAbove(page);
   await nextFrames(page);
-  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+M');
   await page.locator('#symmetry-add').click();
   await page.locator('#symmetry-add-curve-rim').click();
   expect((await state(page)).symmetry[0].upHint[2]).toBeLessThan(-0.9);
