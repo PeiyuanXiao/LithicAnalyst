@@ -14,19 +14,19 @@ import { bandPiecesSteps, mergePieces, retouchSideSteps, type RetouchSide } from
 import { computePlane, regionPlaneSteps, type PlaneResult } from '../compute/planes';
 import { runSliced, runSync } from '../compute/steps';
 import { SNAP_MODES, type SnapMode } from '../compute/surfacePath';
-import { importScars, addWorkingEdge, deleteWorkingEdge, generateWorkingEdges, otherWorkingEdgeStretch, updateWorkingEdge, addLandmark, completeCurveLoop, withPlatformEnds, withRetouchCurvesKept, deleteTechnologicalAxis, setGmConfig, setRegionRetouchLayer, setRetouchAxis, setRetouchFitLength, setRetouchFlip, setSharpEdge, placePlatformEnd, setSpecimenType, setTechnologicalAxis, setBsaEnds, setBsaLevel, TECHNOLOGICAL_FRAME, useBiconeCurve, deleteSymmetry, deleteLandmark, deleteSemilandmarkSet, addPlane, addRegion, addSequence, deleteCurve, deleteMeasurement, deletePlane, deleteRegion, deleteRelation, deleteScar, deleteSection, deleteSequence, relationBetween, setCurveAttribute, setRegionType, setRelation, setScarAttribute, setScarSequence, updateSpecimen } from '../core/actions';
+import { applyDefaultFrame, wantsDefaultFrame, importScars, addWorkingEdge, deleteWorkingEdge, generateWorkingEdges, otherWorkingEdgeStretch, updateWorkingEdge, addLandmark, completeCurveLoop, withPlatformEnds, withRetouchCurvesKept, deleteTechnologicalAxis, setGmConfig, setRegionRetouchLayer, setRetouchAxis, setRetouchFitLength, setRetouchFlip, setSharpEdge, placePlatformEnd, setSpecimenType, setTechnologicalAxis, setBsaEnds, setBsaLevel, TECHNOLOGICAL_FRAME, useBiconeCurve, deleteSymmetry, deleteLandmark, deleteSemilandmarkSet, addPlane, addRegion, addSequence, deleteCurve, deleteMeasurement, deletePlane, deleteRegion, deleteRelation, deleteScar, deleteSection, deleteSequence, relationBetween, setCurveAttribute, setRegionType, setRelation, setScarAttribute, setScarSequence, updateSpecimen } from '../core/actions';
 import type { AutoMeasurements, GmDerived, MeshResults } from '../core/derived';
 import { flipFrame, frameAxes, frameFromView, frameMatrix, frameWithVertical, modelFileFrame, rotateFrameAbout, turnedSource, type FrameAxis } from '../core/frame';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { annotationStatus, type StatusKey } from '../core/annotationStatus';
 import { backRidges, keyIndex, CURVE_FIELDS, GENERIC_REGION_TYPE, hasEdgeAngles, hasWorkingEdges, isBoundaryCurve, isCustomValue, isUpperRegion, keyedOptions, layerCurves, measuresEdgeAngle, numberKeyField, PLATFORM_OUTLINE, REGION_FIELDS, RETOUCH_LAYERS, SCAR_FIELDS, shiftNumberKeyField, SPECIMEN_TYPES, type ConfigFace, type FieldDef, type SpecimenType } from '../core/fields';
-import { parseGmConfig, parseProjectFile, parseSharpEdge, serializeProject, type ProjectFile } from '../core/schema';
+import { parseDefaultFrame, parseGmConfig, parseProjectFile, parseSharpEdge, serializeProject, type ProjectFile } from '../core/schema';
 import { emptyProject, ProjectStore, type Change } from '../core/store';
-import { hasVector, retouchSettingsOf, scarsToCheck, type RetouchAxisChoice, type Curve, type Measurement, type ProjectState, type RegionType, type Scar, type Section, type GmConfig, type MeshInfo, type SharpEdgeRule, type TechnologicalAxis, type Vec3 } from '../core/types';
-import { autosaveAvailable, readAutosave, readPref, writeAutosave, writePref } from '../io/autosave';
-import { configurationCsv, curveCsv, edgeAnglesCsv, edgeSharpCsv, invasivenessCsv, retouchAnglesCsv, retouchSectionsCsv, retouchSegmentsCsv, flakesCsv, flakingSurfacesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv } from '../io/csv';
+import { hasVector, retouchSettingsOf, scarsToCheck, type DefaultFrame, type SpecimenFrame, type RetouchAxisChoice, type Curve, type Measurement, type ProjectState, type RegionType, type Scar, type Section, type GmConfig, type MeshInfo, type SharpEdgeRule, type TechnologicalAxis, type Vec3 } from '../core/types';
+import { autosaveAvailable, autosaveFits, readAutosave, readPref, writeAutosave, writePref } from '../io/autosave';
+import { configurationCsv, curveCsv, edgeAnglesCsv, edgeSharpCsv, invasivenessCsv, retouchAnglesCsv, retouchSectionsCsv, retouchSegmentsCsv, flakesCsv, flakingSurfacesCsv, framesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv } from '../io/csv';
 import { buildLoadedMesh, extensionOf, MeshLoadError, readMeshFile, type LoadedMesh } from '../io/loadMesh';
-import { APP_DIR, GM_CONFIG_FILE, SHARP_EDGE_FILE, folderPicker, igesFor, freshFolder, legacyProjectPathFor, projectPathFor, specimenIds, timeStamp, workspaceFromFiles, workspaceFromHandle, type DirectoryHandle, type Workspace } from '../io/workspace';
+import { APP_DIR, baseName, DEFAULT_FRAME_FILE, GM_CONFIG_FILE, SHARP_EDGE_FILE, folderPicker, igesFor, freshFolder, legacyProjectPathFor, projectPathFor, specimenIds, timeStamp, workspaceFromFiles, workspaceFromHandle, type DirectoryHandle, type Workspace } from '../io/workspace';
 import { batchOutputs, gmOutputs, batchSpecimens, isPrimary, storedMeshResults, failuresCsv, manifestJson, savedMeasures, savedResultsUsable, type BatchFailure, type BatchProject, type BatchSpecimen, type Manifest, type ModelMeasures } from '../io/batch';
 import { ProjectIndex, type IndexedProject } from '../io/projectIndex';
 import { createMeasurer, type MeshMeasurer } from '../io/meshMeasurer';
@@ -56,7 +56,7 @@ import { chainEdges, scarBordersSteps, type ScarBorder } from '../compute/adjace
 import { BorderLayer } from '../render/borderLayer';
 import { arcLengths, landmarkName, landmarkTable, nearestArc, platformSides, pointAtArc, shownLandmarks, type LandmarkTable } from '../compute/landmarks';
 import { distanceToFaces, EPA_METHODS, FLAKE_PARAMETERS, flakeMeasuresSteps, morphDimensionsSteps, platformReach, type EpaMethod, type FlakeMeasure, type FlakeMeasures, type FlakeResult, type MorphConstruction, type MorphDimensions } from '../compute/flake';
-import { EDGE_ANGLE_DISTANCES_MM, EDGE_ANGLE_METHODS, EDGE_ANGLE_PARAMETERS, edgeAngleMeans, edgeAnglesSteps, surfaceAverageStation, valuesAlongCurve, type EdgeAngleMeans, type EdgeAngleMethod, type EdgeAngleResult, type SurfaceAverage } from '../compute/edgeAngle';
+import { coarseMeshMm, EDGE_ANGLE_DISTANCES_MM, EDGE_ANGLE_METHODS, EDGE_ANGLE_PARAMETERS, edgeAngleMeans, edgeAnglesSteps, surfaceAverageStation, valuesAlongCurve, type EdgeAngleMeans, type EdgeAngleMethod, type EdgeAngleResult, type SurfaceAverage } from '../compute/edgeAngle';
 import { gmAnchorRows, gmLandPairs, gmMissingInputs, gmSteps, type GmMissing, type GmResult } from '../compute/gm';
 import { anchorsHashOf, gmCacheKey, gmConfigSummary, gmInUse, gmManifest, gmStanding, GM_TEMPLATE_PARAMETERS, layPatchSteps, regionsHashOf, sameGmConfig, usesTemplate } from '../compute/gmTemplate';
 import { bandGroupsOf, inLowerLayer, regionSourceOf, upperComponentsOf } from '../compute/projectRegions';
@@ -107,7 +107,7 @@ import { DEFAULT_FIGURE, FigureError, figureBackgroundColor, figureLayout, FIGUR
 import { ConfigSketch } from '../render/configSketch';
 import { ViewCube } from '../render/viewCube';
 import { AxisGizmo } from '../render/axisGizmo';
-import { normalTensorFrameSteps, type NormalTensorFrame } from '../compute/normalFrame';
+import { NORMAL_FRAME, normalTensorFrameSteps, type NormalTensorFrame } from '../compute/normalFrame';
 import { curveColor } from '../render/curveLayer';
 import { DEFAULT_LIGHT, LightRig } from '../render/lighting';
 import { MeshView, type ShadingMode } from '../render/meshView';
@@ -121,6 +121,7 @@ import { SurfaceSnap } from '../tools/surfaceSnap';
 import type { EdgeEnd, ToolContext } from '../tools/tool';
 import { ToolController } from '../tools/toolController';
 import { APP_MODES, type AppApi, type AppMode, type CurveEndInfo, type EdgeChartMethod, type ConfigPick, type ConfigStatus, type DisplayAspect, type DisplaySettings } from './appApi';
+import { PREVIEW_SIMPLIFY, simplifySteps, type SimplifiedMesh } from '../compute/simplify';
 import { fmtCount, fmtNum, fmtQuantity, MISSING, mmPerUnit, quantityUnit, type Quantity } from '../core/format';
 import { numRow, rowCells, segmented, softSet, textRow, textValueRow } from './controls';
 import { floatingPanel } from './floatingPanel';
@@ -203,11 +204,20 @@ const DEFAULT_DISPLAY: DisplaySettings = {
  */
 const FIGURE_PREVIEW = { WIDTH: 480, MAX_HEIGHT: 640, DELAY_MS: 300 } as const;
 
+/** A specimen frame as it is stored: its matrix rounded (1e-9). */
+const storedFrame = (matrix: readonly number[], source: string, normals?: SpecimenFrame['normals']): SpecimenFrame => ({ matrix: matrix.map((x) => Math.round(x * 1e9) / 1e9), source, ...(normals ? { normals } : {}) });
+
 /** Scars involved in a problem of the relation checks. */
 const PROBLEM_COLOR = '#ff3b30';
 
 /** One colour per observer in the compare mode. */
 const OBSERVER_COLORS = ['#e0287d', '#1f9e89', '#3a7fd5', '#d62728', '#7b5cd6', '#c8611f', '#5a8f29', '#8a8f98'];
+
+/** Which project files go with which model, over the models of one summary export (ProjectIndex.forModel): the checksums known so far (null: not readable) and the files given out. */
+interface ModelPairing {
+  hashes: Map<string, string | null>;
+  given: Set<string>;
+}
 
 /** A project compared in the compare mode: the open one (`state` null) or one read from a file. */
 interface Observer {
@@ -442,6 +452,8 @@ export class App implements AppApi {
   private workspace: Workspace | null = null;
   /** The workspace model that is open (−1: none, or a model opened from elsewhere). */
   private wsIndex = -1;
+  /** The path of the model on screen in the open folder (null: not opened from it); another file there may be the same model (the same bytes). */
+  private modelPath: string | null = null;
   private folderSaveTimer = 0;
   /** Specimen ID of each model of the folder (by path), and the file names several models share. */
   private wsIds = new Map<string, string>();
@@ -656,6 +668,8 @@ export class App implements AppApi {
   private edgeColorCurve: string | null = null;
   /** The folder's rule for a sharp edge (null: none yet, or no folder open). */
   private folderSharp: SharpEdgeRule | null = null;
+  /** The frame the folder gives to cores and generic specimens opened without one (null: none set, or no folder open). */
+  private folderFrame: DefaultFrame | null = null;
   /** A flake's points for geometric morphometrics, and what they were made from. */
   private gm: GmResult | null = null;
   private gmDoneKey = '';
@@ -705,14 +719,21 @@ export class App implements AppApi {
   private previewUrl: string | null = null;
   private previewTimer = 0;
   private previewToken = 0;
-  /** How many previews have been made (for the tests). */
+  /** How many previews have been made, and the faces and the time (ms) of the last (for the tests). */
   private previewMade = 0;
+  private previewDrawn = { faces: 0, ms: 0 };
+  /** It waits for the graphics card. */
+  private previewPending = false;
+  /** The lighter model the previews of a large one are drawn from (compute/simplify.ts), once per model; null while it is being made. */
+  private previewLight: { loaded: LoadedMesh; mesh: SimplifiedMesh | null } | null = null;
   /** A button is held anywhere (a view dragged, a slider moved): the preview waits until it is let go. */
   private pointerHeld = false;
   private sketch: ConfigSketch | null = null;
   private configEl: HTMLElement | null = null;
   private configFit: (() => void) | null = null;
   private measureToken = 0;
+  /** The open model's measures, being made (what needs them and may come first waits for it). */
+  private measuring: Promise<SurfaceMeasures> | null = null;
   private readonly meshInput: HTMLInputElement;
   private readonly projectInput: HTMLInputElement;
   private readonly compareInput: HTMLInputElement;
@@ -2589,10 +2610,13 @@ export class App implements AppApi {
     return m ? [(m.bboxMin[0] + m.bboxMax[0]) / 2, (m.bboxMin[1] + m.bboxMax[1]) / 2, (m.bboxMin[2] + m.bboxMax[2]) / 2] : null;
   }
 
-  /** `merge`: one undo step with the last change (fine turning), and no camera transition (it follows the slider). */
-  private setFrame(matrix: number[] | null, source: string, merge = false): void {
+  /**
+   * `merge`: one undo step with the last change (fine turning), and no camera transition (it follows the slider). `normals`:
+   * how a frame by the surface normals was made (also when it is turned).
+   */
+  private setFrame(matrix: number[] | null, source: string, merge = false, normals?: SpecimenFrame['normals']): void {
     if (!matrix) return;
-    if (updateSpecimen(this.store, { frame: { matrix: matrix.map((x) => Math.round(x * 1e9) / 1e9), source } }, merge)) this.feedback.toast(t('config.cleared'), 'info', 4000);
+    if (updateSpecimen(this.store, { frame: storedFrame(matrix, source, normals) }, merge)) this.feedback.toast(t('config.cleared'), 'info', 4000);
     this.viewFrame(!merge);
   }
 
@@ -2618,7 +2642,7 @@ export class App implements AppApi {
     if (!f || !s?.vector) return;
     const v = s.vector;
     const base = f.source.replace(/; vertical:.*$/, '');
-    this.setFrame(frameWithVertical(f.matrix, [v.end[0] - v.start[0], v.end[1] - v.start[1], v.end[2] - v.start[2]]), `${base}; vertical:${s.label}`);
+    this.setFrame(frameWithVertical(f.matrix, [v.end[0] - v.start[0], v.end[1] - v.start[1], v.end[2] - v.start[2]]), `${base}; vertical:${s.label}`, false, f.normals);
   }
 
   /** The model file's own axes as the specimen frame (an orientation made in other software). */
@@ -2627,32 +2651,70 @@ export class App implements AppApi {
     if (c) this.setFrame(modelFileFrame(c), 'model');
   }
 
-  /** The specimen frame from the surface normals (compute/normalFrame.ts; in slices, once per model). */
-  setFrameFromNormals(): void {
+  /**
+   * The frame by the surface normals (compute/normalFrame.ts; in slices, once per model). It waits for the model's measures,
+   * which tell whether the mesh is closed. Null: it has no surface, or another model was opened meanwhile.
+   */
+  private async frameByNormals(): Promise<SpecimenFrame | null> {
     const loaded = this.loaded;
     const c = this.modelCentre();
-    if (!loaded || !c) return;
+    const measuring = this.measuring;
+    if (!loaded || !c || !measuring) return null;
     if (this.normalFrame?.loaded !== loaded) {
       const g = loaded.geometry;
-      this.normalFrame = { loaded, result: runSliced(normalTensorFrameSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array)) };
+      this.normalFrame = { loaded, result: measuring.then((m) => runSliced(normalTensorFrameSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array, m.topology.closed))) };
     }
-    void this.normalFrame.result.then((f) => {
-      if (this.loaded !== loaded) return;
-      if (f) this.setFrame(frameMatrix({ x: f.x, y: f.y, z: f.z, origin: c }), 'normals');
-    });
+    const f = await this.normalFrame.result;
+    return f && this.loaded === loaded ? storedFrame(frameMatrix({ x: f.x, y: f.y, z: f.z, origin: c }), 'normals', { centroid: f.centroid, parameters: { ...NORMAL_FRAME } }) : null;
+  }
+
+  setFrameFromNormals(): void {
+    void this.frameByNormals().then((f) => f && this.setFrame(f.matrix, f.source, false, f.normals));
+  }
+
+  /** The frame this folder gives to cores and generic specimens opened without one. */
+  defaultFrame(): DefaultFrame {
+    return this.folderFrame ?? 'none';
+  }
+
+  /** Set it: kept in the folder's file (read-only folder: for the session, and with the projects to download); the specimens open or opened before stay as they are. */
+  setDefaultFrame(source: DefaultFrame): void {
+    const ws = this.workspace;
+    if (!ws || source === this.defaultFrame()) return;
+    this.folderFrame = source;
+    if (ws.writable) void ws.write(DEFAULT_FRAME_FILE, JSON.stringify({ source }, null, 2)).catch((e) => this.feedback.toast(t('workspace.saveFailed', { msg: (e as Error).message }), 'error'));
+    this.sidebar.refresh('workspace');
+  }
+
+  private async readFolderFrame(ws: Workspace): Promise<DefaultFrame | null> {
+    try {
+      return (await ws.exists(DEFAULT_FRAME_FILE)) ? parseDefaultFrame(JSON.parse(await (await ws.read(DEFAULT_FRAME_FILE)).text())) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The folder's default frame for the model just opened, when it wants one (core/actions.ts `applyDefaultFrame`); the view stays as it is. */
+  private async giveDefaultFrame(): Promise<void> {
+    const source = this.defaultFrame();
+    if (source === 'none' || !this.workspace || this.wsIndex < 0 || !wantsDefaultFrame(this.store.state)) return;
+    const loaded = this.loaded;
+    const c = this.modelCentre();
+    const frame = source === 'normals' ? await this.frameByNormals() : c && storedFrame(modelFileFrame(c), 'model');
+    if (frame && this.loaded === loaded) applyDefaultFrame(this.store, frame);
   }
 
   turnFrame(deg: number, base?: number[], axis: FrameAxis = 'z'): void {
     const f = this.store.state.specimen.frame;
     if (!f) return;
     // fine turning (from a fixed start) is one undo step; a turn that leaves the source untrue says so
-    this.setFrame(rotateFrameAbout(base ?? f.matrix, axis, deg), turnedSource(f.source, axis), !!base);
+    this.setFrame(rotateFrameAbout(base ?? f.matrix, axis, deg), turnedSource(f.source, axis), !!base, f.normals);
   }
 
   /** The other face toward the viewer (turned 180° about Y). */
   flipFrame(): void {
     const f = this.store.state.specimen.frame;
-    if (f) this.setFrame(flipFrame(f.matrix), turnedSource(f.source, 'y'));
+    if (f) this.setFrame(flipFrame(f.matrix), turnedSource(f.source, 'y'), false, f.normals);
   }
 
   clearFrame(): void {
@@ -2771,8 +2833,11 @@ export class App implements AppApi {
     };
   }
 
-  /** Render the figure with the current settings and annotations; `only`: just this section's drawing; `pixelScale`: drawn smaller (the preview). */
-  private makeFigure(only?: Section, pixelScale = 1): Figure | null {
+  /**
+   * Render the figure with the current settings and annotations; `only`: just this section's drawing; `pixelScale`: drawn
+   * smaller, and `light`: from a lighter model (both for the preview alone).
+   */
+  private makeFigure(only?: Section, pixelScale = 1, light: SimplifiedMesh | null = null): Figure | null {
     const ctx = this.figureContext();
     const frame = this.figureFrame();
     if (!ctx || !frame) return null;
@@ -2783,9 +2848,17 @@ export class App implements AppApi {
     this.applyClipping(false);
     this.regionLayer?.useFigureStyle(true);
     this.upperLayer?.useFigureStyle(true);
+    const useLight = (on: boolean) => {
+      if (!light) return;
+      this.meshView?.useLight(on);
+      this.regionLayer?.useLight(on ? light : null);
+      this.upperLayer?.useLight(on ? light : null);
+    };
     try {
+      useLight(true);
       return renderFigure(ctx, frame, st.specimen.unit, settings, this.figureOverlays(only), pixelScale);
     } finally {
+      useLight(false);
       this.regionLayer?.useFigureStyle(false);
       this.upperLayer?.useFigureStyle(false);
       this.applyClipping();
@@ -2914,25 +2987,75 @@ export class App implements AppApi {
     this.previewTimer = window.setTimeout(() => this.makePreview(), FIGURE_PREVIEW.DELAY_MS);
   }
 
-  /** The figure drawn small, as exporting it now would give it (at most FIGURE_PREVIEW.WIDTH × MAX_HEIGHT px). */
-  private makePreview(): void {
-    this.previewTimer = 0;
-    if (!this.previewWanted()) return;
+  /**
+   * The lighter model the preview is drawn from: null for a model of PREVIEW_SIMPLIFY.ABOVE faces or fewer (drawn itself);
+   * undefined while it is being made (in slices, once per model), after which the preview is asked for again.
+   */
+  private lightModel(): SimplifiedMesh | null | undefined {
+    const loaded = this.loaded;
+    const index = loaded?.geometry.index;
+    if (!loaded || !index || index.count / 3 <= PREVIEW_SIMPLIFY.ABOVE) return null;
+    if (this.previewLight?.loaded !== loaded) {
+      const entry: NonNullable<App['previewLight']> = { loaded, mesh: null };
+      this.previewLight = entry;
+      void runSliced(simplifySteps(loaded.geometry.getAttribute('position').array as Float32Array, index.array as Uint32Array, PREVIEW_SIMPLIFY.FACES)).then((mesh) => {
+        if (this.previewLight !== entry || this.loaded !== loaded) return;
+        entry.mesh = mesh;
+        this.meshView?.setLight(mesh.index);
+        this.schedulePreview();
+      });
+    }
+    return this.previewLight.mesh ?? undefined;
+  }
+
+  /** Whether the preview may be made now; if only not just now, it is asked for again. */
+  private previewReady(): boolean {
+    if (!this.previewWanted()) return false;
     // not while a button is held (the view dragged, a slider moved: once let go), nor while the view moves or fades
     if (this.pointerHeld) {
       this.previewTimer = -1;
-      return;
+      return false;
     }
     // (without a specimen frame the figure is drawn as the view is: not while the camera moves)
     if ((this.viewer?.moving && !this.store.state.specimen.frame) || this.viewer?.tweening) {
       this.schedulePreview();
-      return;
+      return false;
     }
+    return true;
+  }
+
+  /**
+   * Make the preview, once the graphics card has drawn the view's own frames: reading the figure back waits for all it was
+   * given, which for a large model would hold up the page.
+   */
+  private makePreview(): void {
+    this.previewTimer = 0;
+    const loaded = this.loaded;
+    const viewer = this.viewer;
+    if (!viewer || !this.previewReady()) return;
+    const light = this.lightModel();
+    if (light === undefined) return;
     const token = ++this.previewToken;
+    this.previewPending = true;
+    void viewer.drawn().then(() => {
+      if (token !== this.previewToken) return;
+      this.previewPending = false;
+      // (asked for again meanwhile: that one makes it)
+      if (this.loaded === loaded && this.previewTimer === 0 && this.previewReady()) this.drawPreview(light, token);
+    });
+  }
+
+  /**
+   * The figure drawn small, as exporting it now would give it (at most FIGURE_PREVIEW.WIDTH × MAX_HEIGHT px); of a large
+   * model from a lighter one (lightModel), which no exported figure is.
+   */
+  private drawPreview(light: SimplifiedMesh | null, token: number): void {
+    const t0 = performance.now();
     let fig: Figure | null = null;
     try {
       const full = this.figureLayout();
-      if (full) fig = this.makeFigure(undefined, Math.min(1, FIGURE_PREVIEW.WIDTH / full.width, FIGURE_PREVIEW.MAX_HEIGHT / full.height));
+      if (full) fig = this.makeFigure(undefined, Math.min(1, FIGURE_PREVIEW.WIDTH / full.width, FIGURE_PREVIEW.MAX_HEIGHT / full.height), light);
+      this.previewDrawn = { faces: (light?.index ?? this.loaded!.geometry.index!.array).length / 3, ms: performance.now() - t0 };
     } catch {
       fig = null;
     } finally {
@@ -3565,6 +3688,10 @@ export class App implements AppApi {
 
   edgeAngleResult(curveId: string): EdgeAngleResult | null {
     return this.edgeResults.get(curveId)?.result ?? null;
+  }
+
+  coarseMesh(): number | null {
+    return this.measureBase ? coarseMeshMm(this.measureBase.meanEdge, this.store.state.specimen.unit) : null;
   }
 
   /**
@@ -5269,8 +5396,11 @@ export class App implements AppApi {
     }
     // edits of a read-only folder that were not downloaded would be lost with it
     if (this.lossOnLeaving() && !(await this.feedback.confirm(t('dlg.closeModel.title'), t('dlg.closeModel.notDownloaded'), t('dlg.closeModel.yes'), t('dlg.cancel')))) return;
+    // (with its place in the folder left)
+    this.flushAutosave();
     this.workspace = ws;
     this.wsIndex = -1;
+    this.modelPath = null;
     this.projectHandle = null;
     this.updateStartPage();
     const { ids, duplicates } = specimenIds(ws.meshes);
@@ -5283,6 +5413,7 @@ export class App implements AppApi {
     this.gmSeen.clear();
     this.folderSharp = await this.readFolderSharp(ws);
     this.folderGm = await this.readFolderGm(ws);
+    this.folderFrame = await this.readFolderFrame(ws);
     this.sidebar.refresh('workspace');
     // the list shows each model's type: every project file is read once, in the background
     const index = this.projectIndex;
@@ -5320,12 +5451,13 @@ export class App implements AppApi {
     const path = ws.meshes[i];
     const projects = await this.folderProjects(path);
     this.wsIndex = i;
-    await this.openMeshFile(await ws.read(path), { project: projects, quiet, specimenId: this.wsIds.get(path) });
+    await this.openMeshFile(await ws.read(path), { project: projects, quiet, specimenId: this.wsIds.get(path), path });
     if (this.store.state.mesh?.fileName !== baseName(path)) this.wsIndex = -1;
     this.sidebar.refresh('workspace');
     // its IGES file to align: into that mode with it
     const iges = this.pendingAlign.get(path);
     if (iges && !quiet && this.wsIndex === i) await this.alignFromFolder(path, iges);
+    if (this.wsIndex === i) await this.giveDefaultFrame();
   }
 
   stepWorkspace(step: number): void {
@@ -5538,6 +5670,7 @@ export class App implements AppApi {
     const files = [...this.sessionProjects].map(([p, text]) => ({ name: projectPathFor(p), data: enc.encode(text) }));
     if (this.folderSharp) files.push({ name: SHARP_EDGE_FILE, data: enc.encode(JSON.stringify(this.folderSharp, null, 2)) });
     if (this.folderGm) files.push({ name: GM_CONFIG_FILE, data: enc.encode(JSON.stringify(this.folderGm, null, 2)) });
+    if (this.folderFrame) files.push({ name: DEFAULT_FRAME_FILE, data: enc.encode(JSON.stringify({ source: this.folderFrame }, null, 2)) });
     const outcome = await saveFile(name, zipStored(files), 'application/zip');
     if (outcome === 'saved') {
       this.undownloaded.clear();
@@ -5614,7 +5747,7 @@ export class App implements AppApi {
       folder: this.workspace?.name ?? null,
       kind,
       options,
-      parameters: { flake: FLAKE_PARAMETERS, symmetry: SYMMETRY_PARAMETERS, edgeAngle: EDGE_ANGLE_PARAMETERS, measuredLine: MEASURED_LINE_PARAMETERS, retouchIndex: RETOUCH_INDEX_PARAMETERS, workingEdge: WORKING_EDGE_PARAMETERS, sharpEdge: { ...SHARP_EDGE_PARAMETERS, rule: this.folderSharp ?? this.store.state.sharpEdge }, gm: gmConfigSummary(this.folderGm ?? this.store.state.gm), gmTemplate: GM_TEMPLATE_PARAMETERS, tps: TPS_PARAMETERS },
+      parameters: { flake: FLAKE_PARAMETERS, symmetry: SYMMETRY_PARAMETERS, edgeAngle: EDGE_ANGLE_PARAMETERS, measuredLine: MEASURED_LINE_PARAMETERS, retouchIndex: RETOUCH_INDEX_PARAMETERS, workingEdge: WORKING_EDGE_PARAMETERS, sharpEdge: { ...SHARP_EDGE_PARAMETERS, rule: this.folderSharp ?? this.store.state.sharpEdge }, gm: gmConfigSummary(this.folderGm ?? this.store.state.gm), gmTemplate: GM_TEMPLATE_PARAMETERS, tps: TPS_PARAMETERS, normalFrame: NORMAL_FRAME, ...(this.workspace ? { defaultFrame: this.defaultFrame() } : {}) },
       gm: this.gmManifestOfOpen(),
       duplicateNames: this.wsDuplicates,
     };
@@ -5647,11 +5780,12 @@ export class App implements AppApi {
       const specimens: BatchSpecimen[] = [];
       const listed: Manifest['specimens'] = [];
       const failures: BatchFailure[] = [];
+      const pairing: ModelPairing = { hashes: new Map(), given: new Set() };
       for (const [i, path] of ws.meshes.entries()) {
         if (batch.cancelled) break;
         // each model on its own: one that cannot be read or measured is listed and left out
         try {
-          const { specimens: rows, entries } = await this.folderSpecimen(i, path, index, measurer);
+          const { specimens: rows, entries } = await this.folderSpecimen(i, path, index, measurer, pairing);
           specimens.push(...rows);
           listed.push(...entries);
         } catch (e) {
@@ -5685,32 +5819,49 @@ export class App implements AppApi {
   }
 
   /**
-   * One model of a summary export: its checksum finds its projects (the index), one set of rows each (its own project first); their
-   * stored results are used when they can stand for the model, else the model is read and measured (in the worker). The open model
-   * uses what is on screen.
+   * One model of a summary export: its checksum finds its projects (the index; `pairing`: each goes with one model of the folder),
+   * one set of rows each (its own project first); their stored results are used when they can stand for the model, else the model is
+   * read and measured (in the worker). The open model uses what is on screen.
    */
-  private async folderSpecimen(i: number, path: string, index: ProjectIndex, measurer: MeshMeasurer): Promise<{ specimens: BatchSpecimen[]; entries: Manifest['specimens'] }> {
+  private async folderSpecimen(i: number, path: string, index: ProjectIndex, measurer: MeshMeasurer, pairing: ModelPairing): Promise<{ specimens: BatchSpecimen[]; entries: Manifest['specimens'] }> {
     const ws = this.workspace!;
     const sha = await measurer.hash(i, await ws.read(path));
+    pairing.hashes.set(path, sha);
+    const hashOf = async (model: string): Promise<string | null> => {
+      const known = pairing.hashes.get(model);
+      if (known !== undefined) return known;
+      const j = ws.meshes.indexOf(model);
+      const other = await ws
+        .read(model)
+        .then((f) => measurer.hash(j, f))
+        .catch(() => null);
+      measurer.drop(j);
+      pairing.hashes.set(model, other);
+      return other;
+    };
     const own = projectPathFor(path), old = legacyProjectPathFor(path);
     const asBatch = (p: IndexedProject): BatchProject => ({ path: p.path, state: p.state, derived: p.derived, appVersion: p.appVersion });
-    let projects = index.forMesh(sha).map(asBatch);
+    let projects = (await index.forModel(path, sha, ws.meshes, hashOf, pairing.given)).map(asBatch);
     // the copy an earlier version kept next to the model gives way to the one in LithicAnalyst/projects
     if (projects.some((p) => p.path === own)) projects = projects.filter((p) => p.path !== old);
     let primary = projects.find((p) => p.path === own) ?? projects.find((p) => p.path === old) ?? projects[0] ?? null;
     const loaded = this.loaded, base = this.measureBase;
-    const open = this.store.state.mesh?.sha256 === sha && !!loaded && !!base;
+    const st = this.store.state;
+    const kept = !!primary && (primary.path === own || primary.path === old);
+    // the model on screen, by its place in the folder (another file there may be the same model, with annotations of its own); opened
+    // and not worked on, it has nothing to put beside what other observers' project files say
+    const open = this.modelPath === path && st.mesh?.sha256 === sha && !!loaded && !!base && (kept || !projects.length || st.modifiedAt !== st.createdAt);
     let measure: (p: BatchProject, k: number) => ModelMeasures;
     if (open) {
       // the open model: its current annotations and results
       measurer.drop(i);
       const live: BatchProject = {
-        path: primary?.path ?? own,
+        path: kept ? primary!.path : own,
         state: structuredClone(this.store.state) as ProjectState,
         derived: { regions: this.regions?.results ?? [], regionTotals: this.regions?.totals ?? null, nodule: this.nodule, symmetry: { parameters: SYMMETRY_PARAMETERS, refs: this.symmetryValues() }, planes: this.planes, flake: this.flake ? { measures: this.flake.measures } : null, edgeAngles: { curves: this.edgeAngleCurves() }, retouchAngles: { curves: this.retouchAngleCurves() }, retouchIndices: this.retouchIndex?.indices ?? null, workingEdges: { edges: this.workingEdgeDetails().map((d) => d.row) }, gm: this.gm ? { config: this.store.state.gm, ...this.gm } : null },
         appVersion: __APP_VERSION__,
       };
-      projects = projects.map((p) => (p === primary ? live : p));
+      projects = kept ? projects.map((p) => (p === primary ? live : p)) : [live, ...projects];
       primary = live;
       const positions = loaded!.geometry.getAttribute('position').array as Float32Array;
       const vertices = this.vertexAxes();
@@ -5834,11 +5985,13 @@ export class App implements AppApi {
   // ------------------------------------------------------------ export
 
   /** The data files the current mode exports (figures and sections have their own buttons). */
-  private exportables(bom: boolean): Array<{ key: string; label: string; name: string; available: boolean; text: () => string }> {
+  private exportables(bom: boolean): Array<{ key: string; label: string; name: string; available: boolean; chosen: boolean; text: () => string }> {
     const st = this.store.state;
     const stem = this.stem();
     const opts = { excelBom: bom };
-    const csv = (key: string, label: string, suffix: string, available: boolean, text: () => string) => ({ key, label, name: `${stem}_${suffix}`, available, text });
+    const csv = (key: string, label: string, suffix: string, available: boolean, text: () => string, chosen = available) => ({ key, label, name: `${stem}_${suffix}`, available, chosen, text });
+    // the specimen frame, for the coordinates of the other files (without one its row is empty: there, but not chosen beforehand)
+    const frames = csv('frames', t('export.frames'), 'frames.csv', true, () => framesCsv(st, opts), !!st.specimen.frame);
     if (this.mode === 'annotate') {
       const lm = this.landmarks;
       return [
@@ -5852,6 +6005,7 @@ export class App implements AppApi {
           : []),
         csv('curves', t('export.curvesCsv'), 'curves.csv', st.curves.length > 0, () => curveCsv(st, opts)),
         csv('regions', t('export.regions'), 'regions.csv', !!this.regions?.results.length, () => regionsCsv(st, this.regions?.results ?? [], opts)),
+        frames,
         ...(this.isGeneric()
           ? []
           : [
@@ -5912,9 +6066,14 @@ export class App implements AppApi {
               csv('working-edges', t('export.workingEdges'), 'working_edges.csv', this.workingEdgeDetails().length > 0, () => workingEdgesCsv(st, this.workingEdgeDetails().map((d) => d.row), this.edgeAngleCurves(), opts)),
             ]
           : hasEdgeAngles(st.specimen.type)
-            ? [csv('edge-angles', t(edgeAngleKey('export.edgeAngles', st.specimen.type)), 'edge_angles.csv', this.edgeAngleCurves().length > 0, () => edgeAnglesCsv(st, this.edgeAngleCurves(), opts))]
+            ? [
+                csv('edge-angles', t(edgeAngleKey('export.edgeAngles', st.specimen.type)), 'edge_angles.csv', this.edgeAngleCurves().length > 0, () => edgeAnglesCsv(st, this.edgeAngleCurves(), opts)),
+                // (a row per curve, as in the folder's summary: its mean angles)
+                csv('working-edges', t('export.workingEdges.core'), 'working_edges.csv', this.workingEdgeDetails().length > 0, () => workingEdgesCsv(st, this.workingEdgeDetails().map((d) => d.row), this.edgeAngleCurves(), opts)),
+              ]
             : []),
         csv('measurements', t('export.measurements'), 'measurements.csv', !!this.auto, () => measurementsCsv(st, this.auto, opts, this.regions?.totals ?? null, this.nodule, this.currentFile())),
+        frames,
         csv('manual', t('export.manualMeasurements'), 'manual_measurements.csv', st.measurements.length > 0, () => manualMeasurementsCsv(st, opts)),
         csv('planes', t('export.planes'), 'planes.csv', st.planes.length > 0, () => planesCsv(st, this.planes, opts)),
         csv('symmetry', t('export.symmetry'), 'symmetry.csv', st.symmetry.length > 0, () => symmetryCsv(st, this.symmetryValues(), opts)),
@@ -5948,7 +6107,7 @@ export class App implements AppApi {
     if (!files.length) return;
     const ws = this.workspace;
     const boxes = files.map((f) =>
-      h('input', { type: 'checkbox', id: `export-file-${f.key}`, 'data-key': f.key, checked: f.available, disabled: !f.available }) as HTMLInputElement,
+      h('input', { type: 'checkbox', id: `export-file-${f.key}`, 'data-key': f.key, checked: f.chosen, disabled: !f.available }) as HTMLInputElement,
     );
     const bom = h('input', { type: 'checkbox', id: 'export-bom', checked: this.display.excelBom }) as HTMLInputElement;
     const list = h(
@@ -7097,7 +7256,8 @@ export class App implements AppApi {
     this.configBox = null;
     this.autoFrameKey = '';
     const g = loaded.geometry;
-    void runSliced(surfaceMeasuresSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array)).then(async (base) => {
+    this.measuring = runSliced(surfaceMeasuresSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array));
+    void this.measuring.then(async (base) => {
       if (token !== this.measureToken) return;
       this.measureBase = base;
       this.updateAuto();
@@ -7520,17 +7680,19 @@ export class App implements AppApi {
     this.profileAt = 0.5;
     this.ringLayer?.clear();
     this.loaded = null;
+    this.previewLight = null;
     this.syncConfigViews();
   }
 
-  /** `specimenId`: the ID a new project gets (in a folder, see specimenIds); else the file name without its extension. */
-  private installMesh(loaded: LoadedMesh, specimenId?: string): void {
+  /** `specimenId`: the ID a new project gets (in a folder, see specimenIds); else the file name without its extension. `path`: the model's place in the open folder. */
+  private installMesh(loaded: LoadedMesh, specimenId?: string, path?: string): void {
     const v = this.viewer;
     if (!v) return;
     // an unfinished curve is kept with the previous model, then saved
     this.tools?.cancel();
     this.flushAutosave();
     this.releaseMesh();
+    this.modelPath = path ?? null;
     // the previous model's project file is not this one's
     this.projectHandle = null;
     this.loaded = loaded;
@@ -7610,6 +7772,7 @@ export class App implements AppApi {
     this.viewer?.clearMesh();
     this.measureToken++;
     this.measureBase = null;
+    this.measuring = null;
     this.auto = null;
     this.autoMorph = null;
     this.autoFrameKey = '';
@@ -7621,6 +7784,7 @@ export class App implements AppApi {
     this.lastHover = null;
     this.workspace = null;
     this.wsIndex = -1;
+    this.modelPath = null;
     this.projectIndex = null;
     this.wsIds = new Map();
     this.wsDuplicates = [];
@@ -7650,8 +7814,8 @@ export class App implements AppApi {
   }
 
   /** `project`: the project file kept next to the model in a workspace; `quiet`: no questions (batch runs). */
-  /** `project`: project files that may be the model's (a folder's); `quiet`: no questions (batch runs); `specimenId`: for a new project. */
-  private async openMeshFile(file: File, opts: { project?: ProjectState[]; quiet?: boolean; specimenId?: string } = {}): Promise<void> {
+  /** `project`: project files that may be the model's (a folder's); `quiet`: no questions (batch runs); `specimenId`: for a new project; `path`: its place in the open folder. */
+  private async openMeshFile(file: File, opts: { project?: ProjectState[]; quiet?: boolean; specimenId?: string; path?: string } = {}): Promise<void> {
     if (!this.viewer) return;
     const host = this.startShown() ? this.startEl : this.viewportEl;
     try {
@@ -7662,7 +7826,7 @@ export class App implements AppApi {
       this.feedback.busy(t('load.indexing'), host);
       await nextFrame();
       const loaded = buildLoadedMesh(raw);
-      this.installMesh(loaded, opts.specimenId);
+      this.installMesh(loaded, opts.specimenId, opts.path);
       this.feedback.busy(null);
       if (!opts.quiet) this.feedback.toast(t('toast.loaded', { name: file.name }));
       await this.afterMeshLoaded(loaded, opts);
@@ -7695,7 +7859,8 @@ export class App implements AppApi {
       if (kept) this.applyProject(kept, null);
       return;
     }
-    const entry = readAutosave(loaded.info.sha256);
+    const found = readAutosave(loaded.info.sha256);
+    const entry = found && autosaveFits(found, this.modelPath, this.workspace?.meshes ?? []) ? found : null;
     // the project next to the model wins, unless the browser holds later edits of it
     const later = (entry?.file as { modifiedAt?: string } | undefined)?.modifiedAt ?? '';
     if (kept && !(later > kept.modifiedAt)) {
@@ -7783,7 +7948,7 @@ export class App implements AppApi {
     this.autosaveTimer = 0;
     const st = this.store.state;
     if (!st.mesh) return;
-    const ok = writeAutosave(st.mesh.sha256, serializeProject(st, __APP_VERSION__, this.meshResults()));
+    const ok = writeAutosave(st.mesh.sha256, serializeProject(st, __APP_VERSION__, this.meshResults()), this.modelPath);
     this.autosaveFailed = !ok;
     // the browser's storage is small; say so once instead of failing silently
     if (!ok && !this.autosaveWarned) {
@@ -8342,6 +8507,7 @@ export class App implements AppApi {
       exportRetouchAnglesCsvText: () => retouchAnglesCsv(this.store.state, this.retouchAngleCurves(), { excelBom: false }),
       /** Each working edge's row, why what is empty is empty, and how it is drawn. */
       workingEdges: () => ({ rows: this.workingEdgeDetails().map((d) => ({ ...d.row, reasons: d.reasons, focus: d.focus })), drawn: this.workingEdgeLayer?.counts() ?? null, picked: this.planEdgeId, pending: this.tools?.activeTool instanceof WorkingEdgeTool ? this.tools.activeTool.pending() : null }),
+      exportFramesCsvText: () => framesCsv(this.store.state, { excelBom: false }),
       exportWorkingEdgesCsvText: () => workingEdgesCsv(this.store.state, this.workingEdgeDetails().map((d) => d.row), this.edgeAngleCurves(), { excelBom: false }),
       /** What the 3D view draws now: arrows, curves, fixed landmarks, working edges and painted regions by id; semilandmarks counted. */
       drawn: () => {
@@ -8410,7 +8576,7 @@ export class App implements AppApi {
       },
       /** The figure's preview: its picture's URL (null: none), and how many have been made. */
       // 'scheduled': made after the delay; 'held': waiting for the button to be let go; 'idle': nothing to come
-      figurePreview: () => ({ url: this.previewUrl, made: this.previewMade, timer: this.previewTimer < 0 ? 'held' : this.previewTimer > 0 ? 'scheduled' : 'idle' }),
+      figurePreview: () => ({ url: this.previewUrl, made: this.previewMade, ...this.previewDrawn, timer: this.previewTimer < 0 ? 'held' : this.previewTimer > 0 || this.previewPending ? 'scheduled' : 'idle' }),
       /** Render the figure; PNG bytes as base64, or the SVG text. */
       figure: async (format: 'png' | 'svg') => {
         const fig = this.makeFigure();
@@ -8523,9 +8689,6 @@ export class App implements AppApi {
     (window as unknown as { lithicanalyst: typeof api }).lithicanalyst = api;
   }
 }
-
-/** The file name of a path in a folder. */
-const baseName = (path: string): string => path.split('/').pop() ?? path;
 
 /** A semilandmark row key (`<set label>_<number>`) as the landmark layer's point id (`<set id>#<index>`). */
 function semilandmarkPoint(st: Readonly<ProjectState>, key: string): string | undefined {

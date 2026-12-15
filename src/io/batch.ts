@@ -15,7 +15,7 @@ import type { AutoMeasurements, EdgeAngleCurve, FlakeDerived, GmDerived, MeshRes
 import { hasEdgeAngles, hasWorkingEdges } from '../core/fields';
 import { measurementValue } from '../core/measurements';
 import { hasVector, type ProjectState, type Vec3 } from '../core/types';
-import { configurationCsv, csvCell, curveCsv, edgeAnglesCsv, edgeSharpCsv, invasivenessCsv, retouchAnglesCsv, retouchSectionsCsv, retouchSegmentsCsv, flakesCsv, flakingSurfacesCsv, fmt, manualMeasurementsCsv, measurementsCsv, planesCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv, type CsvOptions } from './csv';
+import { configurationCsv, csvCell, curveCsv, edgeAnglesCsv, edgeSharpCsv, invasivenessCsv, retouchAnglesCsv, retouchSectionsCsv, retouchSegmentsCsv, flakesCsv, flakingSurfacesCsv, fmt, framesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv, type CsvOptions } from './csv';
 import { gmCurvesCsv, gmLandmarksCsv, gmLandPairsCsv, gmModelsCsv, gmOutlinesCsv, gmSmvectorCsv, gmSurfacesCsv, gmSurpCsv, landmarksCsv, landmarksTps } from './landmarks';
 
 /** One specimen of a batch: its project (or a fresh one), measured on its model. */
@@ -405,6 +405,8 @@ export function batchOutputs(specimens: readonly BatchSpecimen[], opts: CsvOptio
   const typed = specimens.filter((s) => s.state.specimen.type !== 'generic');
   const out: Array<{ suffix: string; text: string }> = [
     { suffix: 'measurements.csv', text: merged((s) => measurementsCsv(s.state, s.auto, plain, s.regionTotals, s.nodule, s.file)) },
+    // (every specimen, also one without a frame: its row says so)
+    { suffix: 'frames.csv', text: merged((s) => framesCsv(s.state, plain)) },
   ];
   const kinds: Array<[string, (s: BatchSpecimen) => string, (readonly BatchSpecimen[])?]> = [
     ['scar_vectors.csv', (s) => scarVectorCsv(s.state, plain, s.configuration)],

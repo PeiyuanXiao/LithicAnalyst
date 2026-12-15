@@ -17,6 +17,7 @@ import { edgeAxis, edgeLabels, placedEdges, sharpPieces, type WorkingEdgeRow } f
 import { frameSource, type AutoMeasurements, type EdgeAngleCurve } from '../core/derived';
 import { CURVE_FIELDS, hasWorkingEdges, SCAR_FIELDS } from '../core/fields';
 import { measurementUnit, measurementValue } from '../core/measurements';
+import { frameAxes } from '../core/frame';
 import { vectorLength } from '../core/store';
 import { hasVector, scarSources, type ProjectState } from '../core/types';
 import { distance } from '../core/vec';
@@ -179,6 +180,23 @@ export function edgeSharpCsv(state: Readonly<ProjectState>, curves: readonly Edg
     for (const s of sharpPieces(sharp.segments, placed, r.length, line.closed)) rows.push([csvCell(state.specimen.id), csvCell(c.label), rule.method, cell(distance), cell(rule.threshold), String(s.segment), fmt(s.start), fmt(s.end), fmt(s.length), csvCell(s.edge)].join(','));
   }
   return (opts.excelBom ? '﻿' : '') + [header, ...rows].join('\n') + '\n';
+}
+
+/** A component of a frame, as its matrix is stored (to 9 decimals). */
+const frameCell = (v: number): string => String(Math.round(v * 1e9) / 1e9 + 0);
+
+/** The columns of frames.csv after `specimen_id`. */
+export const FRAME_COLUMNS = ['source', ...(['x_axis', 'y_axis', 'z_axis', 'origin'] as const).flatMap((v) => ['x', 'y', 'z'].map((c) => `${v}_${c}`))];
+
+/**
+ * The specimen frame, one row (also without one: its source and numbers empty): the unit axes and the origin in original
+ * coordinates, so that specimen = R · (p − origin) with the axes X, Y, Z as the rows of R (core/frame.ts).
+ */
+export function framesCsv(state: Readonly<ProjectState>, opts: CsvOptions): string {
+  const f = state.specimen.frame;
+  const a = f ? frameAxes(f.matrix) : null;
+  const cells = f && a ? [csvCell(f.source), ...[a.x, a.y, a.z, a.origin].flat().map(frameCell)] : FRAME_COLUMNS.map(() => '');
+  return (opts.excelBom ? '\ufeff' : '') + [['specimen_id', ...FRAME_COLUMNS].join(','), [csvCell(state.specimen.id), ...cells].join(',')].join('\n') + '\n';
 }
 
 /** The columns of working_edges.csv after `specimen_id`. */

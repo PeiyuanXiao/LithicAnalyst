@@ -74,7 +74,7 @@ import { fmtCount, fmtDuration, fmtNum, fmtQuantity, MISSING, quantityUnit, type
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { vectorLength } from '../core/store';
 import { deleteWorkingEdge, updateWorkingEdge } from '../core/actions';
-import { retouchSettingsOf, scarsToCheck, type AttributeValue, type Curve, type Measurement, type PlaneMethod, type Scar, type SymmetryRef, type SymmetrySource, type Vec3, type GmConfig, type SharpEdgeRule } from '../core/types';
+import { retouchSettingsOf, scarsToCheck, type AttributeValue, type Curve, type DefaultFrame, type Measurement, type PlaneMethod, type Scar, type SymmetryRef, type SymmetrySource, type Vec3, type GmConfig, type SharpEdgeRule } from '../core/types';
 import { readPref, writePref } from '../io/autosave';
 import { ARROW_COLORS, arrowColor, arrowColorModeOf, type ArrowColorMode } from '../render/arrowLayer';
 import { CURVE_COLORS, curveColor } from '../render/curveLayer';
@@ -1341,12 +1341,19 @@ function edgeAngleSection(api: AppApi): Section {
     const n = t(x.n === 1 ? 'edge.mean.one' : 'edge.mean.n', { n: fmtCount(x.n) });
     return x.sd === null ? n : `SD ${fmtQuantity('angle', x.sd)}° · ${n}`;
   };
+  /** Why a side has no triangles in the surface average's slab, when the mesh is too coarse for it (null: it is not). */
+  const tooCoarse = (): string | null => {
+    const mm = api.coarseMesh();
+    return mm === null ? null : t('edge.mean.coarse', { n: fmtNum(mm, 2) });
+  };
   /** The table of means of the curve `id` over the stretch in view (null: all of it), the cells shown marked. */
   const meanTable = (id: string, edge: string | null, chosen: string): HTMLElement | null => {
     const got = api.edgeAngleMeansOf(id, edge);
     if (!got) return null;
     const m = api.edgeMethod;
-    const empty = t(!got.stations.length ? 'edge.mean.noStations' : m === 'surface_average' ? 'edge.mean.oneSide' : 'edge.mean.tooShort');
+    const at = api.edgeAngleResult(id)?.stations;
+    const coarse = m === 'surface_average' && got.stations.some((k) => at?.[k]?.point) ? tooCoarse() : null;
+    const empty = !got.stations.length ? t('edge.mean.noStations') : (coarse ?? t(m === 'surface_average' ? 'edge.mean.oneSide' : 'edge.mean.tooShort'));
     const row = {
       head: t(`edge.method.${m}`),
       cells: EDGE_ANGLE_DISTANCES_MM.map((d, i): MeasureCell => {
@@ -1382,7 +1389,7 @@ function edgeAngleSection(api: AppApi): Section {
     const u = quantityUnit('length', unit);
     return edge.distances.map((d, i) => {
       const label = `${fmtNum(d, d < 1 ? 2 : 0)}${u ? ` ${u}` : ''}`;
-      return { id: `d${EDGE_ANGLE_DISTANCES_MM[i]}`, key: label, label, color: `var(--series-${i + 1})`, values: edge.stations.map((s) => s[m][i]) };
+      return { id: `d${EDGE_ANGLE_DISTANCES_MM[i]}`, key: label, label, color: `var(--series-${i + 1})`, values: edge.stations.map((s) => s[m][i]), ...(m === 'surface_average' ? { why: (k: number) => (edge.stations[k].point ? tooCoarse() : null) } : {}) };
     });
   };
   const measured = () => api.store.state.curves.filter((c) => measuresEdgeAngle(c, api.store.state.specimen.type));
@@ -2019,7 +2026,7 @@ function orientationSection(api: AppApi): Section {
     });
     return s;
   };
-  // to the right: clockwise on the page; the top toward the viewer; the front to the right
+  // each row: the button to the slider's left, the one to its right, the slider; to the right: clockwise on the page; the top toward the viewer; the front to the right
   const fine = fineSlider('frame-fine', t('frame.fine'), 'z', -1);
   const fineX = fineSlider('frame-fine-x', t('frame.fineX'), 'x', 1);
   const fineY = fineSlider('frame-fine-y', t('frame.fineY'), 'y', 1);
@@ -2037,11 +2044,11 @@ function orientationSection(api: AppApi): Section {
       h('span', { class: 'ctl-label' }, t('frame.aboutZ')),
       h('div', { class: 'frame-turn' }, ccw, cw, fine.el),
       h('span', { class: 'ctl-label' }, t('frame.aboutX')),
-      h('div', { class: 'frame-turn' }, tiltForward, tiltBack, fineX.el),
+      h('div', { class: 'frame-turn' }, tiltBack, tiltForward, fineX.el),
       h('span', { class: 'ctl-label' }, t('frame.aboutY')),
-      h('div', { class: 'frame-turn' }, swivelLeft, swivelRight, flip, fineY.el),
+      h('div', { class: 'frame-turn' }, swivelLeft, swivelRight, fineY.el),
     ),
-    h('div', { class: 'frame-foot' }, view, clearBtn),
+    h('div', { class: 'frame-foot' }, view, flip, clearBtn),
   );
   const refresh = (kind: RefreshKind) => {
     if (!['all', 'mesh', 'specimen', 'planes', 'arrows'].includes(kind)) return;
@@ -3477,7 +3484,16 @@ function workspaceSection(api: AppApi): Section {
   // what a model not yet annotated becomes: the same choice as the start page's and the specimen panel's
   const newType = segmented('workspace-new-type', t('workspace.newType'), SPECIMEN_TYPES.map((x) => ({ value: x, label: t(`specimen.type.${x}`) })), api.newSpecimenTypeOf(), (v) => api.setNewSpecimenType(v as SpecimenType));
   newType.el.classList.add('workspace-new-type');
-  body.append(newType.el, name, h('div', { class: 'workspace-filters' }, filter, typeFilter), list, h('div', { class: 'workspace-nav' }, prev, next, nextNew, download), progress);
+  // the frame the folder's cores and generic specimens start with
+  const defaultFrame = h(
+    'select',
+    { id: 'workspace-default-frame', class: 'ctl-select', onchange: () => api.setDefaultFrame(defaultFrame.value as DefaultFrame) },
+    h('option', { value: 'none' }, t('workspace.defaultFrame.none')),
+    h('option', { value: 'normals' }, t('frame.fromNormals')),
+    h('option', { value: 'model' }, t('frame.fromModel')),
+  ) as HTMLSelectElement;
+  const frameRow = h('div', { class: 'ctl' }, h('label', { class: 'ctl-label', for: 'workspace-default-frame' }, t('workspace.defaultFrame')), defaultFrame);
+  body.append(newType.el, frameRow, name, h('div', { class: 'workspace-filters' }, filter, typeFilter), list, h('div', { class: 'workspace-nav' }, prev, next, nextNew, download), progress);
 
   let shown: number[] = [];
   let lastIndex = -2;
@@ -3525,6 +3541,7 @@ function workspaceSection(api: AppApi): Section {
     if (!['all', 'workspace', 'mesh'].includes(kind)) return;
     const ws = api.workspaceInfo();
     if (!ws) return;
+    defaultFrame.value = api.defaultFrame();
     clear(name);
     name.append(h('span', { class: 'workspace-name', id: 'workspace-name' }, ws.name), ws.writable ? h('span') : h('span', { class: 'tag', id: 'workspace-readonly' }, t('workspace.readOnly')));
     const b = api.batchInfo();

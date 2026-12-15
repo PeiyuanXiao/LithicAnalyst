@@ -3,10 +3,10 @@ import type { Vec3 } from '../core/types';
 import type { Viewer } from './viewer';
 
 /** Size of the drawing (px, square), and the length of an axis seen side on. */
-const SIZE = 60;
-const LENGTH = 19;
+const SIZE = 98;
+const LENGTH = 34;
 /** The letter's centre this far beyond the axis's end (px). */
-const LETTER_GAP = 7;
+const LETTER_GAP = 9;
 /** An axis pointing away from the viewer more than this (the cosine) is drawn faint, behind the others. */
 const AWAY = -0.15;
 

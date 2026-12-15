@@ -92,6 +92,9 @@ export interface AppApi {
   /** What a model not yet annotated becomes (the `specimenType` preference: the start page and the specimen panel set it too). */
   newSpecimenTypeOf(): import('../core/fields').SpecimenType;
   setNewSpecimenType(type: import('../core/fields').SpecimenType): void;
+  /** The frame the open folder gives to cores and generic specimens opened without one. */
+  defaultFrame(): import('../core/types').DefaultFrame;
+  setDefaultFrame(source: import('../core/types').DefaultFrame): void;
   /** The last change was the user's own (not a model or project opened, undo or redo): what it changed may flash. */
   userChanged(): boolean;
   hasScanColors(): boolean;
@@ -248,6 +251,8 @@ export interface AppApi {
   facesOpen(): boolean;
   /** A curve's edge angles (null: not measured, or not yet). */
   edgeAngleResult(curveId: string): import('../compute/edgeAngle').EdgeAngleResult | null;
+  /** The mesh's mean edge length in mm when it is too coarse for the surface average (null: it is not). */
+  coarseMesh(): number | null;
   /** The method the chart and the colours show. */
   readonly edgeMethod: import('../compute/edgeAngle').EdgeAngleMethod;
   /** A curve's mean edge angles over all its stations (`edge` null) or a working edge's (by label), and the stations in scope. */

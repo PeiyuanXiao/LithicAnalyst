@@ -356,16 +356,22 @@ function extentsAlong(ctx: FigureContext, frame: readonly number[], axes: Record
   const key = `${frame.join()}|${ctx.offset.join()}`;
   const hit = typeof p === 'object' ? extentCache.get(p) : undefined;
   if (hit?.key === key) return { lo: { ...hit.lo }, hi: { ...hit.hi } };
-  const lo = { x: Infinity, y: Infinity, z: Infinity };
-  const hi = { x: -Infinity, y: -Infinity, z: -Infinity };
+  // (plain numbers: a million vertices are gone through each time the specimen is turned)
+  const [ox, oy, oz] = ctx.offset;
+  const [xx, xy, xz] = axes.x, [yx, yy, yz] = axes.y, [zx, zy, zz] = axes.z;
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
   for (let i = 0; i + 2 < p.length; i += 3) {
-    const q: Vec3 = [p[i] + ctx.offset[0], p[i + 1] + ctx.offset[1], p[i + 2] + ctx.offset[2]];
-    for (const a of ['x', 'y', 'z'] as Axis[]) {
-      const d = vdot(q, axes[a]);
-      if (d < lo[a]) lo[a] = d;
-      if (d > hi[a]) hi[a] = d;
-    }
+    const a = p[i] + ox, b = p[i + 1] + oy, c = p[i + 2] + oz;
+    const x = a * xx + b * xy + c * xz, y = a * yx + b * yy + c * yz, z = a * zx + b * zy + c * zz;
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+    if (z < z0) z0 = z;
+    if (z > z1) z1 = z;
   }
+  const lo = { x: x0, y: y0, z: z0 };
+  const hi = { x: x1, y: y1, z: z1 };
   if (typeof p === 'object') extentCache.set(p, { key, lo: { ...lo }, hi: { ...hi } });
   return { lo, hi };
 }

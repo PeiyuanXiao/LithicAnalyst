@@ -1,5 +1,6 @@
 import { parseProjectFile, PROJECT_FORMAT, upgradeDerived } from '../core/schema';
 import type { ProjectState } from '../core/types';
+import { baseName, legacyProjectPathFor, projectPathFor } from './workspace';
 
 /** A project file of the folder, read once. */
 export interface IndexedProject {
@@ -72,7 +73,34 @@ export class ProjectIndex {
     return this.byPath.get(path);
   }
 
-  /** The project files of the model with this checksum, in path order. */
+  /**
+   * The project files whose rows a summary gives with model `path`, in path order. Each file goes with one model, also when the
+   * folder has the same model more than once (files with the same bytes): the one it is kept for by its path
+   * (LithicAnalyst/projects/…, or next to the model), else one with the name it was made on, else the first asked about.
+   * `hashOf`: another model's checksum, asked only when a project file points at that model (null: it cannot be read).
+   * `given`: the files given out so far, kept over the models of one export.
+   */
+  async forModel(path: string, sha256: string, models: readonly string[], hashOf: (model: string) => Promise<string | null>, given: Set<string>): Promise<IndexedProject[]> {
+    const out: IndexedProject[] = [];
+    for (const p of this.forMesh(sha256)) {
+      if (given.has(p.path)) continue;
+      const kept = models.filter((m) => projectPathFor(m) === p.path || legacyProjectPathFor(m) === p.path);
+      const named = models.filter((m) => baseName(m) === p.state.mesh?.fileName);
+      let another = false;
+      for (const group of [kept, named]) {
+        if (group.includes(path)) break;
+        // (a model replaced by another file does not keep the project made on the old one)
+        for (const m of group) another ||= (await hashOf(m)) === sha256;
+        if (another) break;
+      }
+      if (another) continue;
+      given.add(p.path);
+      out.push(p);
+    }
+    return out;
+  }
+
+  /** The project files made on the model with this checksum, in path order. */
   forMesh(sha256: string): IndexedProject[] {
     return [...this.byPath.values()].filter((p) => p.sha256 === sha256).sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
   }

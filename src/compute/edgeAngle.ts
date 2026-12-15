@@ -43,6 +43,12 @@ export const EDGE_ANGLE_PARAMETERS = {
   SURFACE_SLAB_MM,
 };
 
+/** A mesh too coarse for the surface average: its mean edge length in mm when the slab is no thicker than that (a side may then have no triangle's centre in it); null: fine enough, or no unit. */
+export function coarseMeshMm(meanEdge: number, unit: string): number | null {
+  const mm = mmPerUnit(unit);
+  return mm !== null && meanEdge * mm >= SURFACE_SLAB_MM ? meanEdge * mm : null;
+}
+
 /** The angles at one station, by distance (null where the section ends before it, or for the surface average where one side has no triangles). */
 export interface EdgeAngleStation {
   /** Along the reference curve from its start. */

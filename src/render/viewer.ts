@@ -17,6 +17,10 @@ export interface SurfaceHit {
 /** Length of a camera transition (H, views along a plane or the specimen frame, focusing an item). */
 const TRANSITION_MS = 280;
 
+/** How often the graphics card is asked whether it is done (`drawn`), and how long at most. */
+const DRAWN_POLL_MS = 4;
+const DRAWN_MAX_MS = 2000;
+
 const easeInOutCubic = (k: number): number => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
 
 const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -221,6 +225,17 @@ export class Viewer {
     this.controls.maxDistance = this.diagonal * 30;
     this.controls.minDistance = this.diagonal * 0.002;
     this.fitView(new THREE.Vector3(0.35, -0.55, 0.76).normalize(), new THREE.Vector3(0, 0, 1));
+  }
+
+  /** Resolves once the graphics card has drawn everything it was given so far (at the latest after DRAWN_MAX_MS). */
+  async drawn(): Promise<void> {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!sync) return;
+    gl.flush();
+    const t0 = performance.now();
+    while (gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED && performance.now() - t0 < DRAWN_MAX_MS) await new Promise((r) => setTimeout(r, DRAWN_POLL_MS));
+    gl.deleteSync(sync);
   }
 
   /** Take the model out of the view (it is closed). */

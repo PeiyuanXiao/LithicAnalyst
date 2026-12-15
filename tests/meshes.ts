@@ -724,3 +724,32 @@ export function wedge(alpha: number, L = 16, halfWidth = 15, ds = 0.25, rho = 0,
 
 /** Where the outer line of a wedge's edge lies along y. */
 export const wedgeTip = (alpha: number, rho = 0): number => (rho > 0 ? -rho / Math.sin((alpha * Math.PI) / 360) + rho : 0);
+
+/** The triangles welded at their shared corners (coordinates rounded, so that a ring's last point is its first). */
+export const welded = (tris: Array<[Vec3, Vec3, Vec3]>): Mesh => weldExact(new Float32Array(tris.flat(2).map((x) => Math.round(x * 1e6) / 1e6 + 0)));
+
+/** Rings from an apex down to a base, each ring `ring(t, φ)` at t = k / rings (t = 0 the apex); closed by a fan to `centre`. */
+export function lathe(apex: Vec3, ring: (t: number, phi: number) => Vec3, centre: Vec3, phi0: number, phi1: number, rings: number, segs: number): Array<[Vec3, Vec3, Vec3]> {
+  const tris: Array<[Vec3, Vec3, Vec3]> = [];
+  const at = (k: number, j: number): Vec3 => (k === 0 ? apex : ring(k / rings, phi0 + ((phi1 - phi0) * j) / segs));
+  for (let k = 0; k < rings; k++)
+    for (let j = 0; j < segs; j++) {
+      if (k === 0) tris.push([apex, at(1, j), at(1, j + 1)]);
+      else tris.push([at(k, j), at(k + 1, j), at(k + 1, j + 1)], [at(k, j), at(k + 1, j + 1), at(k, j + 1)]);
+    }
+  for (let j = 0; j < segs; j++) tris.push([centre, at(rings, j + 1), at(rings, j)]);
+  return tris;
+}
+
+/** Half an elliptic cone (its point at y = h, its base of semi-axes a along X and c along Z at y = 0), z ≥ 0, closed by its flat face at z = 0: pointed toward +Y, curved toward +Z. */
+export function halfCone(a: number, c: number, h: number): Mesh {
+  const rings = 24;
+  const o: Vec3 = [0, 0, 0];
+  const at = (k: number, side: number): Vec3 => [(side * a * k) / rings, h * (1 - k / rings), 0];
+  const tris = lathe([0, h, 0], (t, f) => [a * t * Math.cos(f), h * (1 - t), c * t * Math.sin(f)], o, 0, Math.PI, rings, 64);
+  tris.push([[0, h, 0], at(1, -1), at(1, 1)]);
+  for (let k = 1; k < rings - 1; k++) tris.push([at(k, 1), at(k, -1), at(k + 1, -1)], [at(k, 1), at(k + 1, -1), at(k + 1, 1)]);
+  // (the last band meets the base's fan at its centre)
+  tris.push([at(rings - 1, 1), at(rings - 1, -1), o], [at(rings - 1, -1), at(rings, -1), o], [at(rings - 1, 1), o, at(rings, 1)]);
+  return welded(tris);
+}

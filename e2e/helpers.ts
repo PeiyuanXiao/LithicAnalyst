@@ -89,6 +89,7 @@ export interface LithicApi {
     pending: Vec3 | null;
   };
   exportWorkingEdgesCsvText(): string;
+  exportFramesCsvText(): string;
   exportEdgeSharpCsvText(): string;
   /** What the 3D view draws now: by id, the semilandmarks counted, and the curve coloured by its edge angles. */
   drawn(): { arrows: string[]; curves: string[]; landmarks: string[]; semilandmarks: number; regions: string[]; workingEdges: string[]; edgeColored: string | null };
@@ -151,7 +152,8 @@ export interface LithicApi {
   exportRegionsCsvText(): string;
   figure(format: 'png' | 'svg'): Promise<{ layout: import('../src/render/figure').FigureLayout; data: string } | null>;
   axisGizmo(): { shown: boolean; letters: string[]; caption: string; frame: string; ends: Array<[number, number]> } | null;
-  figurePreview(): { url: string | null; made: number; timer: 'idle' | 'scheduled' | 'held' };
+  /** The figure's preview: how many made, and the faces and the time (ms) of the last. */
+  figurePreview(): { url: string | null; made: number; faces: number; ms: number; timer: 'idle' | 'scheduled' | 'held' };
   autoMeasurements(): import('../src/core/derived').AutoMeasurements | null;
   /** When the flake's card warns of a sparse mesh round P (mm; null: as set). */
   setMeshWarnMm(mm: number | null): void;

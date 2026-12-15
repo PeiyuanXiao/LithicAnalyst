@@ -113,13 +113,21 @@ unless the user reversed them all before confirming. Undoing the import removes 
   face, +Y is up on the page, +X is to the right; the origin is the centre of the mesh's
   bounding box. `source` records how it was set: `view`, or `plane:P1`, or `technological_axis` (a
   flake's technological frame, see "Flakes"), or `model` (the model file's own x, y, z as X, Y, Z), or `normals`
-  (from the surface normals: Z the normal tensor's axis of the largest eigenvalue, Y of the smallest, X = Y × Z, the
-  signs by the surface's skewness; see `docs/architecture.md`, "Specimen frame"), followed by `; vertical:S3` when
+  (from the surface normals: Z the normal tensor's axis of the largest eigenvalue, Y of the smallest, X = Y × Z; +Y toward
+  the end away from the centroid, +Z toward the side with the larger area; see `docs/architecture.md`, "Specimen frame"), followed by `; vertical:S3` when
   an arrow set the vertical (pointing up, origin at the bottom) or `; turned` when the frame was turned by hand
   so that the source alone no longer gives the matrix: any turn of `technological_axis`, `model` or `normals`,
   and a turn about X or Y (or a flip) of any frame. A file with a source not understood keeps its matrix.
+* `frame.normals` (only with a frame from `normals`, also once turned): `centroid`, which centroid gave +Y: `volume`, or `surface`
+  (area-weighted) when the mesh is not closed and encloses no volume; `parameters` (`NORMAL_FRAME`): `AREA_TIE` 0.001 (the two
+  sides' areas differ by less than this share of the whole: the sign of Z is a tie), `CENTROID_TIE` 0.001 (the centroid lies nearer
+  the middle than this share of the length along Y: the sign of Y is a tie), `EDGE_ON` 0.001 (a triangle whose normal has a smaller
+  component along Z counts for neither side), `COMPONENT` 0.000001 (in a tie the axis's first component larger than this is made
+  positive). Frames of before stage 34h have no `normals` and stay as they are; their signs were by the surface's skewness.
+* `defaultFrameApplied`: `true` once the folder's default frame (`LithicAnalyst/default-frame.json`, see "Folders") was given to this
+  specimen; left out otherwise. It is never given again, also after the frame was cleared or changed.
 * `type`: `core`, `flake` or `generic`; files without it are read as `core`. It decides which tools, panels
-  and exports the specimen has, nothing else: the other types' data stay in the file. Edge angles are a flake's and a core's; working edges, the sharp edge and retouch layers a flake's alone: `edgeAngle` on a curve, `workingEdges` and `sharpEdge` are kept as they are on any type and read again when the type has them. On a core `derived.retouchAngles` and `derived.sharpEdge` are empty, `retouch_angles.csv` and `edge_sharp.csv` have no rows for it, and `derived.workingEdges` has the whole of each curve measured (no label), whose mean edge angles the summary's `working_edges.csv` gives; on a generic specimen all four and `derived.edgeAngles` are empty, and the tables have no rows for it. The symmetry references are every type's. On a `generic` specimen curve and region types
+  and exports the specimen has, nothing else: the other types' data stay in the file. Edge angles are a flake's and a core's; working edges, the sharp edge and retouch layers a flake's alone: `edgeAngle` on a curve, `workingEdges` and `sharpEdge` are kept as they are on any type and read again when the type has them. On a core `derived.retouchAngles` and `derived.sharpEdge` are empty, `retouch_angles.csv` and `edge_sharp.csv` have no rows for it, and `derived.workingEdges` has the whole of each curve measured (no label), whose mean edge angles `working_edges.csv` gives; on a generic specimen all four and `derived.edgeAngles` are empty, and the tables have no rows for it. The symmetry references are every type's. On a `generic` specimen curve and region types
   are the annotator's own text (a preset code from another type stays as it is); a new region's type is `region` until changed, its `scarId` is
   null and it makes no scar, whatever its text says; all regions lie in one layer, cut by all the curves (a region typed `platform` is that word, not
   an upper region, and has `parent: null`), and those with `auto: true` are left aside as on a core. `derived.configuration`, `derived.flake`, `derived.nodule` and `derived.retouchAngles` are empty. Arrows keep
@@ -1029,6 +1037,36 @@ specimen_id,curve_id,point_index,x,y,z,arc_length,anchor,closed,length,type,note
 points placed by the annotator, and `length` is the whole curve (for a closed curve including
 the segment back to the first point).
 
+Specimen frame (`<specimen>_frames.csv`, one row; the folder's summary, `frames.csv`, has one per project file, also without a frame):
+
+```
+specimen_id,source,x_axis_x,x_axis_y,x_axis_z,y_axis_x,y_axis_y,y_axis_z,z_axis_x,z_axis_y,z_axis_z,origin_x,origin_y,origin_z
+```
+
+`source` is `specimen.frame.source`. The axes are unit vectors and the origin a point, all in the model file's coordinates, to nine
+decimals. The rows of R are the X, Y and Z axes, and a point p of the model file has the specimen coordinates **R · (p − origin)**
+(+Z toward the viewer, +Y up, +X to the right); back again, p = Rᵀ · q + origin. This is `specimen.frame.matrix`, whose last column is
+−R · origin. Without a frame `source` and all the numbers are empty.
+
+Every other file keeps the model file's coordinates. To have the points of the curves in the specimen frame, in R:
+
+```r
+frames <- read.csv("frames.csv")
+curves <- read.csv("curves.csv")
+to_frame <- function(d, f) {
+  R <- rbind(unlist(f[c("x_axis_x", "x_axis_y", "x_axis_z")]),
+             unlist(f[c("y_axis_x", "y_axis_y", "y_axis_z")]),
+             unlist(f[c("z_axis_x", "z_axis_y", "z_axis_z")]))
+  o <- unlist(f[c("origin_x", "origin_y", "origin_z")])
+  q <- R %*% (t(as.matrix(d[, c("x", "y", "z")])) - o)
+  cbind(d, sx = q[1, ], sy = q[2, ], sz = q[3, ])
+}
+# (in a summary with several annotators, match annotator as well as specimen_id)
+framed <- frames[!is.na(frames$x_axis_x), ]
+out <- do.call(rbind, lapply(seq_len(nrow(framed)), function(i)
+  to_frame(curves[curves$specimen_id == framed$specimen_id[i], ], framed[i, ])))
+```
+
 Automatic measurements (`<specimen>_measurements.csv`, one row):
 
 ```
@@ -1103,7 +1141,7 @@ specimen_id,model       <specimen>_gm_models.csv (the path of each specimen's mo
 
 By the grid the files and their bytes are as they always were. The summary of a folder has one `gm_landmarks.csv` and `gm_landmarks.tps` of its specimens (all by the same way of making the points, and with as many), and one definition of each.
 
-Working edges (`<specimen>_working_edges.csv`, one row per working edge of each curve measured, and one per such curve without any, `working_edge` empty; see "Working edges"; lengths in the coordinate unit, the volume in unit³, ratios as 0 to 1; a core, in a folder's summary only, has a row per curve measured, its `sharp_length` and the columns from `retouched_length` to `edge_curvature_depth` empty; in a folder's summary `sharp_length` is by the folder's rule):
+Working edges (`<specimen>_working_edges.csv`, one row per working edge of each curve measured, and one per such curve without any, `working_edge` empty; see "Working edges"; lengths in the coordinate unit, the volume in unit³, ratios as 0 to 1; a core has a row per curve measured (in its own export as in a folder's summary; the dialog calls the file "Mean edge angles"), its `sharp_length` and the columns from `retouched_length` to `edge_curvature_depth` empty; in a folder's summary `sharp_length` is by the folder's rule):
 
 ```
 specimen_id,working_edge,name,curve_id,start_position,end_position,length,sharp_length,retouched_length,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,removed_volume,erp,erp_filled_share,giur,giur_stations,edge_curvature,edge_curvature_chord,edge_curvature_depth,edge_angle_3pt_2mm,edge_angle_3pt_5mm,edge_angle_3pt_10mm,edge_angle_2ln_2mm,edge_angle_2ln_5mm,edge_angle_2ln_10mm,edge_angle_sfa_2mm,edge_angle_sfa_5mm,edge_angle_sfa_10mm,note
@@ -1193,11 +1231,12 @@ Folders. When a folder is open, the app keeps its own files in `LithicAnalyst/` 
   …models (in subfolders too; folders starting with "." are left out)
   LithicAnalyst/
     sharp-edge.json                               what counts as a sharp edge in this folder
+    default-frame.json                            the specimen frame given to cores and generic specimens opened without one
     gm-config.json                                which points its specimens have for geometric morphometrics, and the template's
     projects/<model path>.lithicanalyst.json     e.g. projects/site1/EXP03.ply.lithicanalyst.json
     exports/<YYYY-MM-DD_HHMMSS>/                  one new folder per export, never overwritten
       manifest.json, failures.csv (only when something failed)
-      measurements.csv, scar_vectors.csv …        (whole folder)
+      measurements.csv, frames.csv, scar_vectors.csv …   (whole folder)
       <specimen>_<kind>.csv …                     (one specimen)
     figures/<YYYY-MM-DD_HHMMSS>/<model's subfolder>/<specimen>_figure.png|svg, manifest.json
 ```
@@ -1207,7 +1246,12 @@ Folders. When a folder is open, the app keeps its own files in `LithicAnalyst/` 
   next to the model as `<name without extension>.lithicanalyst.json`; such a file is still read
   when there is none in the new place, if its `mesh.sha256` is the model's, and is never changed
   or deleted (it can be removed by hand once the new one exists). Any other project file of the
-  folder belongs to a model by `mesh.sha256` (other observers).
+  folder belongs to a model by `mesh.sha256` (other observers). When the folder holds the same model
+  more than once (files with the same bytes), a summary export gives each project file to one of them: the
+  one it is kept for by its path, else one named as its `mesh.fileName`, else the first in path order.
+* `default-frame.json`: `{ "source": "normals" }`, `"model"` or `"none"` (as without the file). It is given when a core or a generic
+  specimen is opened that has no frame and was never given one, and noted in its project (`specimen.defaultFrameApplied`). Flakes,
+  specimens with a frame and models never opened are left as they are.
 * Specimen IDs of models without a project: the file name without its extension; where two
   models share it (different subfolders or extensions), the path without the extension
   (`site1/EXP03`), and with the extension when that is still the same (`EXP03.ply`). The manifest
@@ -1216,7 +1260,7 @@ Folders. When a folder is open, the app keeps its own files in `LithicAnalyst/` 
   exports, and "Download all project files" (`LithicAnalyst/projects/…`).
 * `manifest.json`: `app` (`name`, `version`, `author`: the authors, joined with commas, `license`, `repository`, `citation`: how to cite
   this version, APA style), `createdAt`, `scope` (`specimen` or `folder`), `folder`, `kind`
-  (`tables` or `figures`), `options` (figures: `format` and `figure`, the figure settings: `views`, `lightElevation`, `overlays` — `arrows`, `curves`, `planes`, `regions`, `landmarks`, `scaleBar`, `sections` (where the sections cut the model, marked on the views), `legend` (what the colours drawn stand for; `false` by default) —, `scale`, `dpi` and `background`: `white` or `transparent`), `parameters` (`flake`, `symmetry`, `edgeAngle`, `measuredLine`, `retouchIndex`, `workingEdge`, `sharpEdge`: the named parameters of the flake measurements, the symmetry references, the edge angles, the line measured, the retouch indices, the working edges and the sharp edge, with its `rule`; `gm`: the configuration; `gmTemplate`, `tps`: the laying's and the spline's; from 34d `flake` has `MIN_AXIS_EDGES`, `MIN_STRIP_TRIANGLES` and `BSA_REF_TRIM`, `edgeAngle` `LINE_REACH_EDGES`, `retouchIndex` `SLIVER_EDGES`), an export of the compare mode `options.agreement` (`distanceLimit`: the distance limit of the pairing, coordinate units, as it was set; `curveSamples` 128 and `curveMatchSamples` 32: how the curves were resampled), `gm` (`surfaceMethod`, `configVersion`, `template`: the template's model, `seed`), `gmSkipped` (`file`, `id`, `missing`: specimens left out of the coordinates of a summary), `gmIncomplete` (the same: those in it with `NA` where they lack), `specimens` (`id`, `file` = model path, `sha256`, `project`
+  (`tables` or `figures`), `options` (figures: `format` and `figure`, the figure settings: `views`, `lightElevation`, `overlays` — `arrows`, `curves`, `planes`, `regions`, `landmarks`, `scaleBar`, `sections` (where the sections cut the model, marked on the views), `legend` (what the colours drawn stand for; `false` by default) —, `scale`, `dpi` and `background`: `white` or `transparent`), `parameters` (`flake`, `symmetry`, `edgeAngle`, `measuredLine`, `retouchIndex`, `workingEdge`, `sharpEdge`, `normalFrame`: the named parameters of the flake measurements, the symmetry references, the edge angles, the line measured, the retouch indices, the working edges, the sharp edge, with its `rule`, and the frame by the surface normals; `defaultFrame`: the folder's default frame, `none`, `normals` or `model`; `gm`: the configuration; `gmTemplate`, `tps`: the laying's and the spline's; from 34d `flake` has `MIN_AXIS_EDGES`, `MIN_STRIP_TRIANGLES` and `BSA_REF_TRIM`, `edgeAngle` `LINE_REACH_EDGES`, `retouchIndex` `SLIVER_EDGES`), an export of the compare mode `options.agreement` (`distanceLimit`: the distance limit of the pairing, coordinate units, as it was set; `curveSamples` 128 and `curveMatchSamples` 32: how the curves were resampled), `gm` (`surfaceMethod`, `configVersion`, `template`: the template's model, `seed`), `gmSkipped` (`file`, `id`, `missing`: specimens left out of the coordinates of a summary), `gmIncomplete` (the same: those in it with `NA` where they lack), `specimens` (`id`, `file` = model path, `sha256`, `project`
   = the project file used, `annotator`; a summary export lists each project file of a model, as its rows), `duplicateNames`, `failures` (`file`, `reason`) and
   `files` (the files of the export). `failures.csv`: `file,reason`.
 
@@ -1261,7 +1305,7 @@ box (`derived.configuration`) stands for its model like the other stored results
 no box and uses the stored volumes of its symmetry reference (`derived.symmetry`; a file of before stage 34: its stored `derived.split` as S1's).
 
 Enumerated fields are written as their codes, which are the same in every interface language.
-Numbers use `.` as the decimal separator and up to six decimals (the mean edge angles of `working_edges.csv`: ten). Text is quoted per RFC 4180.
+Numbers use `.` as the decimal separator and up to six decimals (the mean edge angles of `working_edges.csv`: ten; `frames.csv`: nine). Text is quoted per RFC 4180.
 The optional UTF-8 byte-order mark helps Excel read non-ASCII notes.
 
 Notes on regions, landmarks and working edges (`note`) came without a new format version: a file without them reads as one with empty notes, and a reader that ignores unknown keys reads the new files.

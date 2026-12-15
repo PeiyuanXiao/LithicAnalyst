@@ -1167,6 +1167,24 @@ export function updateSpecimen(store: ProjectStore, patch: Partial<SpecimenInfo>
   return !!config;
 }
 
+/** Whether the folder's default frame is to be given to this specimen: a core or generic one that has no frame and never was given it. */
+export const wantsDefaultFrame = (state: Readonly<ProjectState>): boolean => {
+  const s = state.specimen;
+  // (the configuration's corrections by face name faces of the orientation they were made in: a new frame would clear them)
+  return s.type !== 'flake' && !s.frame && !s.defaultFrameApplied && !hasFaceCorrections(state.configuration);
+};
+
+/**
+ * The folder's default frame for a specimen that wants one (one undo step). That it was given stays noted when the frame is
+ * cleared, changed or undone, so that it is not given again.
+ */
+export function applyDefaultFrame(store: ProjectStore, frame: SpecimenFrame): boolean {
+  if (!wantsDefaultFrame(store.state)) return false;
+  const before: SpecimenInfo = { ...structuredClone(store.state.specimen), defaultFrameApplied: true };
+  store.history.execute(new SetSpecimenCommand(before, { ...before, frame }));
+  return true;
+}
+
 /**
  * Switch the type of specimen. Nothing is deleted: a flake keeps its own frame and the other types share theirs (the one
  * not in use waits in `flake.otherFrame`), so the core's corrections by face stay right when it comes back.

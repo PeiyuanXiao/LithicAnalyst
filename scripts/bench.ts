@@ -25,6 +25,7 @@ import { regionPlaneSteps } from '../src/compute/planes';
 import { regionPathSteps } from '../src/compute/regionPath';
 import { technologicalFrameSteps } from '../src/compute/technologicalFrame';
 import { normalTensorFrameSteps } from '../src/compute/normalFrame';
+import { PREVIEW_SIMPLIFY, simplifySteps } from '../src/compute/simplify';
 import { frameAxes } from '../src/core/frame';
 import { bvhPlaneCandidates, bvhRayCandidates } from '../src/render/bvhPlane';
 import { layPatchSteps } from '../src/compute/gmTemplate';
@@ -149,7 +150,10 @@ async function benchGenerated(triangles: number): Promise<void> {
   // ① the box comes with length, width and thickness
   const measured = once('1 box range (frameMeasures)', () => frameMeasures(pos, base, null, o));
   // the specimen frame from the surface normals ("Automatic")
-  steps('specimen frame by the normals (two passes)', normalTensorFrameSteps(pos, idx));
+  steps('specimen frame by the normals (two passes)', normalTensorFrameSteps(pos, idx, base.topology.closed));
+  // the lighter model the figure's preview is drawn from
+  const light = steps('simplified for the preview (vertex clustering)', simplifySteps(pos, idx, PREVIEW_SIMPLIFY.FACES));
+  console.log(`preview: ${light.source.length} triangles`);
 
   // what tracing needs: curvature and the ridge fields, as the curve tool prepares them
   const adj = buildAdjacency(idx, count);

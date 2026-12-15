@@ -150,7 +150,7 @@ test('summary export and figures for the whole folder: new export folders, broke
   expect(all.base).not.toBe(one.base);
   const files = (await folderPaths(page)).filter((p) => p.startsWith(`${all.base}/`)).map((p) => p.slice(all.base.length + 1)).sort();
   // (no icc.csv: nobody measured by hand, and only that is compared, 34d)
-  expect(files).toEqual(['configuration.csv', 'failures.csv', 'flaking_surfaces.csv', 'manifest.json', 'measurements.csv', 'scar_vectors.csv']);
+  expect(files).toEqual(['configuration.csv', 'failures.csv', 'flaking_surfaces.csv', 'frames.csv', 'manifest.json', 'measurements.csv', 'scar_vectors.csv']);
   // the volumetric configuration: only the model with arrows, with its file
   expect(parseCsv((await folderText(page, `${all.base}/configuration.csv`))!).map((r) => [r.specimen_id, r.facial_character, r.file])).toEqual([['box', 'unifacial', 'a/box.ply']]);
   const measured = parseCsv((await folderText(page, `${all.base}/measurements.csv`))!);
@@ -187,6 +187,70 @@ test('summary export and figures for the whole folder: new export folders, broke
   expect(await folderText(page, `${figs.base}/a/box_figure.svg`)).toMatch(/^<\?xml[\s\S]*<svg/);
   await expect.poll(() => meshName(page)).toBe('box.ply');
   await expect.poll(async () => (await state(page)).scars).toHaveLength(1);
+});
+
+test('a folder with the same model twice: the summary has each project file once, with its own model, whichever is open', async ({ page }) => {
+  const box = boxPly().buffer, sphere = spherePly().buffer;
+  const OTHER = { ...scar, id: 'of-bo', label: 'S9' };
+  await mockFolder(page, 'copies', {
+    'one.ply': box,
+    'two.ply': box,
+    'nodule.ply': sphere,
+    'roof.ply': roofPly().buffer,
+    // one with another observer's project alone
+    'bo/nodule.bo.lithicanalyst.json': Buffer.from(project('nodule.ply', sphere, 'Bo', [OTHER])),
+    'LithicAnalyst/projects/two.ply.lithicanalyst.json': Buffer.from(project('two.ply', box, 'Ann', [scar])),
+    // another observer's, of the second by the name it has
+    'bo/two.bo.lithicanalyst.json': Buffer.from(project('two.ply', box, 'Bo', [OTHER])),
+  });
+  await openApp(page);
+  await openMockFolder(page);
+  await expect.poll(() => meshName(page)).toBe('nodule.ply');
+  await rows(page).filter({ hasText: 'one.ply' }).click();
+  await expect.poll(() => meshName(page)).toBe('one.ply');
+  expect((await state(page)).scars).toEqual([]);
+  await viewFromTop(page);
+  await setAnnotator(page, 'Cy');
+  await page.keyboard.press('a');
+  await dragArrow(page, boxPoint(-10, 0, 5), boxPoint(10, 3, 5));
+  await page.keyboard.press('v');
+
+  const want = [
+    ['nodule', 'Bo', 'nodule.ply', 'bo/nodule.bo.lithicanalyst.json'],
+    ['one', 'Cy', 'one.ply', 'LithicAnalyst/projects/one.ply.lithicanalyst.json'],
+    ['roof', '', 'roof.ply', null],
+    ['two', 'Ann', 'two.ply', 'LithicAnalyst/projects/two.ply.lithicanalyst.json'],
+    ['two', 'Bo', 'two.ply', 'bo/two.bo.lithicanalyst.json'],
+  ];
+  const seen = new Set<string>();
+  const summary = async () => {
+    await page.locator('#btn-export').click();
+    await page.locator('#export-scope-folder').click();
+    await page.locator('.modal [data-choice="export"]').click();
+    const manifests = async () => (await folderPaths(page)).filter((p) => /^LithicAnalyst\/exports\/[^/]+\/manifest\.json$/.test(p) && !seen.has(p));
+    await expect.poll(async () => (await manifests()).length, { timeout: 60_000 }).toBe(1);
+    const [path] = await manifests();
+    seen.add(path);
+    const text = async (name: string) => (await folderText(page, path.replace('manifest.json', name)))!;
+    const measured = parseCsv(await text('measurements.csv'));
+    const listed = (JSON.parse(await text('manifest.json')).specimens as Array<{ id: string; annotator: string; file: string; project: string | null }>).map((s) => [s.id, s.annotator, s.file, s.project]);
+    expect(measured.map((r) => [r.specimen_id, r.annotator, r.file])).toEqual(want.map((w) => w.slice(0, 3)));
+    expect(listed).toEqual(want);
+    return parseCsv(await text('scar_vectors.csv')).map((r) => [r.specimen_id, r.annotator, r.scar_id]);
+  };
+  // the first open, then the second, then the one only Bo worked on: each file's own arrows every time
+  const arrows = [['nodule', 'Bo', 'S9'], ['one', 'Cy', 'S1'], ['two', 'Ann', 'S1'], ['two', 'Bo', 'S9']];
+  expect(await summary()).toEqual(arrows);
+  // (the browser's autosave, of the first, is not offered for it)
+  await rows(page).filter({ hasText: 'two.ply' }).click();
+  await expect.poll(() => meshName(page)).toBe('two.ply');
+  await expect.poll(async () => (await state(page)).scars.map((s) => s.id)).toEqual(['kept-1']);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await summary()).toEqual(arrows);
+  await rows(page).filter({ hasText: 'nodule.ply' }).click();
+  await expect.poll(() => meshName(page)).toBe('nodule.ply');
+  expect((await state(page)).scars).toEqual([]);
+  expect(await summary()).toEqual(arrows);
 });
 
 test('a read-only folder: subfolders, edits kept for the session, all projects in one ZIP, exports as a ZIP', async ({ page }, info) => {
@@ -229,7 +293,7 @@ test('a read-only folder: subfolders, edits kept for the session, all projects i
   expect(downloads[0].suggestedFilename()).toMatch(/^flakes_exports_\d{4}-\d\d-\d\d_\d{6}\.zip$/);
   const zip = unzip(await readFile((await downloads[0].path())!));
   const names = Object.keys(zip).map((n) => n.replace(/^LithicAnalyst\/exports\/[^/]+\//, ''));
-  expect(names.sort()).toEqual(['configuration.csv', 'flaking_surfaces.csv', 'manifest.json', 'measurements.csv', 'scar_vectors.csv']);
+  expect(names.sort()).toEqual(['configuration.csv', 'flaking_surfaces.csv', 'frames.csv', 'manifest.json', 'measurements.csv', 'scar_vectors.csv']);
   expect(Object.keys(zip).every((n) => n.startsWith('LithicAnalyst/exports/'))).toBe(true);
   const measured = parseCsv(Object.entries(zip).find(([n]) => n.endsWith('measurements.csv'))![1]);
   expect(measured.map((r) => [r.specimen_id, r.file])).toEqual([

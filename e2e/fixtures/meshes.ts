@@ -5,7 +5,7 @@
  * traced curve that stays on the ridge shows that snapping worked.
  */
 
-import { bicone, ellipsoid, flakeT1, flakeT2, flakeT6, flakeT8, flakeT9, heightAt, mapped, S_BODY, steppedTool, symmetryS1, symmetryS2, T1, T6, t6Dorsal, t6Ventral, t6Zv, T8, t8Arcs, t8Bulb, t8Dorsal, t8Rings, type T8Variant } from '../../tests/meshes';
+import { bicone, ellipsoid, flakeT1, flakeT2, flakeT6, flakeT8, flakeT9, halfCone, heightAt, mapped, rigid, S_BODY, steppedTool, symmetryS1, symmetryS2, T1, T6, t6Dorsal, t6Ventral, t6Zv, T8, t8Arcs, t8Bulb, t8Dorsal, t8Rings, type T8Variant } from '../../tests/meshes';
 
 export { heightAt, T1, T6, t6Dorsal, t6Ventral, t6Zv, T8, t8Arcs, t8Bulb, t8Dorsal, t8Rings };
 
@@ -195,12 +195,26 @@ export const t3Ply = (): MeshFile => ({ name: 't3.ply', mimeType: 'application/o
 
 export const boxPly = (): MeshFile => ({ name: 'box.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(boxMesh()) });
 
+/** The same box cut finely (edges under 1 mm), for what a coarse mesh keeps from being measured. */
+export const fineBoxPly = (): MeshFile => ({ name: 'box.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(cuboidMesh(BOX.center, BOX.size, 40)) });
+
 /** A columnar core 36 × 60 × 24 (x × y × z), centred away from the origin: its principal axes are y, x, z. */
 export const COLUMN = { center: [300, -100, 20] as Vec3, size: [36, 60, 24] as Vec3, n: 6 };
 
 export const columnPoint = (x: number, y: number, z: number): Vec3 => [COLUMN.center[0] + x, COLUMN.center[1] + y, COLUMN.center[2] + z];
 
 export const columnPly = (): MeshFile => ({ name: 'column.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(cuboidMesh(COLUMN.center, COLUMN.size, COLUMN.n)) });
+
+/** Half an elliptic cone lying askew, away from the origin: where its point and its curved side look, in the file's coordinates. */
+const HALF_CONE_MOVE = rigid([1, 2, 3], 137, [350, -80, 1200]);
+const halfConeAxis = (d: Vec3): Vec3 => {
+  const a = HALF_CONE_MOVE(d), b = HALF_CONE_MOVE([0, 0, 0]);
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+};
+export const HALF_CONE = { tip: halfConeAxis([0, 1, 0]), curved: halfConeAxis([0, 0, 1]) };
+export const halfConePly = (): MeshFile => ({ name: 'cone.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(mapped(halfCone(12, 8, 60), HALF_CONE_MOVE)) });
+/** T4 in few triangles: on neither side of its edge is there a centre of one within 2 mm, and its edges are longer than the surface average's slab. */
+export const coarseBiconePly = (): MeshFile => ({ name: 'coarse.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(bicone(T4.radius, T4.upper, T4.lower, 48, 3)) });
 
 /** An icosphere of radius 20 (1280 triangles), centred away from the origin: a whole nodule of cortex. */
 export const SPHERE = { center: [-100, 50, 30] as Vec3, radius: 20 };

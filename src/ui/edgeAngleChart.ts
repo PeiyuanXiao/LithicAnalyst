@@ -35,6 +35,8 @@ export interface ChartSeries {
   /** The same series on the edge's other side. */
   faint?: boolean;
   values: ReadonlyArray<number | null>;
+  /** Why a station has no value, where there is more to say than that. */
+  why?: (station: number) => string | null;
 }
 
 export interface ChartInput {
@@ -323,7 +325,7 @@ export class EdgeAngleChart {
         dot.setAttribute('cy', String(c.y(a)));
         dot.setAttribute('visibility', 'visible');
       }
-      return `${s.label}: ${a === null ? '—' : `${fmtQuantity('angle', a)}°`}`;
+      return `${s.label}: ${a === null ? (s.why?.(k) ?? '—') : `${fmtQuantity('angle', a)}°`}`;
     });
     this.onHover?.(this.valueAt(e));
     tips.showAt(e.clientX, e.clientY, { label: `${t('edge.position')} ${fmtQuantity('length', c.positions[k])}${u ? ` ${u}` : ''}`, lines: parts });

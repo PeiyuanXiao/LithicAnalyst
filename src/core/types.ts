@@ -43,7 +43,13 @@ export interface SpecimenFrame {
   matrix: number[];
   /** How the frame was set, e.g. "plane:P1" or "view". */
   source: string;
+  /** A frame by the surface normals (also when turned since): which centroid gave its length axis its sign, and the parameters (compute/normalFrame.ts). */
+  normals?: { centroid: 'volume' | 'surface'; parameters: Record<string, number> };
 }
+
+/** The frame a folder gives a core or generic specimen without one when it is opened: none, by the surface normals, or the model file's axes. */
+export const DEFAULT_FRAMES = ['none', 'normals', 'model'] as const;
+export type DefaultFrame = (typeof DEFAULT_FRAMES)[number];
 
 export interface SpecimenInfo {
   id: string;
@@ -55,6 +61,8 @@ export interface SpecimenInfo {
   frame: SpecimenFrame | null;
   /** What the specimen is: decides which tools, panels and exports it has. */
   type: SpecimenType;
+  /** The folder's default frame has been given to it once (absent: not yet): from then on the frame is the user's to clear or change. */
+  defaultFrameApplied?: true;
 }
 
 export type AttributeValue = string | number | boolean | null;

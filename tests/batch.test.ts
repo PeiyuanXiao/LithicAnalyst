@@ -10,6 +10,7 @@ import { emptyProject, ProjectStore } from '../src/core/store';
 import { batchOutputs, batchSpecimen, batchSpecimens, failuresCsv, gmOutputs, iccCsv, mergeCsv, savedMeasures, savedResultsUsable, withAnnotator, type BatchProject, type BatchSpecimen } from '../src/io/batch';
 import { measurementsCsv } from '../src/io/csv';
 import { MeshJobs } from '../src/io/meshJobs';
+import { autosaveFits } from '../src/io/autosave';
 import { ProjectIndex } from '../src/io/projectIndex';
 import { classify, freshFolder, legacyProjectPathFor, projectPathFor, specimenIds, timeStamp, workspaceFromHandle, type DirectoryHandle } from '../src/io/workspace';
 import { box, plyBytes } from './meshes';
@@ -44,7 +45,7 @@ describe('batch outputs', () => {
 
   it('one measurement row per specimen, with its file; kinds without rows are left out', () => {
     const out = batchOutputs([specimen('A', [40, 20, 10], {}, 2), specimen('B', [30, 20, 10])], { excelBom: false });
-    expect(out.map((f) => f.suffix)).toEqual(['measurements.csv', 'scar_vectors.csv', 'landmarks.csv', 'landmarks.tps']);
+    expect(out.map((f) => f.suffix)).toEqual(['measurements.csv', 'frames.csv', 'scar_vectors.csv', 'landmarks.csv', 'landmarks.tps']);
     const rows = out[0].text.trim().split('\n');
     expect(rows).toHaveLength(3);
     expect(rows[0].endsWith(',nodule_fit_rms,file')).toBe(true);
@@ -56,8 +57,8 @@ describe('batch outputs', () => {
     expect(Number(cells(rows[1])[3])).toBeCloseTo(Math.hypot(40, 20, 10), 4);
     expect(rows[1].endsWith(',site/A.ply')).toBe(true);
     expect(Number(cells(rows[2])[3])).toBeCloseTo(Math.hypot(30, 20, 10), 4);
-    expect(out[1].text.trim().split('\n')).toHaveLength(3);
-    expect(out[3].text).toBe('LM3=1\n0 0 0\nID=A\n');
+    expect(out[2].text.trim().split('\n')).toHaveLength(3);
+    expect(out[4].text).toBe('LM3=1\n0 0 0\nID=A\n');
   });
 
   it('ICC(2,1) over the specimens every observer measured', () => {
@@ -268,6 +269,57 @@ describe('the folder', () => {
     index.add(paths[0], JSON.parse(text(0).replace('"m0"', '"m0b"')));
     expect(index.get(paths[0])!.state.specimen.id).toBe('m0b');
     expect(reads.get(paths[0])).toBe(1);
+  });
+
+  describe('gives each project file to one model, also when the folder has the same model twice', () => {
+    const own = (m: string) => `LithicAnalyst/projects/${m}.lithicanalyst.json`;
+    /** `files`: path → [checksum, name of the model it was made on]; `models`: path → checksum. The projects of each model, and whose checksums were asked for. */
+    async function pair(models: Record<string, string>, files: Record<string, [string, string]>) {
+      const index = new ProjectIndex(() => Object.keys(files), async (p) => JSON.stringify({ format: 'lithicanalyst-project', formatVersion: 2, mesh: { sha256: files[p][0], fileName: files[p][1] }, specimen: { id: p }, annotations: {} }));
+      await index.ready();
+      const given = new Set<string>(), asked: string[] = [], out: Record<string, string[]> = {};
+      const hashOf = async (m: string) => (asked.push(m), models[m] ?? null);
+      for (const [m, sha] of Object.entries(models)) out[m] = (await index.forModel(m, sha, Object.keys(models), hashOf, given)).map((p) => p.path);
+      return { out, asked };
+    }
+
+    it('the one it is kept for, then the one it names, then the first', async () => {
+      const { out } = await pair(
+        { 'a.ply': 'same', 'b.ply': 'same', 's/c.ply': 'same' },
+        { [own('a.ply')]: ['same', 'a.ply'], [own('b.ply')]: ['same', 'b.ply'], 'c.lithicanalyst.json': ['same', 'c.ply'], 'bo/b.json': ['same', 'b.ply'], 'bo/old-name.json': ['same', 'x.ply'] },
+      );
+      expect(out).toEqual({ 'a.ply': ['bo/old-name.json', own('a.ply')], 'b.ply': ['bo/b.json', own('b.ply')], 's/c.ply': ['c.lithicanalyst.json'] });
+    });
+
+    it('a file an earlier version kept next to its model is that model\'s', async () => {
+      const { out } = await pair({ 'a.ply': 'same', 'b.ply': 'same' }, { 'b.lithicanalyst.json': ['same', 'b.ply'] });
+      expect(out).toEqual({ 'a.ply': [], 'b.ply': ['b.lithicanalyst.json'] });
+    });
+
+    it('models that differ: by the checksum alone, no other model read', async () => {
+      const { out, asked } = await pair({ 'a.ply': 'A', 'b.ply': 'B' }, { [own('a.ply')]: ['A', 'a.ply'], 'bo/a.json': ['A', 'a.ply'], 'bo/b.json': ['B', 'b.ply'] });
+      expect(out).toEqual({ 'a.ply': ['bo/a.json', own('a.ply')], 'b.ply': ['bo/b.json'] });
+      expect(asked).toEqual([]);
+    });
+
+    it('a project made on a model since renamed goes on with it, whatever has its old name now', async () => {
+      const { out } = await pair({ 'a.ply': 'new', 'z.ply': 'old' }, { [own('a.ply')]: ['old', 'a.ply'] });
+      expect(out).toEqual({ 'a.ply': [], 'z.ply': [own('a.ply')] });
+    });
+  });
+});
+
+describe('the browser’s autosave in a folder', () => {
+  it('is not offered for another model of the folder with the same bytes', () => {
+    const models = ['one.ply', 'two.ply', 's/one.ply'];
+    expect(autosaveFits({ path: 'one.ply' }, 'one.ply', models)).toBe(true);
+    expect(autosaveFits({ path: 'one.ply' }, 'two.ply', models)).toBe(false);
+    expect(autosaveFits({ path: 'one.ply' }, 's/one.ply', models)).toBe(false);
+    // renamed since, opened on its own, or an earlier version's
+    expect(autosaveFits({ path: 'old.ply' }, 'two.ply', models)).toBe(true);
+    expect(autosaveFits({ path: 'one.ply' }, null, [])).toBe(true);
+    expect(autosaveFits({ path: null }, 'two.ply', models)).toBe(true);
+    expect(autosaveFits({}, 'two.ply', models)).toBe(true);
   });
 });
 

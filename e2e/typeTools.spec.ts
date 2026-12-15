@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
-import { boxPly, boxPoint, T4, twoAnglePly, type Vec3 } from './fixtures/meshes';
+import { boxPly, boxPoint, fineBoxPly, T4, twoAnglePly, type Vec3 } from './fixtures/meshes';
 import { displayPanel, expect, exportFile, fileMenu, loadMesh, openApp, openSection, parseCsv, specimenPanel, state, test, viewFromTop } from './helpers';
 
 const offered = async (page: Page): Promise<string[]> => {
@@ -59,7 +59,7 @@ const helpText = async (page: Page): Promise<string> => {
 const symmetryA = (page: Page) => page.evaluate(() => window.lithicanalyst.symmetry().values[0]?.volumeA ?? null);
 
 test('a core: its edge angles, and no working edges or sharp edge anywhere; its symmetry references', async ({ page }) => {
-  await openRing(page, 'core');
+  await openRing(page, 'core', false, fineBoxPly());
   await expect(page.locator('#mode-working-edge')).toBeHidden();
   await page.keyboard.press('w');
   await expect(page.locator('#mode-select')).toHaveAttribute('aria-checked', 'true');
@@ -85,8 +85,9 @@ test('a core: its edge angles, and no working edges or sharp edge anywhere; its 
   await expect.poll(() => symmetryA(page)).not.toBeNull();
   await expect(page.locator('#symmetry-volume-a')).toBeVisible();
   const keys = await offered(page);
-  for (const key of ['retouch-angles', 'edge-sharp', 'working-edges', 'flakes']) expect(keys).not.toContain(key);
-  for (const key of ['edge-angles', 'measurements', 'manual', 'planes', 'symmetry']) expect(keys).toContain(key);
+  for (const key of ['retouch-angles', 'edge-sharp', 'flakes']) expect(keys).not.toContain(key);
+  // (working-edges: a core's means, a row for each curve)
+  for (const key of ['edge-angles', 'working-edges', 'measurements', 'manual', 'planes', 'symmetry', 'frames']) expect(keys).toContain(key);
   expect(await page.evaluate(() => window.lithicanalyst.edgeAngles('ring')?.stations.length ?? 0)).toBeGreaterThan(50);
   // no working edge: the whole of the curve, for its means in the summary
   expect(await page.evaluate(() => window.lithicanalyst.workingEdges().rows.map((r) => r.label))).toEqual(['']);
@@ -208,6 +209,11 @@ test('a core\'s edge angles go by their own name in either language, never EPA; 
     await expect(page.locator('.modal')).toHaveCount(0);
     await page.locator('#sec-edge-angle').screenshot({ path: `test-results/34g/core-${lang}.png` });
   }
+  // the means' file has a name without working edges, which a core does not have
+  await page.locator('#btn-export').click();
+  await expect(page.locator('label[for="export-file-working-edges"]')).toContainText('边缘角度均值 CSV');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.modal')).toHaveCount(0);
   // the file: every method and distance, no working edge
   const rows = parseCsv((await exportFile(page, 'edge-angles')).text);
   expect(new Set(rows.map((r) => `${r.method} ${r.distance}`)).size).toBe(9);

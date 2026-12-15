@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { SimplifiedMesh } from '../compute/simplify';
 import type { Region, RegionCode, RegionType, Scar, Vec3 } from '../core/types';
 import { UNASSIGNED_COLOR } from './sequenceColor';
 
@@ -62,6 +63,10 @@ export class RegionLayer {
   readonly group = new THREE.Group();
   private meshes: THREE.Mesh[] = [];
   private figureStyle = false;
+  /** Each triangle's piece, as last synced. */
+  private region: Uint32Array | null = null;
+  /** The lighter model the pieces' lighter triangles were taken from (null: none since the last sync). */
+  private lightOf: SimplifiedMesh | null = null;
   /** Fainter colours (the measure mode); applies from the next sync. */
   dimmed = false;
 
@@ -78,6 +83,7 @@ export class RegionLayer {
   sync(position: THREE.BufferAttribute | null, index: ArrayLike<number> | null, region: Uint32Array | null, paints: RegionPaint[], offset: Vec3): void {
     this.clear();
     if (!position || !index || !region || !paints.length) return;
+    this.region = region;
     this.group.position.set(offset[0], offset[1], offset[2]);
     this.group.updateMatrixWorld(true);
     const wanted = new Map(paints.map((p) => [p.component, p]));
@@ -101,7 +107,7 @@ export class RegionLayer {
       // figures keep the plain translucent colour
       const figure = new THREE.MeshBasicMaterial({ ...common, color: p.color, transparent: true, opacity: p.selected ? 0.62 : this.faint ? 0.25 : 0.42 });
       const mesh = new THREE.Mesh(g, this.figureStyle ? figure : view);
-      mesh.userData = { view, figure };
+      mesh.userData = { view, figure, piece: c, full: g };
       mesh.renderOrder = this.faint ? 2 : 3;
       this.meshes.push(mesh);
       this.group.add(mesh);
@@ -114,10 +120,37 @@ export class RegionLayer {
     for (const m of this.meshes) m.material = on ? m.userData.figure : m.userData.view;
   }
 
+  /**
+   * Colour the lighter model drawn in the scan's place (MeshView.useLight), or the scan again (null). A piece has the lighter
+   * triangles that came from its own, so that its colour lies flush on them.
+   */
+  useLight(light: SimplifiedMesh | null): void {
+    const region = this.region;
+    // (nothing painted: nothing to colour)
+    if (!region) return;
+    if (light && light !== this.lightOf) {
+      this.lightOf = light;
+      const lists = new Map<number, number[]>(this.meshes.map((m) => [m.userData.piece as number, []]));
+      for (let t = 0; t < light.source.length; t++) lists.get(region[light.source[t]])?.push(light.index[3 * t], light.index[3 * t + 1], light.index[3 * t + 2]);
+      for (const m of this.meshes) {
+        (m.userData.light as THREE.BufferGeometry | undefined)?.dispose();
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', (m.userData.full as THREE.BufferGeometry).getAttribute('position'));
+        g.setIndex(lists.get(m.userData.piece as number)!);
+        m.userData.light = g;
+      }
+    }
+    for (const m of this.meshes) m.geometry = light ? m.userData.light : m.userData.full;
+  }
+
   clear(): void {
+    this.lightOf = null;
+    this.region = null;
     for (const m of this.meshes) {
-      m.geometry.setIndex(null);
-      m.geometry.dispose();
+      for (const g of [m.userData.full, m.userData.light] as Array<THREE.BufferGeometry | undefined>) {
+        g?.setIndex(null);
+        g?.dispose();
+      }
       (m.userData.view as THREE.Material).dispose();
       (m.userData.figure as THREE.Material).dispose();
       this.group.remove(m);

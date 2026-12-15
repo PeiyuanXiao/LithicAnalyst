@@ -8,7 +8,7 @@ import { nowIso, uuid } from './ids';
 import { clampFitLength } from '../compute/retouchIndex';
 import { BSA_LEVEL_DEFAULT_MM, bsaSettingsOf, clampBsaLevel } from '../compute/bulb';
 import { GM_TEMPLATE_PARAMETERS } from '../compute/gmTemplate';
-import { defaultGmConfig, DEFAULT_SHARP_EDGE, GM_CONFIG_VERSION, RETOUCH_AXES, retouchSettingsOf, type BsaSettings, type GmConfig, type ImportRecord, type GmCurveListItem, type GmTemplate, type GmTemplatePoint, type AttributeValue, type ConfigCorrections, type Curve, type CurveCompletion, type FlakeData, type Landmark, type Measurement, type MeasureType, type MeshInfo, type Plane, type PlaneMethod, type ProjectState, type Region, type RegionType, type Relation, type RetouchSettings, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenFrame, type SpecimenInfo, type SymmetryRef, type SymmetrySource, type Vec3, type SharpEdgeRule, type WorkingEdge } from './types';
+import { DEFAULT_FRAMES, defaultGmConfig, DEFAULT_SHARP_EDGE, GM_CONFIG_VERSION, RETOUCH_AXES, retouchSettingsOf, type BsaSettings, type GmConfig, type ImportRecord, type GmCurveListItem, type GmTemplate, type GmTemplatePoint, type AttributeValue, type ConfigCorrections, type Curve, type CurveCompletion, type DefaultFrame, type FlakeData, type Landmark, type Measurement, type MeasureType, type MeshInfo, type Plane, type PlaneMethod, type ProjectState, type Region, type RegionType, type Relation, type RetouchSettings, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenFrame, type SpecimenInfo, type SymmetryRef, type SymmetrySource, type Vec3, type SharpEdgeRule, type WorkingEdge } from './types';
 import { isFiniteVec, normalize } from './vec';
 
 export const PROJECT_FORMAT = 'lithicanalyst-project';
@@ -192,7 +192,19 @@ function parseFrame(raw: unknown): SpecimenFrame | null {
   const m = r && typeof r === 'object' ? r.matrix : undefined;
   if (!Array.isArray(m) || m.length !== 16 || !m.every((x) => typeof x === 'number' && Number.isFinite(x)))
     throw new ProjectFileError('"specimen.frame.matrix" needs 16 numbers (a row-major 4×4 matrix).');
-  return { matrix: [...(m as number[])], source: upgradeTechnical(str(r.source)) };
+  const n = (r.normals && typeof r.normals === 'object' ? r.normals : null) as Record<string, unknown> | null;
+  const parameters = Object.fromEntries(Object.entries((n?.parameters && typeof n.parameters === 'object' ? n.parameters : {}) as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1])));
+  return {
+    matrix: [...(m as number[])],
+    source: upgradeTechnical(str(r.source)),
+    ...(n?.centroid === 'volume' || n?.centroid === 'surface' ? { normals: { centroid: n.centroid, parameters } } : {}),
+  };
+}
+
+/** The frame a folder gives to specimens without one (of its file); what is not understood is none. */
+export function parseDefaultFrame(raw: unknown): DefaultFrame {
+  const source = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return DEFAULT_FRAMES.find((x) => x === source.source) ?? 'none';
 }
 
 function parseCurve(raw: unknown, i: number): Curve {
@@ -664,6 +676,7 @@ export function parseProjectFile(input: unknown): ProjectState {
     notes: str(sp.notes),
     frame: parseFrame(sp.frame),
     type: SPECIMEN_TYPES.find((x) => x === sp.type) ?? 'core',
+    ...(sp.defaultFrameApplied === true ? { defaultFrameApplied: true as const } : {}),
   };
   const sym = parseSymmetry(raw);
   return {

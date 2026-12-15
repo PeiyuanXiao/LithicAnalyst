@@ -37,6 +37,15 @@ test('shows the axes in the lower left: the model file’s before a frame is set
   const view = (await page.locator('#viewport').boundingBox())!;
   expect(box.x).toBeLessThan(view.x + view.width / 4);
   expect(box.y).toBeGreaterThan(view.y + (view.height * 3) / 4);
+  // large enough to read: about 60 px across as drawn, its letters and the line below at least 12 px, clear of the status pills
+  const spread = Math.max(...g.ends.flatMap((a) => g.ends.map((b) => Math.hypot(a[0] - b[0], a[1] - b[1]))));
+  expect(spread).toBeGreaterThan(45);
+  expect(box.width).toBeGreaterThan(90);
+  for (const el of ['#axis-gizmo text', '#axis-gizmo-caption']) expect(await page.locator(el).first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(12);
+  for (const pill of await page.locator('.vp-stack > *:not(#axis-gizmo):visible').all()) {
+    const p = (await pill.boundingBox())!;
+    expect(p.x >= box.x + box.width || p.x + p.width <= box.x || p.y >= box.y + box.height || p.y + p.height <= box.y).toBe(true);
+  }
 
   await page.locator('#frame-from-model').click();
   g = await gizmo(page);

@@ -372,12 +372,30 @@ camera on the frame (looking along −Z, +Y up); nothing transforms the model or
   (`normalTensorFrameSteps`, pure, in slices; the app keeps the result per model): the normal tensor
   T = Σ aᵢ nᵢ nᵢᵀ over the triangles (aᵢ the area, nᵢ the unit normal); the eigenvector of the largest eigenvalue
   is Z (across the broad faces), of the smallest Y (along the length), X = Y × Z (Grosman et al. 2022, Artifact3-D's
-  Normal Positioning). The sign of Y and of Z makes the skewness of the surface along it positive (third central moment
-  over σ³, about the area-weighted centroid; each triangle's moments exact for a linear function, ∫f² = A/6·h₂ and
-  ∫f³ = A/10·h₃), so the longer tail is toward + (Z: toward the viewer; Y: up). A skewness below
-  `NORMAL_FRAME.SKEW_TIE` is a tie: then the axis's first component larger than `NORMAL_FRAME.COMPONENT` is made
-  positive (a fixed rule, the same for the same file and its rigid copies only where the shape decides). The
-  origin is the centre of the bounding box, as for `model`.
+  Normal Positioning). The origin is the centre of the bounding box, as for `model`. The signs of the axes:
+  * **Y, the heavy end down, the narrower end up** (a handaxe's point), as Artifact3-D sets it (`Ult3Pose_for_GUI.m`): all
+    vertices are projected onto Y, and Y is turned round when the centroid of the volume lies above the middle of their
+    range. The centroid is that of the solid (uniform density, the signed tetrahedra of the exported volume); a mesh that
+    is not closed encloses no volume, so the surface's area-weighted centroid is used instead, and the result says so
+    (`centroid: 'surface'`, kept in `specimen.frame.normals`).
+  * **Z, the side with the larger area toward the viewer**: the triangles are parted by the sign of their normal along Z
+    and each side's area summed. Both sides of a closed mesh have the same area projected onto XY, so the one with the
+    larger area is the more curved: a flake's dorsal face or the convex face of a unifacial piece in front, the flat face
+    behind. Artifact3-D leaves this direction open; the rule is LithicAnalyst's own. A triangle seen edge-on (a component
+    under `EDGE_ON` along Z, such as a box's sides) counts for neither side, or rounding would hand it to one of them.
+  * **Ties.** When the centroid's distance from the middle is under `CENTROID_TIE` of the length, or the two areas differ
+    by less than `AREA_TIE` of the whole, the shape does not decide: the axis's first component larger than `COMPONENT` is
+    made positive (a fixed rule: the same file gives the same frame, a turned copy of it need not).
+
+  The constants are `NORMAL_FRAME`, written with the frame and into the manifest. The mesh's closedness comes from the
+  measure pass, so `App.frameByNormals` waits for it. A frame turned afterwards keeps its `normals`.
+* **A folder's default frame** (`App.defaultFrame`, `LithicAnalyst/default-frame.json`; none, `normals` or `model`; none
+  at first): shared in the folder like the sharp edge's rule. At the end of `openWorkspaceMesh`, `giveDefaultFrame` sets
+  it (`applyDefaultFrame`, one undo step) on a core or a generic specimen that has no frame and never was given one
+  (`wantsDefaultFrame`), and notes `specimen.defaultFrameApplied`. The note is in the step's *before* state too, so that
+  neither undoing it nor clearing the frame lets it come back. Left alone: a specimen with a frame, whatever the setting
+  becomes; a flake (its technological frame comes with its axis); a configuration corrected by face without a frame, since
+  a new frame would clear those corrections. The camera stays where it is. A model never opened has no frame in the exports.
 * **Turning.** `rotateFrameAbout(m, axis, deg)` turns the frame about its own X, Y or Z by the right-hand
   rule, the origin kept: +Z turns the page counter-clockwise, +X brings the top toward the viewer (tilt forward),
   +Y sends the right side back (swivel right); `flipFrame` is 180° about Y (up stays up, the other face comes
@@ -386,7 +404,8 @@ camera on the frame (looking along −Z, +Y up); nothing transforms the model or
   computed source (`COMPUTED_FRAME_SOURCES`: `technological_axis`, `model`, `normals`), and any turn about X or
   Y of a view or a plane (a turn on the page about Z is part of setting those up).
 * **The axes in the view's corner** (`render/axisGizmo.ts`, `AxisGizmo`): an SVG in `.vp-stack`, over the lower left,
-  drawn after each frame of the main view (`Viewer.onAfterRender`; nothing when the pose has not changed). With a
+  drawn after each frame of the main view (`Viewer.onAfterRender`; nothing when the pose has not changed). About 60 px
+  across as drawn (axes 34 px long seen side on, in a square of 98 px), the letters 14 px and the line below 12 px. With a
   specimen frame it shows X, Y, Z and says "Specimen"; without one the model file's x, y, z and "Model file". Axes
   pointing away are dimmed, the nearest is drawn last. Colours are `--axis-x/y/z` (red, green, blue, lighter in
   the dark theme) with a halo in the view's ground. It is DOM over the canvas, so figures never have it. The
@@ -410,6 +429,30 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
   a drag on the view, a slider; it is made once let go), nor while the camera moves (without a frame) or a tween
   runs; never with the card closed or out of the present mode. `extentsAlong` caches the vertices' extent per
   frame, so a preview on a large scan is one render of the views.
+* **Preview of a large model.** Two things keep it from holding up the page:
+  * *The graphics card first.* Reading the figure back waits for everything the card was given before it, and after a
+    change of the frame that is the view's own frames of the whole model. `Viewer.drawn()` (a fence, asked every few
+    milliseconds) lets them finish without blocking, and only then the preview is drawn.
+  * *A lighter model* (`compute/simplify.ts`, `PREVIEW_SIMPLIFY`): a model of more than `ABOVE` (500,000) faces is drawn in
+    the preview with at most `FACES` (300,000), made by vertex clustering (Rossignac & Borrel 1993): the vertices are
+    gathered in cubic cells, each cell stands for its vertex nearest the cell's centre, triangles within one cell or two
+    go, and of those on the same three cells one stays; the cells grow until few enough are left. It is made once per
+    model, in slices (about 0.2 s for 2 million faces), the first time a preview is wanted. Its vertices are the model's own,
+    so `MeshView.setLight` and `RegionLayer.useLight` share the model's buffers and only the index differs (`source` says
+    which triangle each came from, for the region colours). **Exported figures are always drawn from the whole model**, and
+    nothing is measured on the lighter one; picking and hidden points use the whole model in the preview too.
+
+  Time of one redraw in Chromium on a laptop (RTX 3060), a generated core of 1,998,000 faces, the specimen turned 90° twenty
+  times, 2 and 6 views (median, longest):
+
+  | | 2 views | 6 views |
+  |---|---|---|
+  | before | 52–58 ms, 144–185 ms | 68–86 ms, up to 237 ms |
+  | waiting for the card | 25 ms, 51 ms | 34 ms, 65 ms |
+  | and the lighter model | 19 ms, 45 ms | 26 ms, 49 ms |
+
+  The first preview takes about 85 ms (before: 146–174 ms); with a region and a curve drawn on the model a redraw takes about
+  50 ms (at most 70).
 * **Background** (`FigureSettings.background`, `white` by default, or `transparent`): only the
   exported files have it, never the screen. It goes in when the figure is put together — the PNG
   canvas is filled first, the SVG starts with `<rect width="100%" height="100%" fill="#ffffff"/>` —,
@@ -782,7 +825,8 @@ the file and shared in the folder; changing the rule moves the buttons to its me
 the method shown, by distance, over the stretch the chart shows (`edgeChoice`: all of the curve, or a working edge's
 stations by `edgeLabels`, as `edge_angles.csv` says them). `App.edgeSeries` is the distance the chart and the colours show; a click on a cell sets
 it, on the row's name all of them, and the cells shown are marked (`is-chosen`), so the sharp edge's rule, which sets it too, moves the mark. A cell's tooltip gives the
-SD and the number of stations, or why it is empty; the pointer on it draws its mean on the chart (`EdgeAngleChart.setMean`, dashed) and,
+SD and the number of stations, or why it is empty (a surface average without triangles on one side: "Mesh too coarse" with the mean edge length when
+that is `SURFACE_SLAB_MM` or more, `coarseMeshMm`; the chart's tooltip says it too); the pointer on it draws its mean on the chart (`EdgeAngleChart.setMean`, dashed) and,
 after the usual delay, its stations on the model (hint `edgemean:<curve>|<edge>|<method>|<distance index>`, never pinned). In
 `working_edges.csv` the same means come from the angles as `edge_angles.csv` writes them, to ten decimals, so R gets them back to 1e-9.
 
@@ -906,14 +950,17 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   "Saving the project"); when a model opens,
   its project is the first of: this session's copy (read-only folder), the new place, the old
   place next to the model — the first made on this very model (checksum). The browser's autosave
-  still wins when it holds later edits. In a read-only folder the edited projects are kept in
+  still wins when it holds later edits; it notes the model's place in the folder (`App.modelPath`), so that one of
+  another model there with the same bytes is not offered (`autosaveFits`). In a read-only folder the edited projects are kept in
   memory (`App.sessionProjects`) and downloaded as one ZIP of `LithicAnalyst/projects/…`; until
   then, leaving the page or the folder asks first (`beforeunload`, `App.lossOnLeaving`).
 * `io/projectIndex.ts`: the folder's project files by checksum, each file read once, the first
   time a summary export or a comparison needs them; files the app writes are put in as written.
 * **Summary export** (`App.exportFolder`, the export dialog's "whole folder"): for each model,
   one at a time and in a try/catch of its own (failures are listed, the rest goes on), the
-  checksum finds its projects in the index. When all of them were written by this version and
+  checksum finds its projects in the index (`ProjectIndex.forModel`: each project file goes with one model, also when two
+  files of the folder have the same bytes). The model on screen, known by `App.modelPath` and not by its checksum, gives its
+  current annotations, unless it was only opened and the folder has other observers' projects alone. When all of them were written by this version and
   stored their measurements (and the vertices' axes for planes: `derived.vertices`), those are
   used (`savedResultsUsable`); else the model is parsed and measured once (length, width and
   thickness do not depend on a frame), with the configuration's box along each project's frame.
@@ -1139,7 +1186,7 @@ Harris matrix) are downloads as before (`io/saveFile.ts`).
   its own copy.
 * `npm run bench` (`scripts/bench.ts`) times the heavy steps on a generated core of about 2 million
   triangles, each with its total and its longest stretch between two yields: the measure pass, the
-  box, the specimen frame by the normals, the configuration, the symmetry references (once a model: edges, tree, the two sets of samples; then a reference on a curve by its three parts — sides, mirror deviation, shape symmetry — and the deviation at every vertex for the shading), the bicone, "Complete loop", a flake's frame, hull, sections and paths, and the edge angles along the edge, the retouch layers, the points for geometric morphometrics, the retouch indices and what the retouch mode draws. The proximal end (reference plane, bulb, BSA, VI, IPA's band, the mesh at P, shading by height and the bulb page's lines) is timed on T8 (`tests/meshes.ts`) made as dense (rings 0.02 mm apart). The longest stretch is what
+  box, the specimen frame by the normals, the preview's lighter model, the configuration, the symmetry references (once a model: edges, tree, the two sets of samples; then a reference on a curve by its three parts — sides, mirror deviation, shape symmetry — and the deviation at every vertex for the shading), the bicone, "Complete loop", a flake's frame, hull, sections and paths, and the edge angles along the edge, the retouch layers, the points for geometric morphometrics, the retouch indices and what the retouch mode draws. The proximal end (reference plane, bulb, BSA, VI, IPA's band, the mesh at P, shading by height and the bulb page's lines) is timed on T8 (`tests/meshes.ts`) made as dense (rings 0.02 mm apart). The longest stretch is what
   design principle 10 limits to about 100 ms.
 
 ## Interface text

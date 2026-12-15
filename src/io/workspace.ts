@@ -50,11 +50,17 @@ export const SHARP_EDGE_FILE = `${APP_DIR}/sharp-edge.json`;
 /** Which points the flakes of this folder have for geometric morphometrics: every one the same. */
 export const GM_CONFIG_FILE = `${APP_DIR}/gm-config.json`;
 
+/** The frame the cores and generic specimens of this folder are given when they are opened without one. */
+export const DEFAULT_FRAME_FILE = `${APP_DIR}/default-frame.json`;
+
 /** The folder's own settings: neither model nor project, but they are read when it is opened. */
-const isFolderSettings = (path: string): boolean => path === SHARP_EDGE_FILE || path === GM_CONFIG_FILE;
+const isFolderSettings = (path: string): boolean => path === SHARP_EDGE_FILE || path === GM_CONFIG_FILE || path === DEFAULT_FRAME_FILE;
 
 /** Where a model's project file goes: `site1/EXP03.ply` → `LithicAnalyst/projects/site1/EXP03.ply.lithicanalyst.json`. */
 export const projectPathFor = (meshPath: string): string => `${APP_DIR}/projects/${meshPath}.lithicanalyst.json`;
+
+/** A file's name without its folders. */
+export const baseName = (path: string): string => path.split('/').pop() ?? path;
 
 /** Where earlier versions kept it: next to the model, without the extension (`site1/EXP03.lithicanalyst.json`). */
 export const legacyProjectPathFor = (meshPath: string): string => `${meshPath.replace(/\.[^./]+$/, '')}.lithicanalyst.json`;

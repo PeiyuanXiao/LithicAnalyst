@@ -993,12 +993,12 @@ kbd {
 }
 
 .axis-gizmo line {
-  stroke-width: 2;
+  stroke-width: 2.5;
   stroke-linecap: round;
 }
 
 .axis-gizmo text {
-  font: 600 11px var(--font-data);
+  font: 600 14px var(--font-data);
   paint-order: stroke;
   stroke: var(--viewport-bg-bottom);
   stroke-width: 3px;
@@ -1036,7 +1036,7 @@ kbd {
 
 .axis-gizmo-caption {
   margin-top: -2px;
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.2;
   color: var(--viewport-ink-2);
   white-space: nowrap;
@@ -4283,8 +4283,11 @@ input[type="checkbox"]:disabled {
 .frame-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
+}
+
+.frame-foot > #frame-clear {
+  margin-left: auto;
 }
 
 /* ------------------------------------------------------------ export */

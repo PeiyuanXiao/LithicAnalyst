@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EDGE_ANGLE_DISTANCES_MM, edgeAngleMeans, edgeAngles, surfaceAverageAt, surfaceAverageStation, type EdgeAngleResult } from '../src/compute/edgeAngle';
+import { coarseMeshMm, EDGE_ANGLE_DISTANCES_MM, edgeAngleMeans, edgeAngles, SURFACE_SLAB_MM, surfaceAverageAt, surfaceAverageStation, type EdgeAngleResult } from '../src/compute/edgeAngle';
 import { buildEdges } from '../src/compute/meshGeometry';
 import type { Vec3 } from '../src/core/types';
 import { bicone, mapped, rigid, wedge, wedgeTip, type Mesh } from './meshes';
@@ -134,5 +134,27 @@ describe('the surface average (Valletta et al. 2020, by station)', () => {
     const r = run(cm, edgeLine(0, (p) => [p[0] / 10, p[1] / 10, p[2] / 10]), false, 'cm')!;
     expect(r.distances.map((d) => Math.round(d * 100) / 100)).toEqual(EDGE_ANGLE_DISTANCES_MM.map((d) => d / 10));
     for (const a of r.stations[8].surface_average) expect(Math.abs(a! - 60)).toBeLessThanOrEqual(0.05);
+  });
+});
+
+describe('a mesh too coarse for the surface average', () => {
+  it('is one whose mean edge is the slab or longer, in mm whatever the unit', () => {
+    expect(coarseMeshMm(0.99, 'mm')).toBeNull();
+    expect(coarseMeshMm(SURFACE_SLAB_MM, 'mm')).toBe(SURFACE_SLAB_MM);
+    expect(coarseMeshMm(0.25, 'cm')).toBeCloseTo(2.5, 9);
+    expect(coarseMeshMm(0.0004, 'm')).toBeNull();
+    // without a unit nothing is measured
+    expect(coarseMeshMm(5, '')).toBeNull();
+  });
+
+  it('leaves stations with a side empty at a small distance, which a fine mesh does not', () => {
+    // (its centres lie a third of a row off the edge: none within 2 mm of it, some within 10 mm)
+    const coarse = wedge(60, 24, 15, 12);
+    const r = run(coarse, edgeLine(), false)!;
+    expect(coarseMeshMm(meanEdge(coarse), 'mm')).not.toBeNull();
+    const inner = r.stations.filter((s) => s.point);
+    expect(inner.length).toBeGreaterThan(10);
+    expect(inner.some((s) => s.surface_average[0] === null)).toBe(true);
+    expect(run(wedge(60), edgeLine(), false)!.stations.filter((s) => s.point && Math.abs(s.point[0]) <= 7).every((s) => s.surface_average[0] !== null)).toBe(true);
   });
 });
