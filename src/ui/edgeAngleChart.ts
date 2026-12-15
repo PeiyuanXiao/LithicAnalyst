@@ -70,6 +70,10 @@ export class EdgeAngleChart {
   private meanEl: SVGElement | null = null;
   /** A press on the plot: the position of the station nearest it. */
   onPick: ((position: number) => void) | null = null;
+  /** The value nearest the pointer: its station and its line (null: the pointer left, or the station has no value). */
+  onHover: ((value: { station: number; series: string } | null) => void) | null = null;
+  /** A press on the plot: the value nearest it. */
+  onPress: ((value: { station: number; series: string }) => void) | null = null;
 
   /** `prefix`: of its ids, to tell it from another chart on the page. */
   constructor(private readonly prefix = 'edge') {
@@ -80,9 +84,35 @@ export class EdgeAngleChart {
     this.plot.addEventListener('pointerleave', () => this.leave());
     this.plot.addEventListener('pointerdown', (e) => {
       const c = this.current;
-      if (!c || !this.onPick || e.button !== 0) return;
-      this.onPick(c.positions[this.nearest(e)]);
+      // (a press on the threshold's line takes hold of it)
+      if (!c || e.button !== 0 || this.dragging) return;
+      const value = this.valueAt(e);
+      if (value) this.onPress?.(value);
+      this.onPick?.(c.positions[this.nearest(e)]);
     });
+  }
+
+  /** What the plot is called. */
+  setLabel(label: string): void {
+    this.plot.setAttribute('aria-label', label);
+  }
+
+  /** The value the pointer is nearest: of the station nearest it, the line nearest it up and down. */
+  private valueAt(e: PointerEvent): { station: number; series: string } | null {
+    const c = this.current;
+    const box = this.plot.getBoundingClientRect();
+    if (!c || !(box.height > 0)) return null;
+    const k = this.nearest(e);
+    const py = ((e.clientY - box.top) / box.height) * HEIGHT;
+    let best: { station: number; series: string } | null = null;
+    let off = Infinity;
+    for (const s of c.series) {
+      const a = s.values[k];
+      if (a === null || Math.abs(c.y(a) - py) >= off) continue;
+      off = Math.abs(c.y(a) - py);
+      best = { station: k, series: s.id };
+    }
+    return best;
   }
 
   /** A dashed line across the plot at `value` (null: none); not drawn where the value lies outside the angles shown. */
@@ -295,12 +325,14 @@ export class EdgeAngleChart {
       }
       return `${s.label}: ${a === null ? '—' : `${fmtQuantity('angle', a)}°`}`;
     });
+    this.onHover?.(this.valueAt(e));
     tips.showAt(e.clientX, e.clientY, { label: `${t('edge.position')} ${fmtQuantity('length', c.positions[k])}${u ? ` ${u}` : ''}`, lines: parts });
   }
 
   private leave(): void {
     this.cross?.setAttribute('visibility', 'hidden');
     for (const d of this.dots) d.setAttribute('visibility', 'hidden');
+    this.onHover?.(null);
     tips.hideAt();
   }
 }

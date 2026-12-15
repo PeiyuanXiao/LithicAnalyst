@@ -73,7 +73,10 @@ test('retouch layers: the curves and regions, each layer\'s angles, retouch_angl
   const table = parseCsv(await page.evaluate(() => window.lithicanalyst.exportRegionsCsvText()));
   expect(table.map((r) => [r.type, r.retouch_layer])).toEqual([['retouch', '1'], ['retouch', '2']]);
 
-  // the edge, in the measure mode: edge angles are a flake's, and what a core had shows there
+  // a core: the angles of its edge, and none of the layers
+  await expect.poll(() => page.evaluate((id) => window.lithicanalyst.edgeAngles(id)?.stations.length ?? 0, edge)).toBeGreaterThan(150);
+  expect(await angles(page, edge)).toBeNull();
+  // the edge, in the measure mode, once it is a flake: the layers too, and what a core had shows there
   await page.keyboard.press('v');
   await setType(page, 'flake');
   await page.evaluate((id) => window.lithicanalyst.selectForTest(id), edge);
@@ -92,7 +95,7 @@ test('retouch layers: the curves and regions, each layer\'s angles, retouch_angl
   const lines = page.locator('#edge-chart .edge-chart-line');
   await expect(lines).toHaveCount(3);
   await expect(page.locator('#edge-chart-legend .edge-chart-key')).toHaveText(['2 mm', '5 mm', '10 mm']);
-  await expect(page.locator('#edge-mean-table tbody tr')).toHaveCount(2);
+  await expect(page.locator('#edge-mean-table tbody tr')).toHaveCount(1);
   await expect(page.locator('#edge-mean-row-layer_face')).toHaveCount(0);
   const key = await page.evaluate(() => window.lithicanalyst.edgeColors()?.key);
   await page.locator('#edge-mean-three_points-10').click();

@@ -40,7 +40,7 @@ import { measuredLine, platformEndsOf } from '../compute/measuredLine';
 import { autoRetouchCurves } from '../compute/retouchBand';
 import { IGES_IMPORT } from '../compute/igesAlign';
 import { edgeAxis, refusalOf, retouchRunEdges, type WorkingEdgeRefusal } from '../compute/workingEdge';
-import { backRidges, curveFieldByKey, defaultAttributes, defaultCurveAttributes, fieldByKey, measuresEdgeAngle, PLATFORM_OUTLINE, withAttribute, type BiconeRole, type BiconeSide, type ConfigFace, type ConfigModel, type ConfigRole, type Polarity, type SpecimenType } from './fields';
+import { backRidges, curveFieldByKey, defaultAttributes, defaultCurveAttributes, fieldByKey, hasWorkingEdges, measuresEdgeAngle, PLATFORM_OUTLINE, withAttribute, type BiconeRole, type BiconeSide, type ConfigFace, type ConfigModel, type ConfigRole, type Polarity, type SpecimenType } from './fields';
 import { curveLabelForNumber, labelForNumber, nowIso, uuid } from './ids';
 import { landmarkData, symmetryData, type LandmarkData, type ProjectStore, type SymmetryData } from './store';
 import { retouchSettingsOf, type BsaSettings, type RetouchAxisChoice, type RetouchSettings } from './types';
@@ -405,7 +405,7 @@ export type WorkingEdgeOutcome = { edge: WorkingEdge; refused: null } | { edge: 
 function refusal(store: ProjectStore, curveId: string, start: Vec3, end: Vec3, except: string | null): WorkingEdgeRefusal | null {
   const st = store.state;
   const c = store.curve(curveId);
-  if (!c || !measuresEdgeAngle(c, st.specimen.type)) return { reason: 'not_measured' };
+  if (!c || !hasWorkingEdges(st.specimen.type) || !measuresEdgeAngle(c, st.specimen.type)) return { reason: 'not_measured' };
   return refusalOf(edgeAxis(measuredLine(c, st), st.specimen.unit), start, end, st.workingEdges.filter((e) => e.curveId === curveId && e.id !== except));
 }
 
@@ -459,6 +459,7 @@ export function deleteWorkingEdge(store: ProjectStore, id: string): void {
 /** A working edge on each retouched stretch of the curves measured that have none, in one step; those with any stay as they are. Their number. */
 export function generateWorkingEdges(store: ProjectStore, curves: ReadonlyArray<{ curveId: string; stations: readonly RetouchStation[] }>): number {
   const st = store.state;
+  if (!hasWorkingEdges(st.specimen.type)) return 0;
   const edges = [...st.workingEdges];
   let n = st.nextWorkingEdgeNumber;
   const t = nowIso();

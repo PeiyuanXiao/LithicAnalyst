@@ -1,6 +1,6 @@
 import { mmPerUnit } from '../core/format';
 import type { Curve, Vec3, WorkingEdge } from '../core/types';
-import type { SpecimenType } from '../core/fields';
+import { hasWorkingEdges, type SpecimenType } from '../core/fields';
 import { EDGE_ANGLE_STEP_MM, referenceOf } from './edgeAngle';
 import { measuredLine } from './measuredLine';
 import { arcLengths, nearestArc, pointAtArc } from './landmarks';
@@ -249,6 +249,8 @@ export function edgeLabeller(curve: CurveLine, edges: readonly WorkingEdge[], un
 /** The state's labels by curve and station position (the curves whose edges are asked for are kept once made). */
 export function edgeLabels(state: { curves: readonly Curve[]; workingEdges: readonly WorkingEdge[]; specimen: { unit: string; type: SpecimenType } }): (curveId: string, position: number) => string {
   const made = new Map<string, (position: number) => string>();
+  // (a core's edge angles go by no working edge, whatever its file kept from a flake)
+  if (!hasWorkingEdges(state.specimen.type)) return () => '';
   return (curveId, position) => {
     let f = made.get(curveId);
     if (!f) {

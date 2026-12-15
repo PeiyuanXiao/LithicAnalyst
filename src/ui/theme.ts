@@ -109,9 +109,10 @@ export function toggleThemeFrom(button: Element | null): void {
   });
   const mine = { transition, to: next };
   running = mine;
+  let circle: Animation | null = null;
   transition.ready
     .then(() => {
-      doc.documentElement.animate(
+      circle = doc.documentElement.animate(
         { maskSize: mask.size, maskPosition: mask.position, WebkitMaskSize: mask.size, WebkitMaskPosition: mask.position } as PropertyIndexedKeyframes,
         { duration: THEME_SWITCH.MS, easing: THEME_SWITCH.EASING, pseudoElement: '::view-transition-new(root)', fill: 'both' },
       );
@@ -123,5 +124,7 @@ export function toggleThemeFrom(button: Element | null): void {
     .catch(() => {})
     .finally(() => {
       if (running === mine) running = null;
+      // filled forwards, the finished circle would stay on <html> for good (and over the next switch's start): the pseudo-element is gone now
+      circle?.cancel();
     });
 }

@@ -36,7 +36,7 @@ test('the proximal end: its measures in order, as computed, each showing how it 
   await expect(page.locator('#flake-measures .measure-group-title')).toHaveText(['Dimensions', 'Platform', 'Proximal angles (°)', 'Bulb']);
   const ids = (group: string) => page.locator(`#flake-group-${group} [id^="flake-"]`).evaluateAll((els) => els.map((e) => e.id).filter((id) => !id.endsWith('-unit') && !id.endsWith('-table')));
   expect(await ids('platform')).toEqual(['flake-platform_width_chord', 'flake-platform_width_path', 'flake-platform_depth_chord', 'flake-platform_depth_path', 'flake-platform_area']);
-  expect(await ids('angles')).toEqual(['flake-epa_3pt_1mm', 'flake-epa_3pt_2mm', 'flake-epa_3pt_3mm', 'flake-epa_2ln_1mm', 'flake-epa_2ln_2mm', 'flake-epa_2ln_3mm', 'flake-bulb_angle_3pt_1mm', 'flake-bulb_angle_2ln_1mm', 'flake-ipa', 'flake-psia']);
+  expect(await ids('angles')).toEqual(['flake-epa_3pt_1mm', 'flake-epa_3pt_2mm', 'flake-epa_3pt_3mm', 'flake-bulb_angle_3pt_1mm', 'flake-bulb_angle_2ln_1mm', 'flake-ipa', 'flake-psia']);
   expect(await ids('bulb')).toEqual(['flake-bsa', 'flake-vi_0_5mm', 'flake-vi_1_0mm', 'flake-vi_1_5mm']);
   await expect(page.locator('#flake-vi-table thead th')).toHaveText(['VI (mm)', '0.5 mm', '1.0 mm', '1.5 mm']);
   // the values as computed (one decimal for angles; the BSA's level in its row's name), no row for the mesh round P

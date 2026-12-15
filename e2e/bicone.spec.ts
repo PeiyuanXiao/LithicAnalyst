@@ -171,6 +171,9 @@ test('a discoid core as a bicone: a symmetry reference on the core edge, two tra
   // (34e) the reference the bicone made is tagged so, in the list and in its details
   await expect(page.locator('#symmetry-list li').first().locator('.tag-bicone')).toHaveText('Bicone');
   await expect(page.locator('#symmetry-bicone')).toBeVisible();
+  // (below the edge angles the card is out of sight at first, and a tip goes when the sidebar scrolls)
+  await page.locator('#symmetry-bicone .tag-bicone').scrollIntoViewIfNeeded();
+  await nextFrames(page);
   await page.locator('#symmetry-bicone .tag-bicone').hover();
   await expect(page.locator('.tip')).toHaveText('Set up by the bicone model of the configuration panel');
   await page.evaluate(() => window.lithicanalyst.setMode('annotate'));

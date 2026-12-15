@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { autoMeasurements, frameMeasures, surfaceMeasures } from '../src/compute/measure';
+import { edgeLabels } from '../src/compute/workingEdge';
 import { annotationStatus } from '../src/core/annotationStatus';
-import { setSpecimenType } from '../src/core/actions';
-import { hasEdgeAngles, measuresEdgeAngle, SPECIMEN_TYPES, type SpecimenType } from '../src/core/fields';
+import { addWorkingEdge, setSpecimenType } from '../src/core/actions';
+import { hasEdgeAngles, hasWorkingEdges, measuresEdgeAngle, SPECIMEN_TYPES, type SpecimenType } from '../src/core/fields';
 import { parseProjectFile, serializeProject } from '../src/core/schema';
 import { emptyProject, ProjectStore } from '../src/core/store';
 import type { ProjectState, Vec3 } from '../src/core/types';
@@ -41,11 +42,11 @@ const STORED = {
 };
 
 /** The summary export of one specimen whose file stored all that. */
-function exported(type: SpecimenType): Array<{ suffix: string; text: string }> {
+function exported(type: SpecimenType, derived: BatchProject['derived'] = STORED): Array<{ suffix: string; text: string }> {
   const state = parseProjectFile(JSON.parse(JSON.stringify(oldFile(type))));
   const b = box([40, 20, 10], 2);
   const measures = { auto: autoMeasurements(b.positions, surfaceMeasures(b.positions, b.index)).auto, vertices: null, box: frameMeasures(b.positions, surfaceMeasures(b.positions, b.index), null).box };
-  const project: BatchProject = { path: `LithicAnalyst/projects/${type}.json`, state, derived: STORED, appVersion: '0.1.0' };
+  const project: BatchProject = { path: `LithicAnalyst/projects/${type}.json`, state, derived, appVersion: '0.1.0' };
   return batchOutputs([batchSpecimen(`${type}.ply`, { project, measures }, [{ project, measures }])], { excelBom: false });
 }
 
@@ -55,8 +56,9 @@ const cell = (csv: string, column: string): string => {
 };
 
 describe('what each type of specimen has', () => {
-  it('edge angles and working edges a flake', () => {
-    expect(SPECIMEN_TYPES.filter(hasEdgeAngles)).toEqual(['flake']);
+  it('edge angles a flake and a core, working edges a flake alone', () => {
+    expect(SPECIMEN_TYPES.filter(hasEdgeAngles).sort()).toEqual(['core', 'flake']);
+    expect(SPECIMEN_TYPES.filter(hasWorkingEdges)).toEqual(['flake']);
   });
 
   for (const type of ['core', 'generic', 'flake'] as const) {
@@ -80,7 +82,7 @@ describe('what each type of specimen has', () => {
     const data = () => JSON.stringify([store.state.curves, store.state.workingEdges, store.state.symmetry, store.state.sharpEdge]);
     const start = data();
     const measured = () => store.state.curves.filter((c) => measuresEdgeAngle(c, store.state.specimen.type)).map((c) => c.id);
-    expect(measured()).toEqual([]);
+    expect(measured()).toEqual(['rim', 'other']);
     setSpecimenType(store, 'generic');
     expect(data()).toBe(start);
     expect(measured()).toEqual([]);
@@ -90,7 +92,12 @@ describe('what each type of specimen has', () => {
     expect(measured()).toEqual(['rim', 'other']);
     setSpecimenType(store, 'core');
     expect(data()).toBe(start);
-    expect(measured()).toEqual([]);
+    expect(measured()).toEqual(['rim', 'other']);
+    // no working edge on a core, and no sharp edge, whatever its file keeps from a flake
+    expect(edgeLabels(store.state)('rim', 0)).toBe('');
+    expect(addWorkingEdge(store, { curveId: 'other', start: RIM[0], end: RIM[2] }).refused).toEqual({ reason: 'not_measured' });
+    setSpecimenType(store, 'flake');
+    expect(edgeLabels(store.state)('rim', 0)).toBe('E1');
   });
 
   it('the status of a core or a generic specimen asks nothing of what they do not have', () => {
@@ -110,11 +117,23 @@ describe('the summary export by type', () => {
     for (const c of ['volume_upper', 'volume_lower', 'volume_ratio']) expect(m.split('\n')[0].split(',')).not.toContain(c);
   };
 
-  it('a core: its split as S1 in symmetry.csv, no file of edge angles or working edges, whatever the project stored', () => {
+  it('a core: its split as S1 in symmetry.csv, its edge angles, and no working edges, sharp edge or retouch, whatever the project stored', () => {
     const out = exported('core');
     const names = out.map((f) => f.suffix);
-    for (const name of ['edge_angles.csv', 'retouch_angles.csv', 'edge_sharp.csv', 'working_edges.csv']) expect(names).not.toContain(name);
+    expect(names).toContain('edge_angles.csv');
+    for (const name of ['retouch_angles.csv', 'edge_sharp.csv', 'working_edges.csv']) expect(names).not.toContain(name);
+    expect(cell(out.find((f) => f.suffix === 'edge_angles.csv')!.text, 'working_edge')).toBe('');
     symmetryOf(out);
+  });
+
+  it('a core: a row per curve measured with its mean edge angles, by each method and distance', () => {
+    const whole = { ...STORED.workingEdges.edges[0], id: 'rim', label: '', name: '', end_position: 40, length: 40 };
+    const stations = [30, 40].map((a, k) => ({ position: k, point: [k, 0, 0], three_points: [a, a, a], two_lines: [a + 1, a + 1, null], surface_average: [a, a, a] }));
+    const derived = { ...STORED, edgeAngles: { curves: [{ curveId: 'rim', distances: [2, 5, 10], length: 40, stations }] }, workingEdges: { edges: [...STORED.workingEdges.edges, whole] } };
+    const csv = exported('core', derived).find((f) => f.suffix === 'working_edges.csv')!.text;
+    // (the flake's E1 that the file kept is not among them)
+    expect(csv.trim().split('\n')).toHaveLength(2);
+    expect(['working_edge', 'curve_id', 'edge_angle_3pt_2mm', 'edge_angle_2ln_5mm', 'edge_angle_2ln_10mm', 'sharp_length', 'erp'].map((c) => cell(csv, c))).toEqual(['', 'C1', '35', '36', '', '', '']);
   });
 
   it('a generic specimen: the same columns, its split as S1, and no such file', () => {

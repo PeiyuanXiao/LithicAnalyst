@@ -12,7 +12,7 @@ import type { WorkingEdgesDerived, WorkingEdgeRow } from '../compute/workingEdge
 import { gmLandPairs, gmMissingInputs, type GmMissing } from '../compute/gm';
 import type { gmManifest } from '../compute/gmTemplate';
 import type { AutoMeasurements, EdgeAngleCurve, FlakeDerived, GmDerived, MeshResults, RetouchAngleCurve } from '../core/derived';
-import { hasEdgeAngles } from '../core/fields';
+import { hasEdgeAngles, hasWorkingEdges } from '../core/fields';
 import { measurementValue } from '../core/measurements';
 import { hasVector, type ProjectState, type Vec3 } from '../core/types';
 import { configurationCsv, csvCell, curveCsv, edgeAnglesCsv, edgeSharpCsv, invasivenessCsv, retouchAnglesCsv, retouchSectionsCsv, retouchSegmentsCsv, flakesCsv, flakingSurfacesCsv, fmt, manualMeasurementsCsv, measurementsCsv, planesCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv, type CsvOptions } from './csv';
@@ -229,9 +229,10 @@ function specimenOf(file: string, project: BatchProject, measures: ModelMeasures
     symmetry,
     flake: state.specimen.type === 'flake' ? ((derived.flake as FlakeDerived | null | undefined)?.measures ?? null) : null,
     edgeAngles: edges ? ((derived.edgeAngles as { curves?: EdgeAngleCurve[] } | null | undefined)?.curves ?? []) : [],
-    retouchAngles: edges ? ((derived.retouchAngles as { curves?: RetouchAngleCurve[] } | null | undefined)?.curves ?? []) : [],
+    retouchAngles: state.specimen.type === 'flake' ? ((derived.retouchAngles as { curves?: RetouchAngleCurve[] } | null | undefined)?.curves ?? []) : [],
     retouchIndices: state.specimen.type === 'flake' ? ((derived.retouchIndices as RetouchIndices | null | undefined) ?? null) : null,
-    workingEdges: edges ? ((derived.workingEdges as WorkingEdgesDerived | null | undefined)?.edges ?? []) : [],
+    // a core's: one row per curve measured, its whole length (working edges are a flake's)
+    workingEdges: edges ? ((derived.workingEdges as WorkingEdgesDerived | null | undefined)?.edges ?? []).filter((e) => hasWorkingEdges(state.specimen.type) || !e.label) : [],
     gm: (derived.gm as GmDerived | null | undefined) ?? null,
   };
 }

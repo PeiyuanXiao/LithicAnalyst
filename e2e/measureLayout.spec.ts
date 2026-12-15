@@ -44,9 +44,14 @@ test('a flake\'s measures: four groups, tables of method by distance, BSA at its
   await expect(page.locator('#flake-platform-table tbody th')).toHaveText(['Width', 'Depth']);
   await expect(page.locator('#flake-group-platform dt')).toHaveText(['Area']);
   await expect(page.locator('#flake-angle-table thead th')).toHaveText(['', '1 mm', '2 mm', '3 mm']);
-  await expect(page.locator('#flake-angle-table tbody th')).toHaveText(['EPA three points', 'EPA two lines', 'Bulb angle three points', 'Bulb angle two lines']);
+  // the EPA by the method its buttons say, one row; the bulb angle by both
+  await expect(page.locator('#flake-angle-table tbody th')).toHaveText(['EPA three points', 'Bulb angle three points', 'Bulb angle two lines']);
+  await page.locator('#epa-method-two_lines').click();
+  await expect(page.locator('#flake-angle-table tbody th')).toHaveText(['EPA two lines', 'Bulb angle three points', 'Bulb angle two lines']);
+  await page.locator('#epa-method-three_points').click();
+  await expect(page.locator('#flake-angle-table tbody th').first()).toHaveText('EPA three points');
   // the bulb angle only at 1 mm: the two other cells empty, without a dash
-  for (const r of [3, 4]) {
+  for (const r of [2, 3]) {
     const cells = page.locator(`#flake-angle-table tbody tr:nth-child(${r}) td`);
     await expect(cells).toHaveCount(3);
     await expect(cells.nth(0)).not.toHaveText('');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EDGE_ANGLE_MEAN_COLUMNS, edgeAngleMeans, edgeAngles, type EdgeAngleStation } from '../src/compute/edgeAngle';
+import { EDGE_ANGLE_MEAN_COLUMNS, EDGE_ANGLE_METHOD_SHORT, EDGE_ANGLE_METHODS, edgeAngleMeans, edgeAngles, type EdgeAngleStation } from '../src/compute/edgeAngle';
 import { buildEdges } from '../src/compute/meshGeometry';
 import { workingEdgeDetails } from '../src/compute/workingEdge';
 import { addCurve, addWorkingEdge } from '../src/core/actions';
@@ -39,7 +39,7 @@ describe('mean edge angles', () => {
   });
 
   it('the columns are named as the EPA columns of flakes.csv', () => {
-    expect(EDGE_ANGLE_MEAN_COLUMNS).toEqual(['edge_angle_3pt_2mm', 'edge_angle_3pt_5mm', 'edge_angle_3pt_10mm', 'edge_angle_2ln_2mm', 'edge_angle_2ln_5mm', 'edge_angle_2ln_10mm']);
+    expect(EDGE_ANGLE_MEAN_COLUMNS).toEqual(['edge_angle_3pt_2mm', 'edge_angle_3pt_5mm', 'edge_angle_3pt_10mm', 'edge_angle_2ln_2mm', 'edge_angle_2ln_5mm', 'edge_angle_2ln_10mm', 'edge_angle_sfa_2mm', 'edge_angle_sfa_5mm', 'edge_angle_sfa_10mm']);
   });
 });
 
@@ -78,12 +78,13 @@ describe('working_edges.csv: the means are those of edge_angles.csv grouped by c
     const edgesCsv = table(workingEdgesCsv(store.state, rows, curves, { excelBom: false }));
     expect(edgesCsv.length).toBe(Math.max(1, edges.length));
     let compared = 0;
+    const methods = new Set<string>();
     for (const row of edgesCsv) {
-      for (const method of ['three_points', 'two_lines'] as const)
+      for (const method of EDGE_ANGLE_METHODS)
         for (const d of [2, 5, 10]) {
           // in R: aggregate(angle_deg ~ curve_id + working_edge + method + distance, edge_angles, mean)
           const values = angles.filter((a) => a.curve_id === row.curve_id && a.working_edge === row.working_edge && a.method === method && a.distance === String(d) && a.angle_deg !== '').map((a) => Number(a.angle_deg));
-          const cell = row[`edge_angle_${method === 'three_points' ? '3pt' : '2ln'}_${d}mm`];
+          const cell = row[`edge_angle_${EDGE_ANGLE_METHOD_SHORT[method]}_${d}mm`];
           if (!values.length) {
             expect(cell).toBe('');
             continue;
@@ -91,9 +92,11 @@ describe('working_edges.csv: the means are those of edge_angles.csv grouped by c
           const mean = values.reduce((s, v) => s + v, 0) / values.length;
           expect(Math.abs(Number(cell) - mean)).toBeLessThanOrEqual(1e-9);
           compared++;
+          methods.add(method);
         }
       expect(row.note).toBe('');
     }
+    expect([...methods]).toEqual([...EDGE_ANGLE_METHODS]);
     return { compared, edgesCsv };
   };
 

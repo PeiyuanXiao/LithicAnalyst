@@ -196,7 +196,7 @@ turn and comes back to this one. Planes keep their own `visible`, which is data.
 The type is one code in `SPECIMEN_TYPES`, and what it means is said where each thing is decided:
 
 * `core/fields.ts`: `offeredOptions` leaves a field that takes free text with nothing else, so `keyedOptions` gives `['custom']`, and `customValue` keeps what was typed; `isUpperRegion(type, specimen)` and `isBoundaryCurve` say there is no upper layer, `layerCurves` that the lower layer is cut by all the curves. `isCustomValue` knows nothing of the type: a preset code from another type keeps its label and is shown, not offered (`customField`), as older codes are.
-* `hasEdgeAngles` (`core/fields.ts`) says what belongs to a flake: edge angles and working edges. `measuresEdgeAngle` is false on any other type, so nothing downstream runs on them; `App.workingEdgeDetails` gives none there. Their data stay in the state and the file (`edgeAngle` on a curve, `workingEdges`, `sharpEdge`), and come back with the type. `batchSpecimen` leaves out what a file stored under another type, so the tables say the same as the open model. The symmetry references are every type's.
+* `hasEdgeAngles` (`core/fields.ts`) is true of a flake and a core, `hasWorkingEdges` of a flake alone: working edges (the W tool, E1…), the sharp edge and the retouch. On a generic specimen `measuresEdgeAngle` is false and nothing downstream runs. On a core a `core_edge` curve is measured by default, any other by its switch; the tables' `working_edge` is empty (`edgeLabels`), `sharpOf`, `sharpDerived` and `edge_sharp.csv` give nothing, and `App.workingEdgeDetails` has only the whole of each curve measured, which is how the summary's `working_edges.csv` has a core's mean edge angles. What a type does not have stays in the state and the file (`edgeAngle` on a curve, `workingEdges`, `sharpEdge`), and comes back with the type. A core's are called 边缘角度 in Chinese, a flake's 刃角, both edge angles in English, never EPA: the texts with a `.core` twin (`edgeAngleKey`). `batchSpecimen` leaves out what a file stored under another type, so the tables say the same as the open model. The symmetry references are every type's.
 * `core/actions.ts`: `isScarRegion` keeps "scar" a word, with no scar made; `setSpecimenType` moves frames only across `flake`, so `core` and `generic` share one, and `updateSpecimen` clears a core's corrections by face whichever of the two turned it.
 * `App.isCore`, `isGeneric` and the sections' `visible` choose tools, panels and exports (`App.exportables`, `batchOutputs`, whose kinds may name who they are for). `compute/planes.ts` holds `planeMethodsOf`. `arrowColorModeOf` falls back to one colour without changing the user's display setting, which comes back with the type. `App.inLowerLayer` keeps out the regions with `auto: true` that a flake left, which on a core go by being upper.
 
@@ -723,7 +723,7 @@ The depth runs from S₀ (`FlakeConstruction.depth.S`), the vertex of the bulb a
 * **Settings**: `setBsaLevel` (clamped to `BSA_LEVEL_RANGE_MM`, `BSA_LEVEL_STEP_MM`) and `setBsaEnds` are `SetFlakeCommand`s; changes of the
   level less than `MERGE_WINDOW_MS` apart make one undo step. A flake without `bsa` uses `defaultBsaSettings()`.
 * **Measure list**: the flake's groups are technological axis, morphology, whole, proximal end; the proximal end lists platform width and depth,
-  platform area, EPA, IPA, PSIA, the bulb angle (a table: three points, two lines), BSA with its level before it, VI (a table: 0.5, 1.0,
+  platform area, EPA (the method of `#epa-method`), IPA, PSIA, the bulb angle (a table: three points, two lines), BSA with its level before it, VI (a table: 0.5, 1.0,
   1.5 mm) and the mesh's edge at P. Each cell's hint draws only the returned geometry: PSIA's lines and arc; the bulb angle's points, chord and
   arc; BSA's plane (a `patch` prim: a disc of radius R round P, as far as it was fitted), outline, ends, lines and arc; VI's strip, its top
   and its highest and lowest samples; IPA's band (above); the platform depth from S₀; the mesh's edges round P.
@@ -751,17 +751,37 @@ is empty shows as a warning pill, over the drawing when there is one (an open bu
 
 ## Edge angles
 
-A flake's (`hasEdgeAngles`). `compute/edgeAngle.ts` is pure: `referenceCurve`, then per station a section (`sectionByPlane` with a `SectionReach`: the BVH, `render/bvhPlane.ts`, also prunes by the
-sphere), A on it and the two ways along the line. `App.updateEdgeAngles` runs it in slices, per curve and only when the curve or the unit changed, and keeps the results
+A flake's and a core's (`hasEdgeAngles`). `compute/edgeAngle.ts` is pure: `referenceCurve`, then per station a section (`sectionByPlane` with a `SectionReach`: the BVH, `render/bvhPlane.ts`, also prunes by the
+sphere), A on it and the two ways along the line, for three points and two lines; and from the same A the surface average (below). `App.updateEdgeAngles` runs it in slices, per curve and only when the curve or the unit changed, and keeps the results
 in `App.edgeResults`; they go to `derived.edgeAngles`, which the summary export reads as it does the regions. In the measure mode the selected curve is drawn by `render/edgeAngleLayer.ts` (`Line2`
 with vertex colours, one hue, along the curve's own points by `valuesAlongCurve`: straight lines between stations would cut through the mesh; the curve layer then draws only its label, `drawnElsewhere`, since two lines at one depth fight) with a scale of two numbers (`#edge-legend`), and `ui/edgeAngleChart.ts` draws the angle along it in the section
 of the edge angles.
 
-**The table of means** (`compute/edgeAngle.ts`: `edgeAngleMeans`, pure; `App.edgeAngleMeansOf`): under the chart, a `measureTable` of the
-mean per method (rows) and distance (columns) over the stretch the chart shows (`edgeChoice`: all of the curve, or a working edge's
-stations by `edgeLabels`, as `edge_angles.csv` says them). It replaces the method and distance buttons: `App.edgeMethod` and
-`edgeSeries` are still what the chart and the colours show; a click on a cell sets both, on a row's name the method and all its distances,
-and the cells shown are marked (`is-chosen`), so the sharp edge's rule, which sets them too, moves the mark. A cell's tooltip gives the
+**The surface average** (`surfaceAverageAt`; Valletta et al. 2020, Artifact3-D's angle between surfaces). Artifact3-D takes the triangles round
+a line through two points the user picks; here the line is the curve's tangent t (the section's normal) at each station, through A, so a curved
+edge is followed. Taken are the triangles whose centres lie within half of `SURFACE_SLAB_MM` of A along t and within d of the line. m is their
+area-weighted normal sum; the sign of n · (t × m) says each one's side (none for one along m to within rounding, `ON_SIDE`); N₁ and N₂ are the
+sides' area-weighted normal sums, and the angle is 180° less the angle between them. Empty when a side has no triangle: a flat surface, or a mesh so
+coarse that no centre falls within d. The candidates come from the same BVH with `SectionReach.slab`, so each station looks at the triangles near it
+alone, inside the same `Steps`.
+
+**A stretch's value** is, for all three methods, the plain mean of its stations' angles. The surface average is taken once per station, not once
+over the whole stretch as Artifact3-D does it: the sums of normals of a curved or closed edge would partly cancel out. Nothing but the angles is kept.
+
+**One method at a time.** `#edge-method` over the chart is `App.edgeMethod`: the chart's lines, the means, the colours of the edge and a
+working edge's means are all by it. `#epa-method` over the proximal angles is `App.epaMethod` (three points or two lines: the EPA has no surface
+average) and picks the EPA row of the flake's card. Each is a preference of its own (`edgeMethod`, `epaMethod`; three points at first), never in
+the project file. Exports have every method and distance whichever is shown. The sharp edge's rule keeps a method of its own, as it is written to
+the file and shared in the folder; changing the rule moves the buttons to its method.
+
+**A station's drawing.** With the surface average shown, `EdgeAngleChart.onHover` and `onPress` say the value nearest the pointer; the hint
+`edgesfa:<curve>|<station>|<distance index>` tints the two groups of triangles. They are worked out for that station alone
+(`surfaceAverageStation`, `App.surfaceFacesAt`), by the function that measured it; no lists of triangles are kept.
+
+**The table of means** (`compute/edgeAngle.ts`: `edgeAngleMeans`, pure; `App.edgeAngleMeansOf`): under the chart, a `measureTable` of one row,
+the method shown, by distance, over the stretch the chart shows (`edgeChoice`: all of the curve, or a working edge's
+stations by `edgeLabels`, as `edge_angles.csv` says them). `App.edgeSeries` is the distance the chart and the colours show; a click on a cell sets
+it, on the row's name all of them, and the cells shown are marked (`is-chosen`), so the sharp edge's rule, which sets it too, moves the mark. A cell's tooltip gives the
 SD and the number of stations, or why it is empty; the pointer on it draws its mean on the chart (`EdgeAngleChart.setMean`, dashed) and,
 after the usual delay, its stations on the model (hint `edgemean:<curve>|<edge>|<method>|<distance index>`, never pinned). In
 `working_edges.csv` the same means come from the angles as `edge_angles.csv` writes them, to ten decimals, so R gets them back to 1e-9.

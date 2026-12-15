@@ -479,6 +479,18 @@ export function stationsHint(line: { points: readonly Vec3[]; closed: boolean },
   ];
 }
 
+/**
+ * The surface average at one station and distance: the two groups of triangles it took, in two tints, and the point on the
+ * edge. The groups are those `surfaceAverageStation` returned.
+ */
+export function surfaceAverageHint(faces: { one: ArrayLike<number>; other: ArrayLike<number> }, point: Vec3): MeasureHint {
+  return [
+    { kind: 'faces', part: 'side-one', tint: 'upper', faces: faces.one, through: false },
+    { kind: 'faces', part: 'side-other', tint: 'lower', faces: faces.other, through: false },
+    { kind: 'dots', part: 'edge-point', role: 'current', points: [point] },
+  ];
+}
+
 /** A curve's sharp stretches: the stations that count as sharp, run by run. */
 export function sharpHint(line: { points: readonly Vec3[]; closed: boolean }, stations: ReadonlyArray<{ point: Vec3 | null }>, sharp: { mask: boolean[]; length: number }, unit: string): MeasureHint {
   const runs: Vec3[][] = [];

@@ -15,6 +15,9 @@ import { MIN_AXIS_EDGES, MIN_STRIP_TRIANGLES, STRIP_HALF_WIDTH_RATIO, STRIP_NORM
 export const FIT_RESAMPLE_COUNT = 200;
 /** How far from the outer platform edge EPA is taken along the section. */
 export const EPA_DISTANCES_MM = [1, 2, 3] as const;
+/** EPA's methods, named as the edge angles' (the columns say them `3pt` and `2ln`). */
+export const EPA_METHODS = ['three_points', 'two_lines'] as const;
+export type EpaMethod = (typeof EPA_METHODS)[number];
 /** The chord taken as the tangent of the two-lines methods. */
 export const TWO_LINES_LENGTH_MM = 0.5;
 /** Fewer points than this before resampling: no line. */

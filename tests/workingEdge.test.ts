@@ -128,7 +128,8 @@ describe('working edges on T7, unifacial', () => {
     expectHalf(details[0]);
     near(result.indices.removed_volume, 277.13);
     expect(result.indices.stations.length).toBe(31);
-    const state = { ...emptyProject(), curves: [{ id: 'C1', label: 'C1', ...shape(prismEdge(), false), attributes: { type: 'edge' }, createdAt: t, modifiedAt: t }], workingEdges: [E1] } as ProjectState;
+    const blank = emptyProject();
+    const state = { ...blank, specimen: { ...blank.specimen, type: 'flake' }, curves: [{ id: 'C1', label: 'C1', ...shape(prismEdge(), false), attributes: { type: 'edge' }, createdAt: t, modifiedAt: t }], workingEdges: [E1] } as ProjectState;
     const lines = workingEdgesCsv(state, details.map((d) => d.row), [], { excelBom: false }).trim().split('\n');
     expect(lines[0]).toBe(['specimen_id', ...WORKING_EDGE_COLUMNS].join(','));
     expect(lines.length).toBe(2);
@@ -522,8 +523,8 @@ describe('the working edges as data', () => {
     const st = store.state;
     addWorkingEdge(store, { curveId: c.id, start: [0, 0, 0], end: [10, 0, 0] });
     const plain = { excelBom: false };
-    const station = { position: 3, point: [3, 0, 0] as Vec3, three_points: [20, 20, 20], two_lines: [20, 20, 20] };
-    const later = { position: 30, point: [30, 0, 0] as Vec3, three_points: [20, 20, 20], two_lines: [20, 20, 20] };
+    const station = { position: 3, point: [3, 0, 0] as Vec3, three_points: [20, 20, 20], two_lines: [20, 20, 20], surface_average: [20, 20, 20] };
+    const later = { position: 30, point: [30, 0, 0] as Vec3, three_points: [20, 20, 20], two_lines: [20, 20, 20], surface_average: [20, 20, 20] };
     const angles = [{ curveId: c.id, distances: [2, 5, 10], length: 40, stations: [station, later] }];
     const lines = edgeAnglesCsv(st, angles, plain).trim().split('\n');
     expect(lines[0]).toBe('specimen_id,curve_id,curve_type,station,position,distance,method,angle_deg,working_edge');
@@ -544,7 +545,7 @@ describe('the working edges as data', () => {
     store.history.execute({ labelKey: 'x', createdAt: 0, apply: (s) => s._setSharpEdge({ method: 'three_points', distance: 2, threshold: 30 }), revert: () => {} });
     const stations = Array.from({ length: 41 }, (_, k) => {
       const v = k >= 10 && k <= 25 ? 20 : 80;
-      return { position: k, point: [k, 0, 0] as Vec3, three_points: [v, v, v], two_lines: [v, v, v] };
+      return { position: k, point: [k, 0, 0] as Vec3, three_points: [v, v, v], two_lines: [v, v, v], surface_average: [v, v, v] };
     });
     const angles = [{ curveId: c.id, distances: [2, 5, 10], length: 40, stations }];
     const lines = edgeSharpCsv(store.state, angles, { excelBom: false }).trim().split('\n').slice(1).map((l) => l.split(','));

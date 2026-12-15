@@ -28,7 +28,7 @@ export function bvhRayCandidates(geometry: THREE.BufferGeometry): RayCandidates 
   };
 }
 
-/** The triangles a plane may cut, from the mesh's BVH (null without one: the section then looks at all of them). */
+/** The triangles a plane may cut (or that may lie within `within.slab` of it), from the mesh's BVH (null without one: the section then looks at all of them). */
 export function bvhPlaneCandidates(geometry: THREE.BufferGeometry): PlaneCandidates | null {
   const bvh = geometry.boundsTree as unknown as MeshBVH | undefined;
   if (!bvh) return null;
@@ -36,11 +36,19 @@ export function bvhPlaneCandidates(geometry: THREE.BufferGeometry): PlaneCandida
   const n = new THREE.Vector3();
   const p = new THREE.Vector3();
   const sphere = new THREE.Sphere();
+  // a box within the slab: the nearest and the farthest of its corners' distances to the plane straddle it
+  const inSlab = (box: THREE.Box3, half: number): boolean => {
+    const nn = plane.normal;
+    const c = nn.x * (box.min.x + box.max.x) / 2 + nn.y * (box.min.y + box.max.y) / 2 + nn.z * (box.min.z + box.max.z) / 2 + plane.constant;
+    const r = (Math.abs(nn.x) * (box.max.x - box.min.x) + Math.abs(nn.y) * (box.max.y - box.min.y) + Math.abs(nn.z) * (box.max.z - box.min.z)) / 2;
+    return c - r <= half && c + r >= -half;
+  };
   return (point, normal, visit, within) => {
     plane.setFromNormalAndCoplanarPoint(n.set(normal[0], normal[1], normal[2]), p.set(point[0], point[1], point[2]));
     if (within) sphere.set(new THREE.Vector3(within.center[0], within.center[1], within.center[2]), within.radius);
+    const slab = within?.slab ?? 0;
     bvh.shapecast({
-      intersectsBounds: (box) => (plane.intersectsBox(box) && (!within || sphere.intersectsBox(box)) ? INTERSECTED : NOT_INTERSECTED),
+      intersectsBounds: (box) => ((slab > 0 ? inSlab(box, slab) : plane.intersectsBox(box)) && (!within || sphere.intersectsBox(box)) ? INTERSECTED : NOT_INTERSECTED),
       intersectsRange: (offset, count) => {
         for (let t = offset; t < offset + count; t++) visit(t);
         return false;

@@ -19,6 +19,8 @@ export type PlaneCandidates = (point: Vec3, normal: Vec3, visit: (triangle: numb
 export interface SectionReach {
   center: Vec3;
   radius: number;
+  /** Not only the triangles the plane may cut: all that may lie within this of it (a slab either side). */
+  slab?: number;
 }
 
 /**

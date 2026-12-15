@@ -66,8 +66,8 @@ export type ConfigPick = import('../core/fields').ConfigFace | import('../core/f
 /** Why the bicone shows nothing: its symmetry reference is being computed, the mesh is not closed, or the curve gives no volumes. */
 export type ConfigStatus = 'computing' | 'not_closed' | 'split_invalid';
 
-/** What the chart of edge angles shows. */
-export type EdgeChartMethod = import('../compute/edgeAngle').EdgeAngleMethod | 'layer_face';
+/** What the retouch mode's chart of the layers shows: one of their methods. */
+export type EdgeChartMethod = import('../compute/retouchAngle').RetouchAngleMethod;
 
 /** What the sidebar panels may ask of the application. */
 /** An open curve's end: joined or not, and how far the nearest curve it goes to lies (coordinate units; null: none) and which that is (its id). */
@@ -276,6 +276,9 @@ export interface AppApi {
   edgeColorMode: 'angle' | 'sharp';
   setEdgeColorMode(mode: 'angle' | 'sharp'): void;
   setEdgeMethod(method: import('../compute/edgeAngle').EdgeAngleMethod): void;
+  /** The method whose EPA a flake's card shows. */
+  readonly epaMethod: import('../compute/flake').EpaMethod;
+  setEpaMethod(method: import('../compute/flake').EpaMethod): void;
   /** A flake's retouch indices (null for a core, or before they are computed). */
   retouchResult(): import('../compute/retouchIndex').RetouchIndexResult | null;
   /** The retouch mode's section or plan panel is to be shown: so set, and there are retouch regions or the panel was asked for. */

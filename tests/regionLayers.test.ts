@@ -246,13 +246,13 @@ describe('the scar of a region', () => {
 describe('measuring edge angles', () => {
   const pts: Vec3[] = [[0, 0, 0], [1, 0, 0]];
   const shape = { anchors: pts, points: pts, anchorIndex: [0, 1], closed: false };
-  it('by default a flake\'s edge; not on a core; the user decides, in one undo step; a file keeps it', () => {
+  it('by default a core\'s edge, and a flake\'s; the user decides, in one undo step; a file keeps it', () => {
     const s = new ProjectStore(emptyProject());
     const c = addCurve(s, shape);
     const on = () => measuresEdgeAngle(s.curve(c.id)!, s.state.specimen.type);
     expect(on()).toBe(false);
     setCurveAttribute(s, c.id, 'type', 'core_edge');
-    expect(on()).toBe(false);
+    expect(on()).toBe(true);
     // what a core held shows on a flake
     setSpecimenType(s, 'flake');
     expect(on()).toBe(true);
@@ -272,8 +272,8 @@ describe('measuring edge angles', () => {
     const s = new ProjectStore(emptyProject());
     const c = addCurve(s, shape);
     setCurveAttribute(s, c.id, 'type', 'core_edge');
-    const rows = edgeAnglesCsv(s.state, [{ curveId: c.id, distances: [2, 5], length: 0, stations: [{ position: 0, point: [0, 0, 0], three_points: [30.5, null], two_lines: [31, null] }] }], { excelBom: false }).trim().split('\n');
+    const rows = edgeAnglesCsv(s.state, [{ curveId: c.id, distances: [2, 5], length: 0, stations: [{ position: 0, point: [0, 0, 0], three_points: [30.5, null], two_lines: [31, null], surface_average: [32, null] }] }], { excelBom: false }).trim().split('\n');
     expect(rows[0]).toBe('specimen_id,curve_id,curve_type,station,position,distance,method,angle_deg,working_edge');
-    expect(rows.slice(1)).toEqual([',C1,core_edge,0,0,2,three_points,30.5,', ',C1,core_edge,0,0,2,two_lines,31,', ',C1,core_edge,0,0,5,three_points,,', ',C1,core_edge,0,0,5,two_lines,,']);
+    expect(rows.slice(1)).toEqual([',C1,core_edge,0,0,2,three_points,30.5,', ',C1,core_edge,0,0,2,two_lines,31,', ',C1,core_edge,0,0,2,surface_average,32,', ',C1,core_edge,0,0,5,three_points,,', ',C1,core_edge,0,0,5,two_lines,,', ',C1,core_edge,0,0,5,surface_average,,']);
   });
 });

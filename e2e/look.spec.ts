@@ -166,7 +166,8 @@ test('a flake: the measures in groups; platform width and depth 2 × 2, EPA 2 ×
   await expect(pw.locator('thead th')).toHaveText(['mm', 'Chord', 'Along surface']);
   await expect(pw.locator('tbody th')).toHaveText(['Width', 'Depth']);
   const epa = page.locator('#flake-angle-table');
-  await expect(epa.locator('tbody tr')).toHaveCount(4);
+  // the EPA by the method shown, and the bulb angle by both
+  await expect(epa.locator('tbody tr')).toHaveCount(3);
   for (const r of await epa.locator('tbody tr').all()) await expect(r.locator('td')).toHaveCount(3);
   await expect(epa.locator('thead th')).toHaveText(['', '1 mm', '2 mm', '3 mm']);
   // the unit is in the head, not in the cells; the numbers right-aligned in the data face
@@ -174,7 +175,7 @@ test('a flake: the measures in groups; platform width and depth 2 × 2, EPA 2 ×
   expect(await epa.locator('td').first().evaluate((e) => getComputedStyle(e).textAlign)).toBe('right');
   // the same values as the measures, in the same places
   const m = await page.evaluate(() => window.lithicanalyst.flake()!.measures!);
-  await expect(page.locator('#flake-epa_2ln_3mm')).toHaveText(m.epa_2ln_3mm!.toFixed(1));
+  await expect(page.locator('#flake-epa_3pt_3mm')).toHaveText(m.epa_3pt_3mm!.toFixed(1));
 
   // the pointer on a cell of EPA: that EPA's drawing (as in 23.2)
   await page.locator('#flake-epa_3pt_2mm').hover();
@@ -183,6 +184,8 @@ test('a flake: the measures in groups; platform width and depth 2 × 2, EPA 2 ×
   expect(parts).toEqual(expect.arrayContaining(['line:section', 'line:platform-line', 'line:to-q', 'arc:arc', 'dots:points']));
   await expect(page.locator('#flake-epa_3pt_2mm')).toHaveClass(/is-hinted/);
   // another cell, another drawing
+  await page.locator('#epa-method-two_lines').click();
+  await expect(page.locator('#flake-epa_2ln_3mm')).toHaveText(m.epa_2ln_3mm!.toFixed(1));
   await page.locator('#flake-epa_2ln_1mm').hover();
   await expect.poll(() => page.evaluate(() => window.lithicanalyst.measureHint().key)).toBe('flake:epa_2ln_1mm');
   // the keyboard: a cell takes the focus and shows its own
@@ -455,14 +458,24 @@ test.describe('with motion', () => {
   test('loading that takes a while turns the logo; a quick one shows none of it', async ({ page }) => {
     await openApp(page, 'core');
     const looping = () => page.evaluate(() => [...document.querySelectorAll('.busy-logo .fx-c, .busy-logo .fx-m')].reduce((n, e) => n + e.getAnimations().filter((a) => a.playState === 'running').length, 0));
-    // a quick one: gone before the logo shows
-    await page.evaluate(() => {
+    // a quick one: gone before the logo shows (300 ms), which does not come afterwards either; watched from within the page, as a
+    // busy machine may not look from outside until it is over
+    const quick = await page.evaluate(async () => {
+      const el = document.querySelector<HTMLElement>('.busy')!;
+      const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+      let long = false;
+      const watch = new MutationObserver(() => (long ||= el.classList.contains('is-long')));
+      watch.observe(el, { attributes: true, attributeFilter: ['class'] });
       window.lithicanalyst.busy('Reading');
-      setTimeout(() => window.lithicanalyst.busy(null), 150);
+      const shown = el.checkVisibility();
+      await wait(150);
+      window.lithicanalyst.busy(null);
+      const gone = !el.checkVisibility();
+      await wait(400);
+      watch.disconnect();
+      return { shown, gone, long };
     });
-    await expect(page.locator('.busy')).toBeVisible();
-    expect(await page.locator('.busy').getAttribute('class')).not.toContain('is-long');
-    await expect(page.locator('.busy')).toBeHidden();
+    expect(quick).toEqual({ shown: true, gone: true, long: false });
     // a long one: the logo turns, over the progress
     await page.evaluate(() => window.lithicanalyst.busy('Reading'));
     await expect(page.locator('.busy')).toHaveClass(/is-long/);

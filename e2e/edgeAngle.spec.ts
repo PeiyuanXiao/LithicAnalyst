@@ -36,7 +36,10 @@ test('the edge of the bicone: results and edge_angles.csv; the curve drawn by it
   await expect.poll(async () => (await angles(page, id))?.stations.length ?? 0).toBeGreaterThan(150);
   const r = (await angles(page, id))!;
   expect(r.distances).toEqual([2, 5, 10]);
-  for (const s of r.stations.filter((_, k) => k % 10 === 0)) for (const a of [...s.three_points, ...s.two_lines]) expect(Math.abs(a! - ANGLE)).toBeLessThan(2);
+  for (const s of r.stations.filter((_, k) => k % 10 === 0)) for (const a of [...s.three_points, ...s.two_lines, s.surface_average[2]]) expect(Math.abs(a! - ANGLE)).toBeLessThan(2);
+
+  // nearer the edge some stations of so coarse a mesh have no triangle's centre on one side: empty there, never wrong
+  for (const s of r.stations) for (const a of s.surface_average) if (a !== null) expect(Math.abs(a - ANGLE)).toBeLessThan(2);
 
   // the measure mode: the selected curve by its angles, a scale with two numbers, the chart
   await page.locator('#app-mode-measure').click();
@@ -48,8 +51,8 @@ test('the edge of the bicone: results and edge_angles.csv; the curve drawn by it
   await expect(page.locator('#edge-chart .edge-chart-line')).toHaveCount(3);
   await expect(page.locator('#edge-chart-legend .edge-chart-key')).toHaveText(['2 mm', '5 mm', '10 mm']);
   const key = await page.evaluate(() => window.lithicanalyst.edgeColors()?.key);
-  // a method's row in the table of means: all its distances
-  await page.locator('#edge-mean-row-two_lines').click();
+  // another method: its button
+  await page.locator('#edge-method-two_lines').click();
   await expect.poll(() => page.evaluate(() => window.lithicanalyst.edgeColors()?.key)).not.toBe(key);
   // hovering reads every line at the nearest station
   const plot = (await page.locator('#edge-chart').boundingBox())!;
@@ -67,9 +70,9 @@ test('the edge of the bicone: results and edge_angles.csv; the curve drawn by it
   expect(out.name).toBe('t4_edge_angles.csv');
   expect(out.text.trim().split('\n')[0]).toBe(HEADER);
   const rows = parseCsv(out.text);
-  expect(rows.length).toBe(r.stations.length * 3 * 2);
+  expect(rows.length).toBe(r.stations.length * 3 * 3);
   expect(rows[0]).toMatchObject({ curve_id: 'C1', curve_type: 'edge', station: '0', position: '0', distance: '2', method: 'three_points' });
-  expect(rows.at(-1)).toMatchObject({ distance: '10', method: 'two_lines' });
+  expect(rows.at(-1)).toMatchObject({ distance: '10', method: 'surface_average' });
   expect(Math.abs(Number(rows[0].angle_deg) - ANGLE)).toBeLessThan(2);
 
   // switched off: no results, no section, nothing exported
@@ -105,5 +108,5 @@ test('the results and their parameters go into the project file', async ({ page 
   const id = await drawEdge(page);
   await expect.poll(async () => (await page.evaluate(() => window.lithicanalyst.projectJson())).derived.edgeAngles?.curves[0]?.curveId ?? null).toBe(id);
   const file = await page.evaluate(() => window.lithicanalyst.projectJson());
-  expect(file.derived.edgeAngles?.parameters).toEqual({ SMOOTH_WINDOW_MM: 5, EDGE_ANGLE_STEP_MM: 1, EDGE_ANGLE_DISTANCES_MM: [2, 5, 10], TWO_LINES_LENGTH_MM: 0.5, LINE_REACH_EDGES: 3 });
+  expect(file.derived.edgeAngles?.parameters).toEqual({ SMOOTH_WINDOW_MM: 5, EDGE_ANGLE_STEP_MM: 1, EDGE_ANGLE_DISTANCES_MM: [2, 5, 10], TWO_LINES_LENGTH_MM: 0.5, SURFACE_SLAB_MM: 1, LINE_REACH_EDGES: 3 });
 });

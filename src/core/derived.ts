@@ -17,6 +17,7 @@ import { landmarkTable, type LandmarkTable } from '../compute/landmarks';
 import { relationResults, type RelationResults } from '../compute/relations';
 import type { SphereFit } from '../compute/sphere';
 import { SYMMETRY_PARAMETERS, type SymmetryDerived, type SymmetryValues } from '../compute/symmetry';
+import { hasWorkingEdges } from './fields';
 import { measurementUnit, measurementValue } from './measurements';
 import type { MeasureType, ProjectState, SharpEdgeRule, Vec3 } from './types';
 
@@ -141,7 +142,8 @@ export const frameSource = (state: Pick<ProjectState, 'specimen'>): string => st
 /** The sharp stretches of these curves under the project's rule; null without a threshold, or without edge angles. */
 function sharpDerived(state: Readonly<ProjectState>, curves: readonly EdgeAngleCurve[]): DerivedResults['sharpEdge'] {
   const rule = state.sharpEdge;
-  if (rule.threshold === null || !curves.length) return null;
+  // (a flake's: a core's edge angles have none)
+  if (rule.threshold === null || !curves.length || !hasWorkingEdges(state.specimen.type)) return null;
   return {
     rule: { ...rule },
     parameters: SHARP_EDGE_PARAMETERS,

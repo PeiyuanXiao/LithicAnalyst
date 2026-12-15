@@ -418,7 +418,7 @@ export const retouchSettingsOf = (flake: Pick<FlakeData, 'retouch'>): RetouchSet
 
 /** What counts as the sharp part of an edge: the stations at most `threshold` degrees in one series of the edge angles (`distance` in mm). The threshold is the user's: null until set. */
 export interface SharpEdgeRule {
-  method: 'three_points' | 'two_lines';
+  method: 'three_points' | 'two_lines' | 'surface_average';
   distance: number;
   threshold: number | null;
 }

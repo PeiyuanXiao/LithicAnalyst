@@ -691,3 +691,36 @@ export const symmetryS1 = (): Mesh => mapped(sphere(1, S_BODY.subdivisions), (p)
 export const s2Bump = (x: number): number => (x > 0.8 * S_BODY.a ? S_BODY.bump * ((x / S_BODY.a - 0.8) / 0.2) ** 2 : 0);
 /** S2: S1 with a bump on its +X end; its volume is told by the whole meshes' volumes. */
 export const symmetryS2 = (): Mesh => mapped(symmetryS1(), (p) => [p[0] + s2Bump(p[0]), p[1], p[2]]);
+
+/**
+ * A wedge along X: two flat faces meeting at the edge, the line y = z = 0, at `alpha` degrees (the solid between them), each `L` long
+ * in section, closed by a flat back; `rho` > 0 rounds the edge with an arc of that radius tangent to both faces. The faces are cut
+ * every `ds` across, the arc in `arcPoints`; x in [−halfWidth, halfWidth] in bands 1 wide. Triangles outward; the edge's outer line is
+ * at y = `wedgeTip(alpha, rho)`.
+ */
+export function wedge(alpha: number, L = 16, halfWidth = 15, ds = 0.25, rho = 0, arcPoints = 24): Mesh {
+  const a = (alpha * Math.PI) / 180;
+  const c = Math.cos(a / 2), s = Math.sin(a / 2);
+  const line = (p: [number, number], q: [number, number]): Array<[number, number]> => {
+    const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / ds));
+    return Array.from({ length: n }, (_, k): [number, number] => [p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n]);
+  };
+  const U: [number, number] = [-L * c, L * s], D: [number, number] = [-L * c, -L * s];
+  const profile: Array<[number, number]> = [];
+  if (rho > 0) {
+    // the arc round the centre on the bisector, from the lower face's tangent point to the upper one's (counter-clockwise)
+    const C: [number, number] = [-rho / s, 0];
+    const top = Math.PI / 2 - a / 2;
+    for (let k = 0; k < arcPoints; k++) {
+      const phi = -top + (2 * top * k) / arcPoints;
+      profile.push([C[0] + rho * Math.cos(phi), C[1] + rho * Math.sin(phi)]);
+    }
+    profile.push(...line([C[0] + rho * s, rho * c], U));
+    profile.push(...line(U, D));
+    profile.push(...line(D, [C[0] + rho * s, -rho * c]));
+  } else profile.push(...line([0, 0], U), ...line(U, D), ...line(D, [0, 0]));
+  return extrudedProfile(profile, halfWidth, 1);
+}
+
+/** Where the outer line of a wedge's edge lies along y. */
+export const wedgeTip = (alpha: number, rho = 0): number => (rho > 0 ? -rho / Math.sin((alpha * Math.PI) / 360) + rho : 0);

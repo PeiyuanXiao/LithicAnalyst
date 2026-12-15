@@ -90,8 +90,8 @@ describe('notes on regions, landmarks and working edges', () => {
     expect(lm.slice(2).every((x) => x.includes(',curve,') && x.endsWith(','))).toBe(true);
     const row = { id: e.id, label: e.label, name: '', curveId: c.id, start_position: 0, end_position: 10, length: 10, sharp_length: null, retouched_length: null, retouch_perimeter: null, retouch_perimeter_dorsal: null, retouch_perimeter_ventral: null, removed_volume: null, erp: null, erp_filled_share: null, giur: null, giur_stations: null, edge_curvature: null, edge_curvature_chord: null, edge_curvature_depth: null };
     const edges = workingEdgesCsv(st, [row], [], plain).trim().split('\n');
-    expect(edges[0].endsWith(',edge_angle_2ln_10mm,note')).toBe(true);
-    expect(edges[1].endsWith(',,,,,,,notch')).toBe(true);
+    expect(edges[0].endsWith(',edge_angle_sfa_10mm,note')).toBe(true);
+    expect(edges[1].endsWith(',,,,,,,,,,notch')).toBe(true);
   });
 });
 

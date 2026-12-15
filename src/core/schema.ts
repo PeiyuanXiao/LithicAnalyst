@@ -1,4 +1,4 @@
-import { EDGE_ANGLE_DISTANCES_MM } from '../compute/edgeAngle';
+import { EDGE_ANGLE_DISTANCES_MM, EDGE_ANGLE_METHODS } from '../compute/edgeAngle';
 import { joinKey, sameAxis } from '../compute/configuration';
 import { isValidShape } from './curveGeometry';
 import { computeDerived, type DerivedResults, type MeshResults } from './derived';
@@ -336,7 +336,7 @@ export function parseSharpEdge(raw: unknown): SharpEdgeRule {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const distance = r.distance as (typeof EDGE_ANGLE_DISTANCES_MM)[number];
   return {
-    method: r.method === 'two_lines' ? 'two_lines' : DEFAULT_SHARP_EDGE.method,
+    method: EDGE_ANGLE_METHODS.find((m) => m === r.method) ?? DEFAULT_SHARP_EDGE.method,
     distance: EDGE_ANGLE_DISTANCES_MM.includes(distance) ? distance : DEFAULT_SHARP_EDGE.distance,
     threshold: typeof r.threshold === 'number' && Number.isFinite(r.threshold) ? r.threshold : null,
   };

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EdgeAngleResult } from '../src/compute/edgeAngle';
 import { ruleValues, sharpOfCurve, sharpSegments, suggestThreshold } from '../src/compute/sharpEdge';
-import { addCurve, setSharpEdge, setCurveAttribute } from '../src/core/actions';
+import { addCurve, setCurveAttribute, setSharpEdge, setSpecimenType } from '../src/core/actions';
 import { parseProjectFile, parseSharpEdge, serializeProject } from '../src/core/schema';
 import { emptyProject, ProjectStore } from '../src/core/store';
 import type { Vec3 } from '../src/core/types';
@@ -69,9 +69,10 @@ describe('sharp stretches', () => {
     const result: EdgeAngleResult = {
       distances: [2, 5, 10],
       length: 9,
-      stations: positions(10).map((p) => ({ position: p, point: [p, 0, 0] as Vec3, three_points: [20, 40, 60], two_lines: [25, 45, 65] })),
+      stations: positions(10).map((p) => ({ position: p, point: [p, 0, 0] as Vec3, three_points: [20, 40, 60], two_lines: [25, 45, 65], surface_average: [22, 42, 62] })),
     };
     expect(ruleValues(result, { method: 'two_lines', distance: 5, threshold: 1 })[0]).toBe(45);
+    expect(ruleValues(result, { method: 'surface_average', distance: 10, threshold: 1 })[0]).toBe(62);
     expect(sharpOfCurve(result, false, { method: 'three_points', distance: 2, threshold: null }, 'mm')).toBeNull();
     expect(sharpOfCurve(result, false, { method: 'three_points', distance: 2, threshold: 30 }, 'mm')!.length).toBe(9);
     expect(sharpOfCurve(result, false, { method: 'three_points', distance: 10, threshold: 30 }, 'mm')!.length).toBe(0);
@@ -152,8 +153,9 @@ describe('the rule in the project', () => {
   it('edge_sharp.csv: a row per stretch, the distance in the coordinate unit; the derived results hold them', () => {
     const s = new ProjectStore(emptyProject());
     const c = addCurve(s, shape());
+    setSpecimenType(s, 'flake');
     setCurveAttribute(s, c.id, 'type', 'edge');
-    const stations = positions(41).map((p) => ({ position: p, point: [p, 0, 0] as Vec3, three_points: [p >= 10 && p <= 20 ? 30 : 80, 50, 60], two_lines: [80, 50, 60] }));
+    const stations = positions(41).map((p) => ({ position: p, point: [p, 0, 0] as Vec3, three_points: [p >= 10 && p <= 20 ? 30 : 80, 50, 60], two_lines: [80, 50, 60], surface_average: [80, 50, 60] }));
     const curves = [{ curveId: c.id, distances: [2, 5, 10], length: 40, stations }];
     const header = 'specimen_id,curve_id,method,distance,threshold_deg,segment,start_position,end_position,length,working_edge';
     // no threshold: no rows
@@ -163,6 +165,10 @@ describe('the rule in the project', () => {
     expect(edgeSharpCsv(s.state, curves, { excelBom: false }).trim().split('\n')).toEqual([header, ',C1,three_points,2,45,1,10,20,10,']);
     const derived = serializeProject(s.state, '0.2.0', { measurements: null, vertices: null, edgeAngles: curves }).derived.sharpEdge!;
     expect(derived.rule.threshold).toBe(45);
+    // a core has no sharp edge, whatever the rule
+    const core = { ...s.state, specimen: { ...s.state.specimen, type: 'core' as const } };
+    expect(edgeSharpCsv(core, curves, { excelBom: false }).trim()).toBe(header);
+    expect(serializeProject(core, '0.2.0', { measurements: null, vertices: null, edgeAngles: curves }).derived.sharpEdge).toBeNull();
     expect(derived.parameters.SHARP_MIN_RUN_MM).toBe(3);
     expect(derived.curves).toEqual([{ curveId: c.id, length: 10, segments: [{ start: 10, end: 20, length: 10 }] }]);
   });

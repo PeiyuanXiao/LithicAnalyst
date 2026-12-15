@@ -19,7 +19,7 @@ import type { AutoMeasurements, GmDerived, MeshResults } from '../core/derived';
 import { flipFrame, frameAxes, frameFromView, frameMatrix, frameWithVertical, modelFileFrame, rotateFrameAbout, turnedSource, type FrameAxis } from '../core/frame';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { annotationStatus, type StatusKey } from '../core/annotationStatus';
-import { backRidges, keyIndex, CURVE_FIELDS, GENERIC_REGION_TYPE, isBoundaryCurve, isCustomValue, isUpperRegion, keyedOptions, layerCurves, measuresEdgeAngle, numberKeyField, PLATFORM_OUTLINE, REGION_FIELDS, RETOUCH_LAYERS, SCAR_FIELDS, shiftNumberKeyField, SPECIMEN_TYPES, type ConfigFace, type FieldDef, type SpecimenType } from '../core/fields';
+import { backRidges, keyIndex, CURVE_FIELDS, GENERIC_REGION_TYPE, hasEdgeAngles, hasWorkingEdges, isBoundaryCurve, isCustomValue, isUpperRegion, keyedOptions, layerCurves, measuresEdgeAngle, numberKeyField, PLATFORM_OUTLINE, REGION_FIELDS, RETOUCH_LAYERS, SCAR_FIELDS, shiftNumberKeyField, SPECIMEN_TYPES, type ConfigFace, type FieldDef, type SpecimenType } from '../core/fields';
 import { parseGmConfig, parseProjectFile, parseSharpEdge, serializeProject, type ProjectFile } from '../core/schema';
 import { emptyProject, ProjectStore, type Change } from '../core/store';
 import { hasVector, retouchSettingsOf, scarsToCheck, type RetouchAxisChoice, type Curve, type Measurement, type ProjectState, type RegionType, type Scar, type Section, type GmConfig, type MeshInfo, type SharpEdgeRule, type TechnologicalAxis, type Vec3 } from '../core/types';
@@ -55,8 +55,8 @@ import { SequenceTool } from '../tools/sequenceTool';
 import { chainEdges, scarBordersSteps, type ScarBorder } from '../compute/adjacency';
 import { BorderLayer } from '../render/borderLayer';
 import { arcLengths, landmarkName, landmarkTable, nearestArc, platformSides, pointAtArc, shownLandmarks, type LandmarkTable } from '../compute/landmarks';
-import { distanceToFaces, FLAKE_PARAMETERS, flakeMeasuresSteps, morphDimensionsSteps, platformReach, type FlakeMeasure, type FlakeMeasures, type FlakeResult, type MorphConstruction, type MorphDimensions } from '../compute/flake';
-import { EDGE_ANGLE_DISTANCES_MM, EDGE_ANGLE_METHODS, EDGE_ANGLE_PARAMETERS, edgeAngleMeans, edgeAnglesSteps, valuesAlongCurve, type EdgeAngleMeans, type EdgeAngleMethod, type EdgeAngleResult } from '../compute/edgeAngle';
+import { distanceToFaces, EPA_METHODS, FLAKE_PARAMETERS, flakeMeasuresSteps, morphDimensionsSteps, platformReach, type EpaMethod, type FlakeMeasure, type FlakeMeasures, type FlakeResult, type MorphConstruction, type MorphDimensions } from '../compute/flake';
+import { EDGE_ANGLE_DISTANCES_MM, EDGE_ANGLE_METHODS, EDGE_ANGLE_PARAMETERS, edgeAngleMeans, edgeAnglesSteps, surfaceAverageStation, valuesAlongCurve, type EdgeAngleMeans, type EdgeAngleMethod, type EdgeAngleResult, type SurfaceAverage } from '../compute/edgeAngle';
 import { gmAnchorRows, gmLandPairs, gmMissingInputs, gmSteps, type GmMissing, type GmResult } from '../compute/gm';
 import { anchorsHashOf, gmCacheKey, gmConfigSummary, gmInUse, gmManifest, gmStanding, GM_TEMPLATE_PARAMETERS, layPatchSteps, regionsHashOf, sameGmConfig, usesTemplate } from '../compute/gmTemplate';
 import { bandGroupsOf, inLowerLayer, regionSourceOf, upperComponentsOf } from '../compute/projectRegions';
@@ -97,7 +97,7 @@ import { agreementCsv, agreementSummaryCsv } from '../io/csv';
 import type { HitProvider } from '../tools/tool';
 import { facesOfPiecesSteps, overPiecesSteps, pieceSeedSteps, piecesBesideSteps, joinOpenEndsSteps, JOIN_REACH_EDGES, polylineEdgesSteps, regionsSteps, resolveRegions, scarCandidates, smallerPieceSteps, type CurveEnd, type JoinedCurves, type Partition, type RegionResult, type RegionTotals } from '../compute/regions';
 import { fitSphere, type SphereFit } from '../compute/sphere';
-import { dimensionsHint, flakeHint, MEASURE_HINT_PARAMETERS, noduleHint, sharpHint, stationsHint, symmetryHint, wholeModelHint, type MeasureHint } from '../compute/measureHint';
+import { dimensionsHint, flakeHint, MEASURE_HINT_PARAMETERS, noduleHint, sharpHint, stationsHint, surfaceAverageHint, symmetryHint, wholeModelHint, type MeasureHint } from '../compute/measureHint';
 import { HintLayer } from '../render/hintLayer';
 import { assembleCurve, curveSegments } from '../core/curveGeometry';
 
@@ -130,7 +130,7 @@ import { Feedback } from './feedback';
 import { BRAND, brandEl, svgFrom } from './brand';
 import { aboutPanel, appInfo } from './about';
 import { dateLocale, getLang, htmlLang, langInfo, LANGS, onLangChange, setLang, t, tl } from './i18n';
-import { buildSidebar, popOffText, type RefreshKind, type Sidebar } from './sidebar';
+import { buildSidebar, edgeAngleKey, popOffText, type RefreshKind, type Sidebar } from './sidebar';
 import { buildStartPage, RINGS, type StartPage } from './startPage';
 import { getTheme, onThemeChange, toggleThemeFrom } from './theme';
 import { tip, tips } from './tooltip';
@@ -261,6 +261,12 @@ function loadFigure(): FigureSettings {
     dpi: [300, 600, 1200].includes(saved.dpi ?? 0) ? saved.dpi! : DEFAULT_FIGURE.dpi,
     background: FIGURE_BACKGROUNDS.includes(saved.background as FigureBackground) ? saved.background! : DEFAULT_FIGURE.background,
   };
+}
+
+/** A method the results are shown by, as the user last chose it (a preference), else the first. */
+function savedMethod<M extends string>(key: string, methods: readonly M[]): M {
+  const saved = readPref<string>(key, methods[0]);
+  return methods.find((m) => m === saved) ?? methods[0];
 }
 
 function loadMode(): AppMode {
@@ -595,7 +601,10 @@ export class App implements AppApi {
   private edgeResults = new Map<string, { key: string; result: EdgeAngleResult | null }>();
   private edgeToken = 0;
   private edgeTimer = 0;
-  edgeMethod: EdgeAngleMethod = 'three_points';
+  /** The method the edge angles are shown by (chart, means, colours): a preference, never in the file; all are exported. */
+  edgeMethod: EdgeAngleMethod = savedMethod('edgeMethod', EDGE_ANGLE_METHODS);
+  /** The method a flake's EPA is shown by: a preference too. */
+  epaMethod: EpaMethod = savedMethod('epaMethod', EPA_METHODS);
   /** Which line the chart shows and the curve is coloured by: 'all', a distance (d2) or a layer (L1). */
   edgeSeries = 'all';
   edgeColorMode: 'angle' | 'sharp' = 'angle';
@@ -669,6 +678,8 @@ export class App implements AppApi {
   /** When the flake's card warns of a sparse mesh round P (mm); the tests set it low. */
   private meshWarn = POP_MESH_WARN_MM;
   private hintShown: { key: string; hint: MeasureHint } | null = null;
+  /** The triangles of the surface average at the station drawn last (see surfaceFacesAt). */
+  private surfaceFaces: { key: string; loaded: unknown; faces: SurfaceAverage['faces'] | null } | null = null;
   /** The folder's configuration of those points (null: none yet, or no folder open). */
   private folderGm: GmConfig | null = null;
   /** How the points of the folder's models came out in this session, by the configuration as it is: not all of them are saved, since nothing was edited. */
@@ -1562,7 +1573,7 @@ export class App implements AppApi {
         h('span', { class: 'status-mark-box', 'aria-hidden': 'true' }, svgFrom(STATUS_MARK), h('span', { class: 'status-glyph' }, item.done ? '✓' : '○')),
         h('span', {}, t(`status.${item.key}`)),
       );
-      tips.attach(pill, () => ({ label: item.flagged ? t('gm.flagged', { n: item.flagged }) : t(item.notApart ? 'status.why.faces.open' : item.notMeeting ? 'status.why.edge.open' : item.key === 'unit' && !this.isFlake() ? 'status.why.unit.plain' : `status.why.${item.key}`) }), 'above');
+      tips.attach(pill, () => ({ label: item.flagged ? t('gm.flagged', { n: item.flagged }) : t(item.notApart ? 'status.why.faces.open' : item.notMeeting ? 'status.why.edge.open' : item.key === 'unit' && !this.isFlake() ? (hasEdgeAngles(st.specimen.type) ? 'status.why.unit.core' : 'status.why.unit.plain') : `status.why.${item.key}`) }), 'above');
       el.append(pill);
     }
     this.fitStatus();
@@ -1978,10 +1989,31 @@ export class App implements AppApi {
         const used = got.stations.filter((k) => r.stations[k][method][Number(i)] !== null);
         return used.length ? stationsHint(this.lineOf(c), used.map((k) => r.stations[k])) : null;
       }
+      // the surface average at one station and distance (`curve|station|distance index`): its two groups of triangles
+      case 'edgesfa': {
+        const [id, k, i] = item.split('|').map((x, j) => (j ? Number(x) : x)) as [string, number, number];
+        const c = this.store.curve(id), s = this.edgeAngleResult(id)?.stations[k];
+        if (!c || !s?.point || s.surface_average[i] == null || this.isHidden(c.id)) return null;
+        const faces = this.surfaceFacesAt(id, k)?.[i];
+        return faces ? surfaceAverageHint(faces, s.point) : null;
+      }
       case 'nodule':
         return this.nodule ? noduleHint(this.nodule, unit) : null;
     }
     return null;
+  }
+
+  /** The triangles the surface average took at a curve's station, by distance: worked out for that station alone, and kept while it is drawn. */
+  private surfaceFacesAt(curveId: string, k: number): SurfaceAverage['faces'] | null {
+    const loaded = this.loaded, base = this.measureBase, c = this.store.curve(curveId), at = this.edgeAngleResult(curveId)?.stations[k]?.point;
+    if (!loaded || !base || !c || !at) return null;
+    const key = `${curveId}|${k}|${this.edgeResults.get(curveId)?.key}`;
+    if (this.surfaceFaces?.key !== key || this.surfaceFaces.loaded !== loaded) {
+      const g = loaded.geometry, line = this.lineOf(c);
+      const input = { positions: g.getAttribute('position').array as Float32Array, index: g.index!.array as Uint32Array, offset: loaded.offset, points: line.points, closed: line.closed, unit: this.store.state.specimen.unit, meanEdge: base.meanEdge, candidates: bvhPlaneCandidates(g) };
+      this.surfaceFaces = { key, loaded, faces: surfaceAverageStation(input, k, at)?.faces ?? null };
+    }
+    return this.surfaceFaces.faces;
   }
 
   /** The sequence tool is in use: arrows and scar regions are coloured by sequence, the scars in none faded. */
@@ -3818,7 +3850,8 @@ export class App implements AppApi {
   /** The curve's sharp stretches under the rule (null without a threshold, or without angles). */
   sharpOf(curveId: string): SharpResult | null {
     const c = this.store.curve(curveId), r = this.edgeAngleResult(curveId);
-    return c && r ? sharpOfCurve(r, this.lineOf(c).closed, this.store.state.sharpEdge, this.store.state.specimen.unit) : null;
+    // a flake's: a core's edge angles have no sharp edge
+    return c && r && hasWorkingEdges(this.store.state.specimen.type) ? sharpOfCurve(r, this.lineOf(c).closed, this.store.state.sharpEdge, this.store.state.specimen.unit) : null;
   }
 
   /** A threshold from the angles themselves: of this model, or, in a folder, of every model. */
@@ -3830,7 +3863,8 @@ export class App implements AppApi {
     if (this.workspace && this.projectIndex) {
       await this.projectIndex.ready();
       for (const p of this.projectIndex.all()) {
-        if (p.sha256 && p.sha256 === st.mesh?.sha256) continue;
+        // (a core's edge angles have no sharp edge)
+        if ((p.sha256 && p.sha256 === st.mesh?.sha256) || !hasWorkingEdges(p.state.specimen.type)) continue;
         const curves = (p.derived.edgeAngles as { curves?: EdgeAngleResult[] } | null | undefined)?.curves ?? [];
         for (const r of curves) values.push(...ruleValues(r, rule));
       }
@@ -3844,6 +3878,7 @@ export class App implements AppApi {
     setSharpEdge(this.store, { threshold: value });
     this.edgeSeries = `d${rule.distance}`;
     this.edgeMethod = rule.method;
+    writePref('edgeMethod', rule.method);
     this.setEdgeColorMode('sharp');
     this.feedback.toast(t('toast.sharpSuggested', { value: fmtNum(value, 1) }));
   }
@@ -3884,7 +3919,8 @@ export class App implements AppApi {
       if (r.type === 'retouch' && c >= 0 && !pieces.has(c)) pieces.set(c, { region: r.id, layer: r.retouchLayer ?? 1 });
     });
     const piecesKey = JSON.stringify([this.partitionVersion, [...pieces]]);
-    const curves = st.curves.filter((c) => measuresEdgeAngle(c, st.specimen.type));
+    // retouch layers are a flake's: a core's edge angles have none, whatever regions its file kept
+    const curves = this.isFlake() ? st.curves.filter((c) => measuresEdgeAngle(c, st.specimen.type)) : [];
     let changed = false;
     for (const id of [...this.retouchResults.keys()]) {
       if (curves.some((c) => c.id === id)) continue;
@@ -4485,8 +4521,19 @@ export class App implements AppApi {
     return r.stations.map((s) => ({ position: s.position, point: s.point, value: s[this.edgeMethod][d] }));
   }
 
+  /** The EPA row a flake's card shows (both are exported). */
+  setEpaMethod(method: EpaMethod): void {
+    this.epaMethod = method;
+    writePref('epaMethod', method);
+    // (what is fixed of the other method's row goes with the row)
+    if (this.hintPinned?.startsWith('flake:epa_')) this.unpinHint();
+    this.sidebar.refresh('flake');
+  }
+
   setEdgeMethod(method: EdgeAngleMethod): void {
     this.edgeMethod = method;
+    writePref('edgeMethod', method);
+    if (method !== 'surface_average' && this.hintPinned?.startsWith('edgesfa:')) this.unpinHint();
     this.syncEdgeColors();
     this.syncAnnotations();
     this.sidebar.refresh('edge');
@@ -4531,17 +4578,18 @@ export class App implements AppApi {
   workingEdgeDetails(): WorkingEdgeDetail[] {
     if (this.edgeDetails) return this.edgeDetails;
     const st = this.store.state;
-    // a flake's: on another type its working edges stay in the file, with nothing measured on them
-    if (!this.isFlake()) return (this.edgeDetails = []);
+    // a flake's working edges; a core has its curves measured as wholes (rows of working_edges.csv), and its working edges stay in the file unused
+    if (!hasEdgeAngles(st.specimen.type)) return (this.edgeDetails = []);
+    const flake = this.isFlake();
     const curves = st.curves.filter((c) => measuresEdgeAngle(c, st.specimen.type)).map((c) => ({ id: c.id, ...this.lineOf(c), stations: this.edgeResults.get(c.id)?.result?.stations ?? [], sharp: this.sharpOf(c.id)?.segments ?? null }));
-    this.edgeDetails = workingEdgeDetails({ curves, edges: st.workingEdges, unit: st.specimen.unit, retouch: this.retouchIndex, volume: this.measureBase?.volume ?? null });
+    this.edgeDetails = workingEdgeDetails({ curves, edges: flake ? st.workingEdges : [], unit: st.specimen.unit, retouch: flake ? this.retouchIndex : null, volume: this.measureBase?.volume ?? null });
     return this.edgeDetails;
   }
 
   workingEdgesOn(curveId: string): Array<{ id: string; label: string; from: number; to: number; color: string }> {
     const st = this.store.state;
     const c = this.store.curve(curveId);
-    const own = st.workingEdges.filter((e) => e.curveId === curveId);
+    const own = hasWorkingEdges(st.specimen.type) ? st.workingEdges.filter((e) => e.curveId === curveId) : [];
     if (!c || !own.length) return [];
     return placedEdges(edgeAxis(this.lineOf(c), st.specimen.unit), own).map((p) => ({ id: p.edge.id, label: p.edge.label, from: p.range.from, to: p.range.to, color: workingEdgeColor(p.edge.label) }));
   }
@@ -4549,7 +4597,7 @@ export class App implements AppApi {
   workingEdgeAt(curveId: string, position: number): string {
     const st = this.store.state;
     const c = this.store.curve(curveId);
-    const own = st.workingEdges.filter((e) => e.curveId === curveId);
+    const own = hasWorkingEdges(st.specimen.type) ? st.workingEdges.filter((e) => e.curveId === curveId) : [];
     if (!c || !own.length) return '';
     const axis = edgeAxis(this.lineOf(c), st.specimen.unit);
     const placed = placedEdges(axis, own);
@@ -5851,7 +5899,7 @@ export class App implements AppApi {
       ];
     if (this.mode === 'measure')
       return [
-        // a flake's files: edge angles and working edges have no rows on another type
+        // a flake's files; a core has edge angles alone
         ...(this.isFlake()
           ? [
               csv('flakes', t('export.flakes'), 'flakes.csv', !!this.flake, () => flakesCsv(st, this.flake?.measures ?? null, opts, this.retouchIndex?.indices ?? null)),
@@ -5863,7 +5911,9 @@ export class App implements AppApi {
               csv('edge-sharp', t('export.edgeSharp'), 'edge_sharp.csv', st.sharpEdge.threshold !== null && this.edgeAngleCurves().length > 0, () => edgeSharpCsv(st, this.edgeAngleCurves(), opts)),
               csv('working-edges', t('export.workingEdges'), 'working_edges.csv', this.workingEdgeDetails().length > 0, () => workingEdgesCsv(st, this.workingEdgeDetails().map((d) => d.row), this.edgeAngleCurves(), opts)),
             ]
-          : []),
+          : hasEdgeAngles(st.specimen.type)
+            ? [csv('edge-angles', t(edgeAngleKey('export.edgeAngles', st.specimen.type)), 'edge_angles.csv', this.edgeAngleCurves().length > 0, () => edgeAnglesCsv(st, this.edgeAngleCurves(), opts))]
+            : []),
         csv('measurements', t('export.measurements'), 'measurements.csv', !!this.auto, () => measurementsCsv(st, this.auto, opts, this.regions?.totals ?? null, this.nodule, this.currentFile())),
         csv('manual', t('export.manualMeasurements'), 'manual_measurements.csv', st.measurements.length > 0, () => manualMeasurementsCsv(st, opts)),
         csv('planes', t('export.planes'), 'planes.csv', st.planes.length > 0, () => planesCsv(st, this.planes, opts)),

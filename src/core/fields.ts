@@ -216,12 +216,15 @@ export const RETOUCH_LAYERS = [1, 2, 3, 4, 5] as const;
 export const UPPER_REGION_TYPES: readonly string[] = ['flaking_surface', 'platform', 'ventral', 'dorsal', 'back'];
 export const isUpperRegion = (type: string, specimen: SpecimenType = 'core'): boolean => specimen !== 'generic' && UPPER_REGION_TYPES.includes(type);
 
-/** Edge angles and working edges belong to flakes. On another type their data stay in the file and nothing of them shows or is computed. */
-export const hasEdgeAngles = (specimen: SpecimenType): boolean => specimen === 'flake';
+/** Edge angles are a flake's and a core's (a core's are called edge angles on screen, never EPA). On a generic specimen their data stay in the file and nothing of them shows or is computed. */
+export const hasEdgeAngles = (specimen: SpecimenType): boolean => specimen === 'flake' || specimen === 'core';
 
-/** Whether a curve's edge angles are measured: only on a flake; as the user said, else an edge is (a core's too, when its specimen has become a flake, so what it measured still shows). */
+/** Working edges (the W tool, E1…) and the sharp edge are a flake's alone: on a core, as on a generic specimen, they stay in the file unseen and unused. */
+export const hasWorkingEdges = (specimen: SpecimenType): boolean => specimen === 'flake';
+
+/** Whether a curve's edge angles are measured: on a flake or a core; as the user said, else a core's edge is, and on a flake its own edge too (what a core measured still shows on a flake). */
 export const measuresEdgeAngle = (c: { edgeAngle?: boolean; attributes: Readonly<Record<string, AttributeValue>> }, specimen: SpecimenType): boolean =>
-  hasEdgeAngles(specimen) && (c.edgeAngle ?? (c.attributes.type === 'edge' || c.attributes.type === 'core_edge'));
+  hasEdgeAngles(specimen) && (c.edgeAngle ?? (c.attributes.type === 'core_edge' || (c.attributes.type === 'edge' && specimen === 'flake')));
 
 /**
  * Volumetric configuration of a core (after the Logical Analytical System): the

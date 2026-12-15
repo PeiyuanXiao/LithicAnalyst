@@ -39,7 +39,7 @@ export interface SharpResult {
 /** The angles of the rule's series along a curve (null where a station has none). */
 export function ruleValues(result: EdgeAngleResult, rule: SharpEdgeRule): Array<number | null> {
   const i = EDGE_ANGLE_DISTANCES_MM.indexOf(rule.distance as (typeof EDGE_ANGLE_DISTANCES_MM)[number]);
-  return i < 0 ? result.stations.map(() => null) : result.stations.map((s) => s[rule.method][i]);
+  return i < 0 ? result.stations.map(() => null) : result.stations.map((s) => s[rule.method]?.[i] ?? null);
 }
 
 /** The runs of true in a mask, each [first, count]; round a closed curve a run may go on past the end. */
