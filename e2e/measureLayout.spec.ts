@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { boxPly } from './fixtures/meshes';
-import { expect, exportFile, loadMesh, nextFrames, openApp, openSection, parseCsv, state, test } from './helpers';
+import { addDistances, expect, exportFile, loadMesh, nextFrames, openApp, openSection, parseCsv, state, test } from './helpers';
 import { annotatedTool, retouch } from './retouchSetup';
 import { openT8 } from './t8Setup';
 
@@ -12,7 +12,7 @@ const box = async (l: Locator) => (await l.boundingBox())!;
 
 /** The columns of the exports before stage 34c: the card lost rows, the files lost nothing. */
 const FLAKES_HEADER =
-  'specimen_id,unit,frame_source,tech_length,tech_width,tech_thickness,morph_length,morph_width,morph_thickness,morph_tech_angle_deg,platform_width_chord,platform_width_path,platform_depth_chord,platform_depth_path,platform_area,epa_3pt_1mm,epa_3pt_2mm,epa_3pt_3mm,epa_2ln_1mm,epa_2ln_2mm,epa_2ln_3mm,ipa,retouch_axis,retouch_fit_length,removed_volume,erp,erp_filled_share,giur,giur_stations,invasiveness,invasiveness_continuous,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,edge_curvature,edge_curvature_chord,edge_curvature_depth,psia,bulb_angle_3pt_1mm,bulb_angle_2ln_1mm,bsa,bsa_level_mm,bsa_ends_moved,vi_0_5mm,vi_1_0mm,vi_1_5mm,pop_mesh_edge';
+  'specimen_id,unit,frame_source,tech_length,tech_width,tech_thickness,morph_length,morph_width,morph_thickness,morph_tech_angle_deg,platform_width_chord,platform_width_path,platform_depth_chord,platform_depth_path,platform_area,ipa,retouch_axis,retouch_fit_length,removed_volume,erp,erp_filled_share,giur,giur_stations,invasiveness,invasiveness_continuous,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,edge_curvature,edge_curvature_chord,edge_curvature_depth,psia,bsa,bsa_level_mm,bsa_ends_moved,vi_0_5mm,vi_1_0mm,vi_1_5mm,pop_mesh_edge';
 const RETOUCH_HEADERS: Record<string, string> = {
   'retouch-sections': 'specimen_id,curve_id,station,position,segment,x,y,depth_dorsal,depth_ventral,removed_area,filled,original_angle_deg,recession,retouch_height,thickness,giur,working_edge',
   'retouch-segments': 'specimen_id,curve_id,retouch_region,retouch_layer,face,start_position,end_position,length,chord,depth,working_edge',
@@ -21,6 +21,8 @@ const RETOUCH_HEADERS: Record<string, string> = {
 
 test('a flake\'s measures: four groups, tables of method by distance, BSA at its level; the sparse mesh only as a warning', async ({ page }) => {
   await openT8(page);
+  await addDistances(page, 'epa', [5, 10, 15]);
+  await addDistances(page, 'bulb', [5, 10]);
   await page.locator('#app-mode-measure').click();
   await expect(page.locator('#flake-measures .measure-group-title')).toHaveText(['Dimensions', 'Platform', 'Proximal angles (°)', 'Bulb']);
   // a group's title in the interface's type, a table's heads monospaced and small, without letter spacing
@@ -28,7 +30,7 @@ test('a flake\'s measures: four groups, tables of method by distance, BSA at its
   expect(await style(title, 'font-family')).toContain('IBM Plex Sans');
   expect(await style(title, 'font-size')).toBe('12px');
   expect(await style(title, 'font-weight')).toBe('500');
-  const head = page.locator('#flake-angle-table thead th').nth(1);
+  const head = page.locator('#flake-epa-table thead th').nth(1);
   expect(await style(head, 'font-family')).toContain('IBM Plex Mono');
   expect(await style(head, 'font-size')).toBe('11px');
   expect(parseFloat(await style(head, 'letter-spacing')) || 0).toBeLessThanOrEqual(0.25);
@@ -43,22 +45,16 @@ test('a flake\'s measures: four groups, tables of method by distance, BSA at its
   await expect(page.locator('#flake-platform-table thead th')).toHaveText(['mm', 'Chord', 'Along surface']);
   await expect(page.locator('#flake-platform-table tbody th')).toHaveText(['Width', 'Depth']);
   await expect(page.locator('#flake-group-platform dt')).toHaveText(['Area']);
-  await expect(page.locator('#flake-angle-table thead th')).toHaveText(['', '1 mm', '2 mm', '3 mm']);
-  // the EPA by the method its buttons say, one row; the bulb angle by both
-  await expect(page.locator('#flake-angle-table tbody th')).toHaveText(['EPA three points', 'Bulb angle three points', 'Bulb angle two lines']);
+  // the EPA and the bulb angle each at its own distances: the EPA by the method its buttons say, one row; the bulb angle by both
+  await expect(page.locator('#flake-epa-table thead th')).toHaveText(['', '5 %', '10 %', '15 %']);
+  await expect(page.locator('#flake-bulb-table thead th')).toHaveText(['', '5 %', '10 %']);
+  await expect(page.locator('#flake-epa-table tbody th')).toHaveText(['Three points']);
   await page.locator('#epa-method-two_lines').click();
-  await expect(page.locator('#flake-angle-table tbody th')).toHaveText(['EPA two lines', 'Bulb angle three points', 'Bulb angle two lines']);
+  await expect(page.locator('#flake-epa-table tbody th')).toHaveText(['Two lines']);
   await page.locator('#epa-method-three_points').click();
-  await expect(page.locator('#flake-angle-table tbody th').first()).toHaveText('EPA three points');
-  // the bulb angle only at 1 mm: the two other cells empty, without a dash
-  for (const r of [2, 3]) {
-    const cells = page.locator(`#flake-angle-table tbody tr:nth-child(${r}) td`);
-    await expect(cells).toHaveCount(3);
-    await expect(cells.nth(0)).not.toHaveText('');
-    await expect(cells.nth(1)).toHaveText('');
-    await expect(cells.nth(2)).toHaveText('');
-  }
-  // IPA and PSIA under the table: the unit is the group's
+  await expect(page.locator('#flake-epa-table tbody th')).toHaveText(['Three points']);
+  await expect(page.locator('#flake-bulb-table tbody th')).toHaveText(['Three points', 'Two lines']);
+  // IPA and PSIA under the tables: the unit is the group's
   await expect(page.locator('#flake-group-angles dt')).toHaveText(['IPA', 'PSIA']);
   await expect(page.locator('#flake-ipa-unit')).toHaveText('');
   await expect(page.locator('#flake-group-bulb dt')).toHaveText(['BSA (at 0.10 mm)']);
@@ -80,6 +76,7 @@ test('a flake\'s measures: four groups, tables of method by distance, BSA at its
 
 test('pointed at, a row gets a neutral ground, fixed one pale amber in a ring; a cell lights its row and column; on the model only the current part stands out', async ({ page }) => {
   await openT8(page);
+  await addDistances(page, 'epa', [5, 10, 15]);
   await page.locator('#app-mode-measure').click();
   const row = page.locator('#flake-group-size .num-row[data-hint="flake:morph_tech_angle_deg"]');
   const term = row.locator('dt');
@@ -130,9 +127,9 @@ test('pointed at, a row gets a neutral ground, fixed one pale amber in a ring; a
   await expect(page.locator('#flake-size-table thead th').nth(2)).toHaveClass(/is-lit/);
   await expect(page.locator('#flake-size-table th.is-lit')).toHaveCount(2);
   // another cell, of the other table
-  await page.locator('#flake-epa_3pt_2mm').click();
-  await expect(page.locator('#flake-angle-table tbody th').nth(0)).toHaveClass(/is-lit/);
-  await expect(page.locator('#flake-angle-table thead th').nth(2)).toHaveClass(/is-lit/);
+  await page.locator('#flake-epa-three_points-10').click();
+  await expect(page.locator('#flake-epa-table tbody th').nth(0)).toHaveClass(/is-lit/);
+  await expect(page.locator('#flake-epa-table thead th').nth(2)).toHaveClass(/is-lit/);
   await expect(page.locator('#flake-size-table th.is-lit')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(page.locator('#flake-measures .is-pinned')).toHaveCount(0);
@@ -161,6 +158,9 @@ test('the tool without a technological axis: empty groups in one line each; the 
     await expect(group.locator('.measure-empty-dash')).toHaveText('—');
     await expect(group.locator('table, dl')).toHaveCount(0);
   }
+  // (where the EPA and the bulb angle are taken can be set before there is an axis)
+  await expect(page.locator('#flake-group-angles #sampling-epa-input')).toBeVisible();
+  await expect(page.locator('#flake-group-angles #sampling-bulb-input')).toBeVisible();
   // the dimensions still have the morphological ones
   await expect(page.locator('#flake-group-size')).not.toHaveClass(/is-empty/);
 
@@ -260,6 +260,7 @@ test('the colour scale stands over the status pills, never on them, at any width
   await page.locator('#app-mode-measure').click();
   const edge = (await state(page)).curves.find((c) => c.attributes.type === 'edge')!;
   await page.evaluate((id) => window.lithicanalyst.selectForTest(id), edge.id);
+  await addDistances(page, 'edge', [10]);
   await expect.poll(() => page.evaluate(() => window.lithicanalyst.edgeColors())).not.toBeNull();
   const legend = page.locator('#edge-legend'), pills = page.locator('#annotation-status');
   await expect(legend).toBeVisible();

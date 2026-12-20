@@ -1,6 +1,6 @@
 import { mmPerUnit } from '../core/format';
 import type { Vec3 } from '../core/types';
-import { LINE_REACH_EDGES, nearestOnLines, stationPlan, type EdgeAngleInput } from './edgeAngle';
+import { LINE_REACH_EDGES, nearestOnLines, stationPlan, type EdgeCurveInput } from './edgeAngle';
 import { angleDeg, TWO_LINES_LENGTH_MM } from './flake';
 import { arcLengths, pointAtArc } from './landmarks';
 import { sectionByPlane, type SectionLine } from './meshSection';
@@ -51,7 +51,7 @@ export interface RetouchAngleResult {
   stations: RetouchStation[];
 }
 
-export interface RetouchAngleInput extends EdgeAngleInput {
+export interface RetouchAngleInput extends EdgeCurveInput {
   /** The piece of each triangle. */
   pieceOfFace: ArrayLike<number>;
   /** The pieces in a retouch layer. */

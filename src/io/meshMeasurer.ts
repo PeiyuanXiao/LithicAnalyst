@@ -1,4 +1,5 @@
 import type { GmResult } from '../compute/gm';
+import type { ProjectAngles } from '../compute/projectAngles';
 import { runSliced } from '../compute/steps';
 import type { ProjectState, SpecimenFrame } from '../core/types';
 import type { Segment } from '../compute/igesAlign';
@@ -15,6 +16,8 @@ export interface MeshMeasurer {
   drop(id: number): void;
   /** A specimen's points by the template, on its model. */
   gm(file: File, state: ProjectState, templateAvailable: boolean): Promise<GmResult>;
+  /** A specimen's angles at the distances its state has, its sweeps' too, on its model. */
+  angles(file: File, state: ProjectState): Promise<ProjectAngles>;
   /** The IGES vectors of model `id` (read by `hash`): their unit, whether they lie on it, and then the arrows; the model is let go. */
   iges(id: number, segments: Segment[], fileFactor: number | null): Promise<IgesCheck>;
   dispose(): void;
@@ -23,7 +26,7 @@ export interface MeshMeasurer {
 /** On the page, in slices between frames (where no worker can be made). */
 function pageMeasurer(): MeshMeasurer {
   const jobs = new MeshJobs((steps) => runSliced(steps));
-  return { inWorker: false, hash: (id, f) => jobs.hash(id, f), measure: (id, fr) => jobs.measure(id, fr), drop: (id) => jobs.drop(id), gm: (f, st, there) => jobs.gm(f, st, there), iges: (id, s, k) => jobs.iges(id, s, k), dispose: () => {} };
+  return { inWorker: false, hash: (id, f) => jobs.hash(id, f), measure: (id, fr) => jobs.measure(id, fr), drop: (id) => jobs.drop(id), gm: (f, st, there) => jobs.gm(f, st, there), angles: (f, st) => jobs.angles(f, st), iges: (id, s, k) => jobs.iges(id, s, k), dispose: () => {} };
 }
 
 /**
@@ -69,6 +72,7 @@ export async function createMeasurer(make: (() => Worker) | null, timeoutMs = 40
     measure: (id, frames) => ask<MeshMeasures>({ type: 'measure', id, frames }),
     drop: (id) => void ask({ type: 'drop', id }).catch(() => {}),
     gm: (file, state, templateAvailable) => ask<GmResult>({ type: 'gm', file, state, templateAvailable }),
+    angles: (file, state) => ask<ProjectAngles>({ type: 'angles', file, state }),
     iges: (id, segments, fileFactor) => ask<IgesCheck>({ type: 'iges', id, segments, fileFactor }),
     dispose: () => {
       fail(new Error('Cancelled.'));

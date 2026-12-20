@@ -1,4 +1,5 @@
 import type { Vec3 } from '../core/types';
+import type { PlaneCandidates } from './meshSection';
 import { closestOnTriangle } from './regionPath';
 import { runSync, type Steps } from './steps';
 
@@ -88,6 +89,36 @@ export class TriangleBvh {
     }
     return count;
   }
+
+  /** The triangles a plane may cut, or that may lie within `within.slab` of it, as sections ask for them. */
+  readonly planeCandidates: PlaneCandidates = (point, normal, visit, within) => {
+    if (!this.tris.length) return;
+    const boxes = this.boxes, links = this.links;
+    const slab = within?.slab ?? 0;
+    const stack = [0];
+    while (stack.length) {
+      const node = stack.pop()!;
+      const b = 6 * node;
+      // the box's centre from the plane, how far it reaches along the normal, and how far it lies from the ball
+      let c = 0, r = 0, gap = 0;
+      for (let k = 0; k < 3; k++) {
+        const low = boxes[b + k], high = boxes[b + 3 + k];
+        c += normal[k] * ((low + high) / 2 - point[k]);
+        r += (Math.abs(normal[k]) * (high - low)) / 2;
+        if (within) {
+          const v = within.center[k];
+          gap += v < low ? (low - v) ** 2 : v > high ? (v - high) ** 2 : 0;
+        }
+      }
+      if (Math.abs(c) > r + slab + 1e-9 * (r + Math.abs(c)) || (within && gap > within.radius ** 2)) continue;
+      const link = links[node];
+      if (link >= 0) {
+        stack.push(link, link + 1);
+        continue;
+      }
+      for (let i = 0; i < this.counts[node]; i++) visit(this.tris[-1 - link + i]);
+    }
+  };
 
   /** The closest point on the triangles to `q`, or null when there are none. */
   closest(q: Vec3): { face: number; point: Vec3; distance: number } | null {

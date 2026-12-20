@@ -191,7 +191,11 @@ export class EdgeAngleChart {
     this.plot.setAttribute('data-stations', String(order.length));
     const values = input.series.flatMap((s) => order.flatMap((k) => (s.values[k] === null || s.values[k] === undefined ? [] : [s.values[k] as number])));
     if (input.threshold) values.push(input.threshold.value);
-    if (!values.length) return;
+    // (no value at all at the distance shown: no empty frame; the table of means says why)
+    if (!values.length) {
+      this.el.hidden = true;
+      return;
+    }
     const lo = Math.min(...values), hi = Math.max(...values);
     const want = Math.max(hi - lo, 1) / 4;
     const step = STEPS.find((s) => s >= want) ?? 60;

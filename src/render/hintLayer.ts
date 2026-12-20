@@ -38,16 +38,20 @@ export interface HintColors {
   otherHalo: string;
 }
 
-function dotsMaterial(color: string, ring: string, size: number): THREE.ShaderMaterial {
+/** Round dots of one size on the screen; `pull` under 1: hidden behind the model, and that much nearer the eye, so that a dot on the surface is not. */
+export function dotsMaterial(color: string, ring: string, size: number, pull = 1): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { color: { value: new THREE.Color(color) }, ring: { value: new THREE.Color(ring) }, size: { value: size }, fade: { value: 1 } },
+    uniforms: { color: { value: new THREE.Color(color) }, ring: { value: new THREE.Color(ring) }, size: { value: size }, fade: { value: 1 }, pull: { value: pull } },
     transparent: true,
-    depthTest: false,
+    depthTest: pull < 1,
     depthWrite: false,
     vertexShader: /* glsl */ `
       uniform float size;
+      uniform float pull;
       void main() {
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 at = modelViewMatrix * vec4(position, 1.0);
+        at.xyz *= pull;
+        gl_Position = projectionMatrix * at;
         gl_PointSize = size;
       }`,
     fragmentShader: /* glsl */ `

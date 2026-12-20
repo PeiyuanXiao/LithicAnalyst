@@ -1,9 +1,10 @@
-import type { FlakeGeometry } from '../compute/flake';
+import type { FlakeAngleKind, FlakeGeometry } from '../compute/flake';
 import type { CrossSection, SectionLine } from '../compute/meshSection';
 import { inFrame } from '../compute/meshSection';
 import type { FrameAxes } from '../core/frame';
-import { fmtNum, fmtQuantity, quantityUnit } from '../core/format';
+import { fmtNum, fmtPct, fmtQuantity, quantityUnit } from '../core/format';
 import type { Vec3 } from '../core/types';
+import type { CoverageRole } from '../render/coverageLayer';
 import { scaleBarLength } from '../render/figure';
 import { numRow } from './controls';
 import { clear, h } from './dom';
@@ -24,6 +25,8 @@ export interface ProfileContent {
   section: SectionLine | null;
   /** The measurements' points, in original coordinates; `offset` takes them to the section's. */
   geometry: FlakeGeometry | null;
+  /** The distances of EPA and the bulb angle, on the section from their corners; original coordinates. */
+  marks: ReadonlyArray<{ kind: FlakeAngleKind; role: CoverageRole; pct: number; at: Vec3; chord: [Vec3, Vec3] | null; corner: Vec3 | null }>;
   offset: Vec3;
   techLength: number;
   techWidth: number;
@@ -38,6 +41,8 @@ const MARGIN = 10;
 const GAP = 16;
 /** Half the length of the marks of IPA's band across the section (px). */
 const TICK_PX = 6;
+/** The dots of the distances, by what each is. */
+const MARK_PX: Record<CoverageRole, number> = { selected: 4, typed: 3.5, other: 2.6, sweep: 1.3 };
 
 /**
  * The two sections of a flake, to one scale: on the left the longitudinal one (X = 0 of the
@@ -178,13 +183,22 @@ export class ProfilePanel {
         if (g.P && g.E) arc(g.P, g.E, g.ipaLine[0], g.ipaLine[1], 16, 'profile-ipa-arc', 'profile-ipa-arc');
       }
       line(g.platformLine, 'profile-fit', 'profile-platform-line');
-      g.epaPoints.forEach((q, i) => dot(q, 'profile-epa', null, `profile-epa-${i + 1}`));
-      // the bulb angle at 1 mm: from the platform line's end at P, to Qv on the ventral side, the chord there, and the angle
-      if (g.bulbAt && g.bulbQ && g.E) {
-        line([g.bulbAt, g.bulbQ], 'profile-bulb-line', 'profile-bulb-line');
-        line(g.bulbChord ?? null, 'profile-bulb-chord', 'profile-bulb-chord');
-        arc(g.bulbAt, g.E, g.bulbAt, g.bulbQ, 12, 'profile-bulb-arc', 'profile-bulb-arc');
-        dot(g.bulbQ, 'profile-bulb', null, 'profile-bulb-q');
+      // the bulb angle at the distance shown: from its corner to the point there, the chord there, and the angle
+      const bulb = c.marks.find((m) => m.kind === 'bulb' && m.role === 'selected');
+      if (bulb?.corner && g.E) {
+        line([bulb.corner, bulb.at], 'profile-bulb-line', 'profile-bulb-line');
+        line(bulb.chord, 'profile-bulb-chord', 'profile-bulb-chord');
+        arc(bulb.corner, g.E, bulb.corner, bulb.at, 12, 'profile-bulb-arc', 'profile-bulb-arc');
+      }
+      // every distance of EPA (dorsal) and of the bulb angle (ventral), the one shown or typed with its name
+      for (const m of c.marks) {
+        const q = local(m.at);
+        s.append(svg('circle', { cx: x(q[2]), cy: y(q[1]), r: MARK_PX[m.role], class: `profile-${m.kind} is-${m.role}`, 'data-mark': m.kind, 'data-role': m.role, 'data-pct': m.pct }));
+        if (m.role !== 'selected' && m.role !== 'typed') continue;
+        const left = m.kind === 'bulb';
+        const text = svg('text', { x: x(q[2]) + (left ? -7 : 7), y: y(q[1]) + 3, class: 'profile-label', 'text-anchor': left ? 'end' : 'start' });
+        text.textContent = fmtPct(m.pct);
+        s.append(text);
       }
       dot(g.P, 'profile-point', 'P', 'profile-p');
       dot(g.E, 'profile-point', 'E', 'profile-e');

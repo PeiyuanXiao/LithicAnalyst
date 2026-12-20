@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { heightAt, T4, t4Ply, toolPly, twoAnglePly, type Vec3 } from './fixtures/meshes';
 import { setType } from './retouchSetup';
-import { closeDraftToward, curveClick, expect, exportAvailable, exportFile, folderPaths, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, state, test, toScreen } from './helpers';
+import { addDistances, closeDraftToward, curveClick, expect, exportAvailable, exportFile, folderPaths, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, state, test, toScreen } from './helpers';
 
 const ON = (r: number, deg: number, z: number): Vec3 => [r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180), z];
 const onTool = (r: number, deg: number): Vec3 => ON(r, deg, heightAt(r));
@@ -91,19 +91,19 @@ test('retouch layers: the curves and regions, each layer\'s angles, retouch_angl
     expect(Math.abs(two.three_points! - (Math.atan(8 / 18) * 180) / Math.PI)).toBeLessThan(5);
   }
 
-  // what the measure mode shows: all the distances, or one; no layers, no method of theirs
+  // what the measure mode shows: one of the distances; no layers, no method of theirs
   const lines = page.locator('#edge-chart .edge-chart-line');
-  await expect(lines).toHaveCount(3);
-  await expect(page.locator('#edge-chart-legend .edge-chart-key')).toHaveText(['2 mm', '5 mm', '10 mm']);
+  await addDistances(page, 'edge', [10, 20, 40]);
+  await page.locator('#sampling-edge-pick-10').click();
+  await expect(lines).toHaveCount(1);
+  await expect(page.locator('#edge-chart-legend .edge-chart-key')).toHaveText(['10 %']);
   await expect(page.locator('#edge-mean-table tbody tr')).toHaveCount(1);
   await expect(page.locator('#edge-mean-row-layer_face')).toHaveCount(0);
   const key = await page.evaluate(() => window.lithicanalyst.edgeColors()?.key);
-  await page.locator('#edge-mean-three_points-10').click();
+  await page.locator('#edge-mean-three_points-40').click();
   await expect(lines).toHaveCount(1);
-  await expect(lines).toHaveAttribute('data-series', 'd10');
+  await expect(lines).toHaveAttribute('data-series', '40');
   await expect.poll(() => page.evaluate(() => window.lithicanalyst.edgeColors()?.key)).not.toBe(key);
-  await page.locator('#edge-mean-row-three_points').click();
-  await expect(lines).toHaveCount(3);
 
   // the export: a row per station, layer and method
   const out = await exportFile(page, 'retouch-angles');
@@ -150,7 +150,7 @@ test('retouch layers: the curves and regions, each layer\'s angles, retouch_angl
   await page.locator('#app-mode-measure').click();
   await expect.poll(() => angles(page, edge)).toBeNull();
   await expect(page.locator('#edge-method-layer_face')).toBeHidden();
-  await expect(lines).toHaveCount(3);
+  await expect(lines).toHaveCount(1);
 });
 
 test('an open retouch curve that stops just short of the edge still cuts off its part', async ({ page }) => {
@@ -180,9 +180,12 @@ test('the sharp edge: a threshold, by hand, dragged or suggested; the stretches 
   await openSection(page, 'edge-angle');
   await expect.poll(() => page.evaluate((id) => window.lithicanalyst.edgeAngles(id)?.stations.length ?? 0, edge)).toBeGreaterThan(150);
 
-  // three points at 2 mm, and no threshold until one is set
+  // three points, no distance and no threshold until they are set; of the distances those added
+  await addDistances(page, 'edge', [10, 20, 40]);
   await expect(page.locator('#sharp-method')).toHaveValue('three_points');
-  await expect(page.locator('#sharp-distance')).toHaveValue('2');
+  await expect(page.locator('#sharp-distance')).toHaveValue('');
+  await expect(page.locator('#sharp-distance option:not([disabled])')).toHaveText(['10 %', '20 %', '40 %']);
+  await page.locator('#sharp-distance').selectOption('10');
   await expect(page.locator('#sharp-threshold')).toHaveValue('');
   await expect(page.locator('#edge-chart-threshold')).toHaveCount(0);
   await expect(page.locator('#sharp-summary')).toBeHidden();
@@ -230,24 +233,24 @@ test('the sharp edge: a threshold, by hand, dragged or suggested; the stretches 
   await expect.poll(async () => (await state(page)).sharpEdge.threshold).toBe(45);
 
   // another series: the chart goes with it, and the line does not stand on the wrong one
-  await page.locator('#sharp-distance').selectOption('5');
-  await expect.poll(async () => (await state(page)).sharpEdge.distance).toBe(5);
-  await expect(page.locator('#edge-chart .edge-chart-line')).toHaveAttribute('data-series', 'd5');
+  await page.locator('#sharp-distance').selectOption('20');
+  await expect.poll(async () => (await state(page)).sharpEdge.distance_pct).toBe(20);
+  await expect(page.locator('#edge-chart .edge-chart-line')).toHaveAttribute('data-series', '20');
   const ruleMethod = (await state(page)).sharpEdge.method;
-  await page.locator(`#edge-mean-${ruleMethod}-10`).click();
+  await page.locator(`#edge-mean-${ruleMethod}-40`).click();
   await expect(page.locator('#edge-chart-threshold')).toHaveCount(0);
-  await page.locator(`#edge-mean-${ruleMethod}-5`).click();
+  await page.locator(`#edge-mean-${ruleMethod}-20`).click();
   await expect(page.locator('#edge-chart-threshold')).toHaveCount(1);
 
   // the export and the project file
   const out = await exportFile(page, 'edge-sharp');
   expect(out.name).toBe('two_edge_sharp.csv');
-  expect(out.text.trim().split('\n')[0]).toBe('specimen_id,curve_id,method,distance,threshold_deg,segment,start_position,end_position,length,working_edge');
+  expect(out.text.trim().split('\n')[0]).toBe('specimen_id,curve_id,method,distance_pct,distance,threshold_deg,segment,start_position,end_position,length,working_edge');
   const rows = parseCsv(out.text);
   expect(rows).toHaveLength(1);
-  expect(rows[0]).toMatchObject({ curve_id: 'C1', method: 'three_points', distance: '5', threshold_deg: '45', segment: '1' });
+  expect(rows[0]).toMatchObject({ curve_id: 'C1', method: 'three_points', distance_pct: '20', threshold_deg: '45', segment: '1' });
   const file = await page.evaluate(() => window.lithicanalyst.projectJson());
-  expect(file.sharpEdge).toEqual({ method: 'three_points', distance: 5, threshold: 45 });
+  expect(file.sharpEdge).toEqual({ method: 'three_points', distance_pct: 20, threshold: 45 });
   expect(file.derived.sharpEdge?.curves[0].length).toBeCloseTo(Number(rows[0].length), 3);
 
   // cleared: back to the angles' scale
@@ -264,6 +267,8 @@ test('an edge of one angle: no threshold is suggested, and it says so', async ({
   await page.locator('#app-mode-measure').click();
   await openSection(page, 'edge-angle');
   await expect.poll(() => page.evaluate((id) => window.lithicanalyst.edgeAngles(id)?.stations.length ?? 0, edge)).toBeGreaterThan(150);
+  await addDistances(page, 'edge', [10]);
+  await page.locator('#sharp-distance').selectOption('10');
   await page.locator('#sharp-auto').click();
   await expect(page.locator('.toast').last()).toContainText('two clear groups');
   expect((await state(page)).sharpEdge.threshold).toBeNull();
@@ -279,6 +284,8 @@ test('a folder has one threshold: in its own file, for every model and the summa
   await drawRim(page, 3 * T4.upper);
   await page.locator('#app-mode-measure').click();
   await openSection(page, 'edge-angle');
+  await addDistances(page, 'edge', [10]);
+  await page.locator('#sharp-distance').selectOption('10');
   await page.locator('#sharp-threshold').fill('45');
   await page.keyboard.press('Enter');
   await expect.poll(async () => JSON.parse((await folderText(page, FILE)) ?? '{}').threshold).toBe(45);
@@ -310,5 +317,5 @@ test('a folder has one threshold: in its own file, for every model and the summa
   expect(new Set(rows.map((r) => r.threshold_deg))).toEqual(new Set(['50']));
   expect(new Set(rows.map((r) => r.specimen_id))).toEqual(new Set(['a', 'b']));
   const manifest = JSON.parse((await folderText(page, (await find('manifest\\.json'))!))!);
-  expect(manifest.parameters.sharpEdge).toMatchObject({ SHARP_MIN_RUN_MM: 3, rule: { method: 'three_points', distance: 2, threshold: 50 } });
+  expect(manifest.parameters.sharpEdge).toMatchObject({ SHARP_MIN_RUN_MM: 3, rule: { method: 'three_points', distance_pct: 10, threshold: 50 } });
 });

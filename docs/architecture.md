@@ -702,7 +702,7 @@ tools, panels and exports; nothing loads or goes when it changes. `setSpecimenTy
 
 ## The proximal end
 
-PSIA, the bulb angle, BSA, VI and the mesh's edge at P are flake measures like the rest: `flakeMeasuresSteps` computes them with the others,
+PSIA, BSA, VI and the mesh's edge at P are flake measures like the rest (EPA and the bulb angle are apart, at the user's distances, see "Sampling distances"): `flakeMeasuresSteps` computes them with the others,
 each with its construction, `FLAKE_EMPTY_REASONS` (now also `no_ventral`, `no_bulb`, `bulb_one_side`, `band_too_small`, `pop_off_platform`,
 `bulb_open`) says why one is empty, and `derived.flake.measures` keeps the latest. The bulb's own work is in `compute/bulb.ts` (pure, in
 steps); its named constants go into `FLAKE_PARAMETERS`.
@@ -721,9 +721,10 @@ What each needs (32b), so that one failing does not take the others with it:
 The depth runs from S₀ (`FlakeConstruction.depth.S`), the vertex of the bulb angle too; P is a vertex only in PSIA.
 
 * **PSIA**: the angle at P between the lines to the two platform ends, in 3D (`construction.psia`). It needs P and both ends, not a unit.
-* **Bulb angle**: `platformProfile` walks the ventral side of the long section from the start of its platform stretch: three points to the
-  point `BULB_ANGLE_DISTANCE_MM` along it, two lines by the chord `TWO_LINES_LENGTH_MM` long centred there; both measured from the platform
-  line's direction, as IPA. The profile panel draws them on the long section.
+* **EPA and the bulb angle**: `platformProfile` gives the long section's two sides from the ends of its platform stretch (`FlakeResult.walks`: the dorsal one from E, the
+  ventral one from S₀; not stored). `flakeAngles` (pure, at once) takes the angles on them at any distances: three points to the point at d along the side, two lines by
+  the chord `TWO_LINES_LENGTH_MM` long centred there; EPA against the platform line back toward P, the bulb angle against its direction, as IPA. So a new
+  distance needs no section, and `App.flakeAngles` keeps the last. The profile panel draws them on the long section.
 * **Reference plane** (`proximalPlaneSteps`, from 32b): the ventral face's plane near P, not the whole face's (on a twisted or curved flake
   that one is tilted against the proximal end, which then stands above it as a false bulb). The ventral triangles whose centroid lies
   within R = min(`BSA_REF_RADIUS_MM`, half the technological length) of P, but the retouch and damage ones (`FlakeInput.leftOutFaces`), fitted
@@ -766,7 +767,7 @@ The depth runs from S₀ (`FlakeConstruction.depth.S`), the vertex of the bulb a
 * **Settings**: `setBsaLevel` (clamped to `BSA_LEVEL_RANGE_MM`, `BSA_LEVEL_STEP_MM`) and `setBsaEnds` are `SetFlakeCommand`s; changes of the
   level less than `MERGE_WINDOW_MS` apart make one undo step. A flake without `bsa` uses `defaultBsaSettings()`.
 * **Measure list**: the flake's groups are technological axis, morphology, whole, proximal end; the proximal end lists platform width and depth,
-  platform area, EPA (the method of `#epa-method`), IPA, PSIA, the bulb angle (a table: three points, two lines), BSA with its level before it, VI (a table: 0.5, 1.0,
+  platform area, the EPA with its distances before it (the method of `#epa-method`, a column a distance), IPA, PSIA, the bulb angle with its own (a table: three points, two lines, by distance), BSA with its level before it, VI (a table: 0.5, 1.0,
   1.5 mm) and the mesh's edge at P. Each cell's hint draws only the returned geometry: PSIA's lines and arc; the bulb angle's points, chord and
   arc; BSA's plane (a `patch` prim: a disc of radius R round P, as far as it was fitted), outline, ends, lines and arc; VI's strip, its top
   and its highest and lowest samples; IPA's band (above); the platform depth from S₀; the mesh's edges round P.
@@ -792,10 +793,37 @@ and a scale bar. The level box sets `bsa.level` on change; an end dragged lets g
 surface under the pointer, `surfaceOverSteps`, in slices) and `App.dropBulbEnd` keeps the other end where it is; "Reset" clears `bsa.ends`. Why the BSA
 is empty shows as a warning pill, over the drawing when there is one (an open bulb's ends can still be set). The page has no image export.
 
+## Sampling distances
+
+Where an edge angle, a flake's EPA and its bulb angle are taken: **d = k × S** along the section from its corner, k a percentage the user gives, S the specimen's size,
+the cube root of its volume (`specimenSize`; `AutoMeasurements.sizeS`). One shape at two sizes has the same angles at one k, which a distance in mm does not give. A mesh that is not
+closed has no volume and no S, so none of these angles (`not_closed`). What else the sections use stays in mm (the stations' spacing, the smoothing,
+the two lines' chord, the surface average's slab), so without a stated unit nothing is measured either.
+
+* **The settings** are `ProjectState.sampling` (`core/types.ts`), by kind (`edge`, `epa`, `bulb`): up to `SAMPLING_MAX_VALUES` values and a sweep (start, end, step). Nothing is measured
+  until a value is added. `compute/sampling.ts` (pure) has the rules: `parsePct` (over 0, at most 100, two decimals), `distanceAt`, `sweepValues` (none over `SWEEP_MAX_VALUES`), `tooCoarseFor`
+  (`COARSE_DISTANCE_EDGES` mean edges). Changes are Commands (`addSamplingValue`, `removeSamplingValue`, `setSamplingSweep`). In a folder `App.keepFolderSampling` copies them to
+  `LithicAnalyst/sampling.json`, and each project opened takes the folder's, as with the sharp edge's rule; a single model's stay in its project file.
+* **What is computed** (`App.updateEdgeAngles`, `EdgeAngleEntry`): the sections once a curve (`edgeSectionsSteps`: both ways from the edge, as far as the largest distance needs and some
+  room), then the angles at the distances not computed yet (`edgeAnglesOnSteps`), each set kept as a part. So a value added is one pass over sections there already; they are cut again only when they end
+  before it. A value deleted computes nothing: `pickPcts` picks the values there are from the parts, and an undo finds the rest of them still there. The distances and the reach are read together, before the sections are cut: a value added meanwhile may lie past their ends, and is left to the computation it asks for. EPA and the bulb angle come from the long section's two sides at once (`flakeAngles`).
+* **Typing** (`App.typeSampling`) computes no angle: it draws the distance. The settings block is `ui/samplingBlock.ts`, one for each kind; which value is shown (`samplingShown`) and what is typed (`samplingTyped`) are view state, never in the file.
+* **The coverage on the model** (`App.syncCoverage`, `render/coverageLayer.ts`): at most once a frame, in the measure mode while the card with the settings is open and "Sampling coverage" is on in the Display menu.
+  `edgeCoverage` gives, per distance, the points at d on both ways of every station, joined into a line on each side (broken where a section ends before d), and for the value shown and the one
+  typed the rows of points between them and the edge, laid as a strip. They follow the sections, so they lie on the surface; the layer pulls them a little toward the eye. The one shown is
+  solid with its strip, the other values dashed, the one typed dashed with a pale strip, a sweep's thin. EPA's and the bulb angle's are the length of the long section itself, with a dot at each distance.
+* **One station's section** (`ui/edgeSectionPage.ts`, the profile panel's edge page): the section at `App.edgeStationAt`, with the points of every distance and the construction of the one shown; a slider, the chart and the station's section on the model go together.
+* **The sweep** is worked out only for an export, with its progress, and is never kept: `App` takes the open model's from the sections (cutting them farther when they must), a folder's from `projectAnglesSteps`
+  (`compute/projectAngles.ts`, run in the batch worker by `io/meshMeasurer.ts`), which also takes the angles of a project whose stored ones are of other distances than the folder's. `expectedSweepRows` says how many rows there will be, for the dialog.
+
+Timed on the generated model of about 2 million triangles, 214 mm of edge, 213 stations (`npm run bench`; the longest stretch between two yields in brackets): the sections 35 ms (2) for 10 % of S and
+84 ms (3) for 30 %; a distance added, 28 ms (4) at 10 % and 82 ms (2) at 30 %; a distance typed, 2 ms; a sweep of 15 distances, 246 ms (2). In the app on a model as large: from Enter to the new angles 60 to 150 ms, the 40 ms
+they wait for further changes included, with no pause over 15 ms; what typing draws is made in 4 to 9 ms and shown with the next frame; deleting takes 6 ms.
+
 ## Edge angles
 
 A flake's and a core's (`hasEdgeAngles`). `compute/edgeAngle.ts` is pure: `referenceCurve`, then per station a section (`sectionByPlane` with a `SectionReach`: the BVH, `render/bvhPlane.ts`, also prunes by the
-sphere), A on it and the two ways along the line, for three points and two lines; and from the same A the surface average (below). `App.updateEdgeAngles` runs it in slices, per curve and only when the curve or the unit changed, and keeps the results
+sphere), A on it and the two ways along the line, for three points and two lines; and from the same A the surface average (below). `App.updateEdgeAngles` runs it in slices, per curve and only for what changed ("Sampling distances"), and keeps the results
 in `App.edgeResults`; they go to `derived.edgeAngles`, which the summary export reads as it does the regions. In the measure mode the selected curve is drawn by `render/edgeAngleLayer.ts` (`Line2`
 with vertex colours, one hue, along the curve's own points by `valuesAlongCurve`: straight lines between stations would cut through the mesh; the curve layer then draws only its label, `drawnElsewhere`, since two lines at one depth fight) with a scale of two numbers (`#edge-legend`), and `ui/edgeAngleChart.ts` draws the angle along it in the section
 of the edge angles.
@@ -818,17 +846,17 @@ the project file. Exports have every method and distance whichever is shown. The
 the file and shared in the folder; changing the rule moves the buttons to its method.
 
 **A station's drawing.** With the surface average shown, `EdgeAngleChart.onHover` and `onPress` say the value nearest the pointer; the hint
-`edgesfa:<curve>|<station>|<distance index>` tints the two groups of triangles. They are worked out for that station alone
+`edgesfa:<curve>|<station>|<percentage>` tints the two groups of triangles. They are worked out for that station alone
 (`surfaceAverageStation`, `App.surfaceFacesAt`), by the function that measured it; no lists of triangles are kept.
 
 **The table of means** (`compute/edgeAngle.ts`: `edgeAngleMeans`, pure; `App.edgeAngleMeansOf`): under the chart, a `measureTable` of one row,
 the method shown, by distance, over the stretch the chart shows (`edgeChoice`: all of the curve, or a working edge's
-stations by `edgeLabels`, as `edge_angles.csv` says them). `App.edgeSeries` is the distance the chart and the colours show; a click on a cell sets
-it, on the row's name all of them, and the cells shown are marked (`is-chosen`), so the sharp edge's rule, which sets it too, moves the mark. A cell's tooltip gives the
+stations by `edgeLabels`, as `edge_angles.csv` says them). The chart, the colours of the edge and the station's section show one distance, `App.samplingPick('edge')`; a chip of the settings or a cell of the table sets
+it (the cell is marked, `is-chosen`), and so does the sharp edge's rule. A cell's tooltip gives the
 SD and the number of stations, or why it is empty (a surface average without triangles on one side: "Mesh too coarse" with the mean edge length when
 that is `SURFACE_SLAB_MM` or more, `coarseMeshMm`; the chart's tooltip says it too); the pointer on it draws its mean on the chart (`EdgeAngleChart.setMean`, dashed) and,
-after the usual delay, its stations on the model (hint `edgemean:<curve>|<edge>|<method>|<distance index>`, never pinned). In
-`working_edges.csv` the same means come from the angles as `edge_angles.csv` writes them, to ten decimals, so R gets them back to 1e-9.
+after the usual delay, its stations on the model (hint `edgemean:<curve>|<edge>|<method>|<percentage>`, never pinned). In
+`edge_angle_means.csv` the same means come from the angles as `edge_angles.csv` writes them, to ten decimals, so R gets them back to 1e-9.
 
 **The line measured** (`compute/measuredLine.ts`, pure): `measuredLine(curve, state)` is what a curve is measured along: a flake's edge without what runs along the closed platform outline, any other curve as it is. It needs the state alone, no mesh, so the app, the tables and the summary export all get the same line, and it is kept per `points` array (curves change by being replaced). Everything that measures goes through it: the stations (`updateEdgeAngles`, `updateRetouchAngles`, `sectionAtStation`), `sharpOf`, the working edges (`edgeAxis`, `edgeLabels`, the actions and the layer), the colours along the curve. What cuts the regions or draws the curve itself reads the curve. `App.lineOf` is the shorthand. GM goes on cutting the edge at the platform ends itself (`edgeLine`).
 
@@ -847,7 +875,7 @@ after the usual delay, its stations on the model (hint `edgemean:<curve>|<edge>|
 * **One drawing** (`render/retouchDrawing.ts`, no DOM): `sectionModel` lays a station's section out on the page's plane; `sectionDrawing` and `planDrawing` turn that and the plan into a list of primitives in a palette. The panels (`ui/retouchPanels.ts`) write them as SVG in `SCREEN_PALETTE` (the shell's variables, so the theme follows); an export takes the same primitives in `PRINT_PALETTE` to scale (`svgFile`, in mm), and `drawingPng` rasterises that SVG, or calls `drawPrims` on a canvas where the browser will not hand back one an SVG was drawn on.
 * **The plan** (`compute/retouchPlan.ts`, pure): `planShape` from the outline's cells; `planRegionsSteps` projects the borders of the retouch regions, not their triangles, so the drawing stays small on any scan. `segmentLinesSteps` gives the same lines on the model as level lines of a field over the vertices (`isoLines`), kept while the frame stays. `penetrationAt` runs on across the rows, so the line between the zones is one level line and closes by itself: on the model over the vertices, on the plan over a grid of the outline's cells (`levelRings`). `drawnOutline` closes notches of three cells or less for drawing only: a cell holds the furthest vertex that falls into it, so with rim vertices further apart than the cells the raw outline is a saw. The indices use the raw cells.
 * **The fitted length**: dragging its slider sets `App.fitPreview`, which `updateRetouchIndices` takes in place of the stored value, so the panels and the numbers follow with nothing written; letting go is one `setRetouchFitLength`. `removedVolumeCurveSteps` runs the stations' pass at each length of the small curve, again only when `retouchFitKey` (all the inputs but the length) changed.
-* **The chart**: `ui/edgeAngleChart.ts` takes an id prefix, a cursor and a press; the measure mode's shows distances, this mode's the layers, each with its own method and series (`edgeMethod`, `retouchMethod`). `syncEdgeColors` colours the selected curve in the measure mode and the station's curve here.
+* **The chart**: `ui/edgeAngleChart.ts` takes an id prefix, a cursor and a press; the measure mode's shows one distance, this mode's the layers, each with its own method and series (`edgeMethod`, `retouchMethod`). `syncEdgeColors` colours the selected curve in the measure mode and the station's curve here.
 
 ## Working edges
 
@@ -859,7 +887,7 @@ Nothing is cut or fitted again for them: `workingEdgeDetails` shares out what th
 
 ## Sharp edge
 
-`compute/sharpEdge.ts` is pure, and needs no mesh: the stretches come from the stored stations and the rule, so the summary export can judge every model by the folder's rule. `ProjectState.sharpEdge` is a Command like any other; in a folder `App.keepFolderSharp` copies it to `LithicAnalyst/sharp-edge.json` (read-only folder: `App.folderSharp` for the session, and in the ZIP of projects), and `applyProject` puts the folder's rule into each project opened, without marking it as edited. `ui/edgeAngleChart.ts` takes its lines as `ChartSeries`, built by the sidebar: distances in categorical hues, retouch layers in one ordered hue with dashes.
+`compute/sharpEdge.ts` is pure, and needs no mesh: the stretches come from the stored stations and the rule, so the summary export can judge every model by the folder's rule. The rule's distance is one of the edge angles' values, as a percentage; while there is none, or it was deleted, nothing is judged (`sharpRuleLack`), and the card says why. `ProjectState.sharpEdge` is a Command like any other; in a folder `App.keepFolderSharp` copies it to `LithicAnalyst/sharp-edge.json` (read-only folder: `App.folderSharp` for the session, and in the ZIP of projects), and `applyProject` puts the folder's rule into each project opened, without marking it as edited. `ui/edgeAngleChart.ts` takes its lines as `ChartSeries`, built by the sidebar: the distance shown in one hue, retouch layers in one ordered hue with dashes.
 
 ## Geometric morphometrics
 
@@ -1213,7 +1241,7 @@ small (about 5 MB in all) and only a convenience: the project file is the durabl
   its own copy.
 * `npm run bench` (`scripts/bench.ts`) times the heavy steps on a generated core of about 2 million
   triangles, each with its total and its longest stretch between two yields: the measure pass, the
-  box, the specimen frame by the normals, the preview's lighter model, the configuration, the symmetry references (once a model: edges, tree, the two sets of samples; then a reference on a curve by its three parts — sides, mirror deviation, shape symmetry — and the deviation at every vertex for the shading), the bicone, "Complete loop", a flake's frame, hull, sections and paths, and the edge angles along the edge, the retouch layers, the points for geometric morphometrics, the retouch indices and what the retouch mode draws. The proximal end (reference plane, bulb, BSA, VI, IPA's band, the mesh at P, shading by height and the bulb page's lines) is timed on T8 (`tests/meshes.ts`) made as dense (rings 0.02 mm apart). The longest stretch is what
+  box, the specimen frame by the normals, the preview's lighter model, the configuration, the symmetry references (once a model: edges, tree, the two sets of samples; then a reference on a curve by its three parts — sides, mirror deviation, shape symmetry — and the deviation at every vertex for the shading), the bicone, "Complete loop", a flake's frame, hull, sections and paths, and along the edge the sections, the angles at a distance added, what typing one draws and a sweep, the retouch layers, the points for geometric morphometrics, the retouch indices and what the retouch mode draws. The proximal end (reference plane, bulb, BSA, VI, IPA's band, the mesh at P, shading by height and the bulb page's lines) is timed on T8 (`tests/meshes.ts`) made as dense (rings 0.02 mm apart). The longest stretch is what
   design principle 10 limits to about 100 ms.
 
 ## Interface text

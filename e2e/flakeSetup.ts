@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { T1, type Vec3 } from './fixtures/meshes';
-import { curveClick, expect, nextFrames, state, toScreen } from './helpers';
+import { addDistances, curveClick, expect, nextFrames, state, toScreen } from './helpers';
 
 /** T1 annotated as a flake, as the flake tests and the hints' use it. */
 
@@ -70,6 +70,19 @@ export async function drawEdge(page: Page): Promise<void> {
   await page.keyboard.press('2');
   await expect.poll(async () => (await state(page)).curves[1].attributes.type).toBe('edge');
 }
+
+/** An EPA of T1 at 5, 10 and 15 % (S is 20.8 mm: 1.0, 2.1 and 3.1 mm) and a bulb angle at 5 %. */
+export async function addFlakeDistances(page: Page): Promise<void> {
+  await addDistances(page, 'epa', [5, 10, 15]);
+  await addDistances(page, 'bulb', [5]);
+}
+
+/** A flake's EPA (three points) at a percentage, or null. */
+export const epaAt = (page: Page, pct: number) =>
+  page.evaluate((p) => {
+    const a = window.lithicanalyst.flakeAngles()?.epa;
+    return a?.three_points[a.pcts.indexOf(p)] ?? null;
+  }, pct);
 
 export async function annotate(page: Page): Promise<void> {
   await drawAxis(page);

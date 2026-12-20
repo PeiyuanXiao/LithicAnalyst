@@ -1,6 +1,7 @@
+import { addFlakeDistances, epaAt } from './flakeSetup';
 import type { Page } from '@playwright/test';
 import { T6, t6Dorsal, t6Ply, t6Ventral, t6Zv, type Vec3 } from './fixtures/meshes';
-import { curveClick, expect, loadMesh, nextFrames, openApp, specimenPanel, state, test, toScreen } from './helpers';
+import { addDistances, curveClick, expect, loadMesh, nextFrames, openApp, specimenPanel, state, test, toScreen } from './helpers';
 
 /** About the mean edge length of T6. */
 const EDGE = 0.8;
@@ -128,7 +129,8 @@ test('dragging the point of percussion snaps as drawing it does: it stays on the
   await drawOutline(page);
   await placeEnds(page);
   await expect.poll(async () => (await measures(page))?.platform_width_chord ?? null).not.toBeNull();
-  await expect.poll(async () => (await measures(page))?.epa_3pt_1mm ?? null).not.toBeNull();
+  await addFlakeDistances(page);
+  await expect.poll(() => epaAt(page, 5)).not.toBeNull();
 
   // the select tool, the axis selected, seen from its ventral face
   await fromVentral(page);
@@ -150,7 +152,7 @@ test('dragging the point of percussion snaps as drawing it does: it stays on the
   // still measured
   await expect.poll(async () => {
     const m = await measures(page);
-    return m ? [m.platform_depth_chord, m.platform_width_chord, m.epa_3pt_1mm, m.epa_2ln_1mm].every((v) => v !== null) : false;
+    return m ? [m.platform_depth_chord, m.platform_width_chord, await epaAt(page, 5)].every((v) => v !== null) : false;
   }).toBe(true);
 });
 
@@ -201,7 +203,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
       const edge = (await state(page)).curves.find((c) => c.attributes.type === 'edge')!;
       const inside = (p: Vec3) => Math.min(Math.abs(t6Ventral(1, Math.max(0, Math.min(T6.L, p[1])))[0]) - Math.abs(p[0]), T6.L - p[1]);
       expect(Math.max(...edge.points.map(inside))).toBeLessThanOrEqual(EDGE);
+      await addFlakeDistances(page);
+      await addDistances(page, 'edge', [10, 20]);
       await expect.poll(() => page.evaluate((id) => window.lithicanalyst.edgeAngles(id)?.stations.length ?? 0, edge.id)).toBeGreaterThan(100);
+      for (const a of await page.evaluate(() => { const { epa, bulb } = window.lithicanalyst.flakeAngles()!; return [...epa.three_points, ...epa.two_lines, ...bulb.three_points, ...bulb.two_lines]; })) expect(a).not.toBeNull();
       const stations = (await page.evaluate((id) => window.lithicanalyst.edgeAngles(id), edge.id))!.stations;
       expect(Math.max(...stations.flatMap((s) => s.three_points.filter((a): a is number => a !== null)))).toBeLessThan(60);
       await page.evaluate(() => window.lithicanalyst.view([0, 0.25, -0.97], [0, 1, 0.25]));

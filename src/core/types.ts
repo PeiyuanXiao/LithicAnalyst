@@ -424,14 +424,42 @@ export interface BsaSettings {
 /** A flake's settings of the retouch indices. */
 export const retouchSettingsOf = (flake: Pick<FlakeData, 'retouch'>): RetouchSettings => flake.retouch ?? defaultRetouchSettings();
 
-/** What counts as the sharp part of an edge: the stations at most `threshold` degrees in one series of the edge angles (`distance` in mm). The threshold is the user's: null until set. */
+/** The angles taken at a distance along the section: an edge's, and a flake's exterior platform angle (EPA) and bulb angle. Each has its own distances. */
+export const SAMPLING_KINDS = ['edge', 'epa', 'bulb'] as const;
+export type SamplingKind = (typeof SAMPLING_KINDS)[number];
+
+/** A run of distances at a step, all in % of the specimen's size; they are worked out only for the export. */
+export interface SamplingSweep {
+  on: boolean;
+  start: number;
+  end: number;
+  step: number;
+}
+
+/** The distances of one kind of angle, in % of the specimen's size S (the cube root of its volume): those added one by one, smallest first, and a sweep. */
+export interface SamplingSet {
+  values: number[];
+  sweep: SamplingSweep;
+}
+
+export type Sampling = Record<SamplingKind, SamplingSet>;
+
+export const DEFAULT_SWEEP: SamplingSweep = { on: false, start: 2, end: 30, step: 2 };
+
+/** Nothing is measured until a distance is given. */
+export const defaultSampling = (): Sampling => ({ edge: { values: [], sweep: { ...DEFAULT_SWEEP } }, epa: { values: [], sweep: { ...DEFAULT_SWEEP } }, bulb: { values: [], sweep: { ...DEFAULT_SWEEP } } });
+
+/**
+ * What counts as the sharp part of an edge: the stations at most `threshold` degrees in one series of the edge angles, by its method and
+ * distance (`distance_pct`, one of the edge angles' values added; null until chosen). The threshold is the user's: null until set.
+ */
 export interface SharpEdgeRule {
   method: 'three_points' | 'two_lines' | 'surface_average';
-  distance: number;
+  distance_pct: number | null;
   threshold: number | null;
 }
 
-export const DEFAULT_SHARP_EDGE: SharpEdgeRule = { method: 'three_points', distance: 2, threshold: null };
+export const DEFAULT_SHARP_EDGE: SharpEdgeRule = { method: 'three_points', distance_pct: null, threshold: null };
 
 /** A curve of semilandmarks: how many points, both its ends among them. */
 export interface GmCurveItem {
@@ -593,6 +621,8 @@ export interface ProjectState {
   /** Manual corrections to the volumetric configuration (none by default). */
   configuration: ConfigCorrections;
   flake: FlakeData;
+  /** The distances the edge angles, EPA and the bulb angle are taken at. In a folder, the folder's own: every model of it is measured alike. */
+  sampling: Sampling;
   /** In a folder, the folder's own: every model of it is judged alike. */
   sharpEdge: SharpEdgeRule;
   gm: GmConfig;

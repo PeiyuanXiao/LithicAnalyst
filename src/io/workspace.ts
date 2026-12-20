@@ -47,6 +47,9 @@ export const APP_DIR = 'LithicAnalyst';
 /** What counts as a sharp edge in this folder: every model of it is judged alike. */
 export const SHARP_EDGE_FILE = `${APP_DIR}/sharp-edge.json`;
 
+/** The distances the angles of this folder are taken at: every model of it is measured alike. */
+export const SAMPLING_FILE = `${APP_DIR}/sampling.json`;
+
 /** Which points the flakes of this folder have for geometric morphometrics: every one the same. */
 export const GM_CONFIG_FILE = `${APP_DIR}/gm-config.json`;
 
@@ -54,7 +57,7 @@ export const GM_CONFIG_FILE = `${APP_DIR}/gm-config.json`;
 export const DEFAULT_FRAME_FILE = `${APP_DIR}/default-frame.json`;
 
 /** The folder's own settings: neither model nor project, but they are read when it is opened. */
-const isFolderSettings = (path: string): boolean => path === SHARP_EDGE_FILE || path === GM_CONFIG_FILE || path === DEFAULT_FRAME_FILE;
+const isFolderSettings = (path: string): boolean => path === SHARP_EDGE_FILE || path === SAMPLING_FILE || path === GM_CONFIG_FILE || path === DEFAULT_FRAME_FILE;
 
 /** Where a model's project file goes: `site1/EXP03.ply` → `LithicAnalyst/projects/site1/EXP03.ply.lithicanalyst.json`. */
 export const projectPathFor = (meshPath: string): string => `${APP_DIR}/projects/${meshPath}.lithicanalyst.json`;

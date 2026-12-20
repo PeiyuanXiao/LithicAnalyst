@@ -17,7 +17,7 @@ import {
   SetNoduleCommand,
   SetRelationsCommand,
   SetConfigurationCommand,
-  SetFlakeCommand, SetSharpEdgeCommand, SetGmConfigCommand,
+  SetFlakeCommand, SetSamplingCommand, SetSharpEdgeCommand, SetGmConfigCommand,
   SetSequencesCommand,
   SetSymmetryCommand,
   SetSpecimenCommand,
@@ -38,13 +38,14 @@ import { clampFitLength } from '../compute/retouchIndex';
 import { BSA_LEVEL_DEFAULT_MM, bsaSettingsOf, clampBsaLevel } from '../compute/bulb';
 import { measuredLine, platformEndsOf } from '../compute/measuredLine';
 import { autoRetouchCurves } from '../compute/retouchBand';
+import { parsePct, SAMPLING_MAX_VALUES } from '../compute/sampling';
 import { IGES_IMPORT } from '../compute/igesAlign';
 import { edgeAxis, refusalOf, retouchRunEdges, type WorkingEdgeRefusal } from '../compute/workingEdge';
 import { backRidges, curveFieldByKey, defaultAttributes, defaultCurveAttributes, fieldByKey, hasWorkingEdges, measuresEdgeAngle, PLATFORM_OUTLINE, withAttribute, type BiconeRole, type BiconeSide, type ConfigFace, type ConfigModel, type ConfigRole, type Polarity, type SpecimenType } from './fields';
 import { curveLabelForNumber, labelForNumber, nowIso, uuid } from './ids';
 import { landmarkData, symmetryData, type LandmarkData, type ProjectStore, type SymmetryData } from './store';
 import { retouchSettingsOf, type BsaSettings, type RetouchAxisChoice, type RetouchSettings } from './types';
-import type { GmConfig, ImportRecord, SharpEdgeRule, AttributeValue, ConfigCorrections, Curve, CurveCompletion, Landmark, Measurement, MeasureType, Plane, PlaneMethod, ProjectState, Region, RegionType, Relation, RelationKind, Scar, ScarWithVector, Section, SemilandmarkSet, Sequence, SpecimenFrame, SpecimenInfo, SymmetryRef, SymmetrySource, TechnologicalAxis, Vec3, WorkingEdge } from './types';
+import type { GmConfig, ImportRecord, Sampling, SamplingKind, SamplingSet, SamplingSweep, SharpEdgeRule, AttributeValue, ConfigCorrections, Curve, CurveCompletion, Landmark, Measurement, MeasureType, Plane, PlaneMethod, ProjectState, Region, RegionType, Relation, RelationKind, Scar, ScarWithVector, Section, SemilandmarkSet, Sequence, SpecimenFrame, SpecimenInfo, SymmetryRef, SymmetrySource, TechnologicalAxis, Vec3, WorkingEdge } from './types';
 import { copy, distance } from './vec';
 
 /** High-level, undoable operations. UI code calls these, never the store's "_" methods. */
@@ -1206,11 +1207,42 @@ export function setSpecimenType(store: ProjectStore, type: SpecimenType): void {
   );
 }
 
+// ---------------------------------------------------------------- sampling distances
+
+/** One kind of angle's distances; one undo step, none when nothing changes. */
+function setSampling(store: ProjectStore, kind: SamplingKind, change: Partial<SamplingSet>): void {
+  const before = store.state.sampling;
+  const after: Sampling = { ...structuredClone(before), [kind]: { ...structuredClone(before[kind]), ...structuredClone(change) } };
+  if (JSON.stringify(after) === JSON.stringify(before)) return;
+  store.history.execute(new SetSamplingCommand('cmd.sampling', structuredClone(before), after));
+}
+
+/** Add a distance (% of the specimen's size); false when it is no percentage or there are `SAMPLING_MAX_VALUES` already. One that is there already stays as it is. */
+export function addSamplingValue(store: ProjectStore, kind: SamplingKind, value: number): boolean {
+  const k = parsePct(value);
+  const { values } = store.state.sampling[kind];
+  if (k === null) return false;
+  if (values.includes(k)) return true;
+  if (values.length >= SAMPLING_MAX_VALUES) return false;
+  setSampling(store, kind, { values: [...values, k].sort((a, b) => a - b) });
+  return true;
+}
+
+export function removeSamplingValue(store: ProjectStore, kind: SamplingKind, value: number): void {
+  setSampling(store, kind, { values: store.state.sampling[kind].values.filter((v) => v !== value) });
+}
+
+/** Change a sweep: switch it, or its start, end or step (what is no percentage is left as it was). */
+export function setSamplingSweep(store: ProjectStore, kind: SamplingKind, change: Partial<SamplingSweep>): void {
+  const before = store.state.sampling[kind].sweep;
+  setSampling(store, kind, { sweep: { on: change.on ?? before.on, start: parsePct(change.start) ?? before.start, end: parsePct(change.end) ?? before.end, step: parsePct(change.step) ?? before.step } });
+}
+
 /** What counts as a sharp edge. */
 export function setSharpEdge(store: ProjectStore, change: Partial<SharpEdgeRule>): void {
   const before = store.state.sharpEdge;
   const after = { ...before, ...change };
-  if (after.method === before.method && after.distance === before.distance && after.threshold === before.threshold) return;
+  if (after.method === before.method && after.distance_pct === before.distance_pct && after.threshold === before.threshold) return;
   store.history.execute(new SetSharpEdgeCommand({ ...before }, after));
 }
 

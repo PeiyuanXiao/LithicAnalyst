@@ -17,6 +17,7 @@ scope.onmessage = async (e) => {
     else if (m.type === 'measure') value = await jobs.measure(m.id, m.frames);
     else if (m.type === 'drop') jobs.drop(m.id);
     else if (m.type === 'gm') value = await jobs.gm(m.file, m.state, m.templateAvailable);
+    else if (m.type === 'angles') value = await jobs.angles(m.file, m.state);
     else if (m.type === 'iges') value = await jobs.iges(m.id, m.segments, m.fileFactor);
     scope.postMessage({ seq: m.seq, ok: true, value });
   } catch (err) {

@@ -6,7 +6,7 @@ import { addWorkingEdge, setSpecimenType } from '../src/core/actions';
 import { hasEdgeAngles, hasWorkingEdges, measuresEdgeAngle, SPECIMEN_TYPES, type SpecimenType } from '../src/core/fields';
 import { parseProjectFile, serializeProject } from '../src/core/schema';
 import { emptyProject, ProjectStore } from '../src/core/store';
-import type { ProjectState, Vec3 } from '../src/core/types';
+import { defaultSampling, type ProjectState, type Vec3 } from '../src/core/types';
 import { batchOutputs, batchSpecimen, type BatchProject } from '../src/io/batch';
 import { box } from './meshes';
 
@@ -23,7 +23,8 @@ function oldFile(type: SpecimenType): ReturnType<typeof serializeProject> {
     ],
     workingEdges: [{ id: 'e1', label: 'E1', name: 'left', curveId: 'rim', start: RIM[0], end: RIM[2], note: '', createdAt: T, modifiedAt: T }],
     nextWorkingEdgeNumber: 2,
-    sharpEdge: { method: 'three_points', distance: 2, threshold: 45 },
+    sampling: { ...defaultSampling(), edge: { ...defaultSampling().edge, values: [10] } },
+    sharpEdge: { method: 'three_points', distance_pct: 10, threshold: 45 },
   };
   st.specimen = { ...st.specimen, id: type, type, unit: 'mm' };
   // (before stage 34: a split, no symmetry references)
@@ -36,7 +37,7 @@ const STORED = {
   regionTotals: null,
   nodule: null,
   split: { upper: 3, lower: 1, ratio: 3 },
-  edgeAngles: { curves: [{ curveId: 'rim', distances: [2], length: 40, stations: [{ position: 0, point: [0, 0, 0], three_points: [30], two_lines: [31] }] }] },
+  edgeAngles: { curves: [{ curveId: 'rim', size: 20, pcts: [10], distances: [2], length: 40, stations: [{ position: 0, point: [0, 0, 0], three_points: [30], two_lines: [31], surface_average: [32] }] }] },
   retouchAngles: { curves: [{ curveId: 'rim', distances: [2], length: 40, stations: [{ position: 0, point: [0, 0, 0], stretches: [{ region: 'r', layer: 1, side: 'dorsal', three_points: [10], two_lines: [11], layer_face: 12 }] }] }] },
   workingEdges: { edges: [{ id: 'e1', label: 'E1', name: 'left', curveId: 'rim', start_position: 0, end_position: 20, length: 20 }] },
 };
@@ -73,7 +74,7 @@ describe('what each type of specimen has', () => {
       expect(after.symmetry).toHaveLength(1);
       expect(after.symmetry[0]).toMatchObject({ label: 'S1', source: { kind: 'curve', curveId: 'rim' }, upHint: [0, 0, 1], swap: true });
       expect(after.configuration.biconeRef).toBe(after.symmetry[0].id);
-      expect(after.sharpEdge).toEqual({ method: 'three_points', distance: 2, threshold: 45 });
+      expect(after.sharpEdge).toEqual({ method: 'three_points', distance_pct: 10, threshold: 45 });
     });
   }
 
@@ -126,20 +127,25 @@ describe('the summary export by type', () => {
     symmetryOf(out);
   });
 
-  it('a core: a row per curve measured with its mean edge angles, by each method and distance', () => {
+  it('a core: the mean edge angles of each curve measured, by each method and distance', () => {
     const whole = { ...STORED.workingEdges.edges[0], id: 'rim', label: '', name: '', end_position: 40, length: 40 };
     const stations = [30, 40].map((a, k) => ({ position: k, point: [k, 0, 0], three_points: [a, a, a], two_lines: [a + 1, a + 1, null], surface_average: [a, a, a] }));
-    const derived = { ...STORED, edgeAngles: { curves: [{ curveId: 'rim', distances: [2, 5, 10], length: 40, stations }] }, workingEdges: { edges: [...STORED.workingEdges.edges, whole] } };
-    const csv = exported('core', derived).find((f) => f.suffix === 'working_edges.csv')!.text;
+    const derived = { ...STORED, edgeAngles: { curves: [{ curveId: 'rim', size: 20, pcts: [10, 25, 50], distances: [2, 5, 10], length: 40, stations }] }, workingEdges: { edges: [...STORED.workingEdges.edges, whole] } };
+    const csv = exported('core', derived).find((f) => f.suffix === 'edge_angle_means.csv')!.text;
+    const [head, ...rows] = csv.trim().split('\n').map((l) => l.split(','));
+    expect(head).toEqual(['specimen_id', 'annotator', 'curve_id', 'working_edge', 'method', 'distance_pct', 'distance', 'mean_deg']);
     // (the flake's E1 that the file kept is not among them)
-    expect(csv.trim().split('\n')).toHaveLength(2);
-    expect(['working_edge', 'curve_id', 'edge_angle_3pt_2mm', 'edge_angle_2ln_5mm', 'edge_angle_2ln_10mm', 'sharp_length', 'erp'].map((c) => cell(csv, c))).toEqual(['', 'C1', '35', '36', '', '', '']);
+    expect(rows.map((r) => r.slice(2))).toEqual([
+      ['C1', '', 'three_points', '10', '2', '35'], ['C1', '', 'three_points', '25', '5', '35'], ['C1', '', 'three_points', '50', '10', '35'],
+      ['C1', '', 'two_lines', '10', '2', '36'], ['C1', '', 'two_lines', '25', '5', '36'], ['C1', '', 'two_lines', '50', '10', ''],
+      ['C1', '', 'surface_average', '10', '2', '35'], ['C1', '', 'surface_average', '25', '5', '35'], ['C1', '', 'surface_average', '50', '10', '35'],
+    ]);
   });
 
   it('a generic specimen: the same columns, its split as S1, and no such file', () => {
     const out = exported('generic');
     const names = out.map((f) => f.suffix);
-    for (const name of ['edge_angles.csv', 'retouch_angles.csv', 'edge_sharp.csv', 'working_edges.csv']) expect(names).not.toContain(name);
+    for (const name of ['edge_angles.csv', 'edge_angle_means.csv', 'flake_angles.csv', 'retouch_angles.csv', 'edge_sharp.csv', 'working_edges.csv']) expect(names).not.toContain(name);
     const core = exported('core').find((f) => f.suffix === 'measurements.csv')!.text;
     const m = out.find((f) => f.suffix === 'measurements.csv')!.text;
     expect(m.split('\n')[0]).toBe(core.split('\n')[0]);

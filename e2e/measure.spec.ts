@@ -3,7 +3,7 @@ import { boxPly, boxPoint, roofPly, type Vec3 } from './fixtures/meshes';
 import { download, expect, exportAvailable, exportFile, fileMenu, loadMesh, measureDraftLength, nextFrames, openApp, parseCsv, setUnit, state, test, toScreen, waitForMesh } from './helpers';
 
 const MEASUREMENTS_HEADER =
-  'specimen_id,unit,length,width,thickness,surface_area,volume,closed,area_scar,area_cortex,area_joint,area_damage,cortex_ratio,nodule_radius,nodule_fit_rms,file';
+  'specimen_id,unit,length,width,thickness,surface_area,volume,size_s,closed,area_scar,area_cortex,area_joint,area_damage,cortex_ratio,nodule_radius,nodule_fit_rms,file';
 const MANUAL_HEADER = 'specimen_id,measure_id,type,value,unit,p1_x,p1_y,p1_z,p2_x,p2_y,p2_z,p3_x,p3_y,p3_z';
 
 async function measureMode(page: Page): Promise<void> {
@@ -54,6 +54,7 @@ test('measures the size and shape of a closed model and exports them', async ({ 
   expect(csv.text.split('\n')[0]).toBe(MEASUREMENTS_HEADER);
   const [row] = parseCsv(csv.text);
   expect(row).toMatchObject({ specimen_id: 'box', unit: 'cm', closed: 'true', file: 'box.ply' });
+  expect(Number(row.size_s)).toBeCloseTo(20, 4);
   expect(row.frame).toBeUndefined();
   expect(Number(row.length)).toBeCloseTo(Math.sqrt(2100), 4);
   expect(Number(row.width)).toBeCloseTo((80 / 21) * Math.sqrt(105), 4);

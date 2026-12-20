@@ -1,9 +1,9 @@
 import { CommandHistory } from './commands';
 import { nowIso } from './ids';
-import { defaultGmConfig, DEFAULT_SHARP_EDGE, type GmConfig, type ImportRecord, type ConfigCorrections, type Curve, type FlakeData, type Landmark, type Measurement, type MeshInfo, type Plane, type ProjectState, type Region, type Relation, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenInfo, type SharpEdgeRule, type SymmetryRef, type WorkingEdge } from './types';
+import { defaultGmConfig, defaultSampling, DEFAULT_SHARP_EDGE, type GmConfig, type ImportRecord, type ConfigCorrections, type Curve, type FlakeData, type Landmark, type Measurement, type MeshInfo, type Plane, type ProjectState, type Region, type Relation, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenInfo, type Sampling, type SharpEdgeRule, type SymmetryRef, type WorkingEdge } from './types';
 import { distance } from './vec';
 
-export type ChangeKind = 'imports' | 'gm' | 'sharpEdge' | 'flake' | 'scars' | 'curves' | 'workingEdges' | 'measurements' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'nodule' | 'symmetry' | 'configuration' | 'specimen' | 'reset';
+export type ChangeKind = 'imports' | 'gm' | 'sampling' | 'sharpEdge' | 'flake' | 'scars' | 'curves' | 'workingEdges' | 'measurements' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'nodule' | 'symmetry' | 'configuration' | 'specimen' | 'reset';
 
 export interface Change {
   kind: ChangeKind;
@@ -30,6 +30,7 @@ export function emptyProject(): ProjectState {
     symmetry: [],
     configuration: { roles: {}, joins: {}, surfaceType: {}, axis: {}, polarity: null, model: 'box', biconeRef: null, bicone: { roles: {} } },
     flake: { axis: null, otherFrame: null },
+    sampling: defaultSampling(),
     sharpEdge: { ...DEFAULT_SHARP_EDGE },
     gm: defaultGmConfig(),
     imports: [],
@@ -314,6 +315,10 @@ export class ProjectStore {
 
   _setFlake(f: FlakeData): void {
     this._state.flake = f;
+  }
+
+  _setSampling(sampling: Sampling): void {
+    this._state.sampling = sampling;
   }
 
   _setSharpEdge(rule: SharpEdgeRule): void {

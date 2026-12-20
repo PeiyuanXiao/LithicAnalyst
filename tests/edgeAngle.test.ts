@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EDGE_ANGLE_DISTANCES_MM, edgeAngles, referenceCurve, valuesAlongCurve, type EdgeAngleResult } from '../src/compute/edgeAngle';
+import { edgeAngles, referenceCurve, valuesAlongCurve, type EdgeAngleResult } from '../src/compute/edgeAngle';
 import { arcLengths } from '../src/compute/landmarks';
 import { buildEdges } from '../src/compute/meshGeometry';
 import type { Vec3 } from '../src/core/types';
@@ -26,8 +26,9 @@ const rim = (m: Mesh & { rim: number }): Vec3[] => Array.from({ length: SEGMENTS
 /** T1's distal ridge, from one side to the other. */
 const ridge = (f: (p: Vec3) => Vec3 = (p) => p): Vec3[] => Array.from({ length: 31 }, (_, i) => f([-15 + i, 60, 0]));
 
-function run(m: Mesh, points: Vec3[], closed: boolean, unit = 'mm'): EdgeAngleResult | null {
-  return edgeAngles({ positions: m.positions, index: m.index, points, closed, unit, meanEdge: meanEdge(m) });
+/** At 2, 5 and 10 mm: 2, 5 and 10 % of a size of 100 mm. */
+function run(m: Mesh, points: Vec3[], closed: boolean, unit = 'mm', size = 100): EdgeAngleResult | null {
+  return edgeAngles({ positions: m.positions, index: m.index, points, closed, unit, meanEdge: meanEdge(m), size, pcts: [2, 5, 10] });
 }
 
 describe('edge angles', () => {
@@ -118,8 +119,8 @@ describe('edge angles', () => {
     expect(run(m, ridge(), false, '')).toBeNull();
     // the same flake in centimetres: distances and positions in cm, the same angles
     const cm = mapped(m, (p) => [p[0] / 10, p[1] / 10, p[2] / 10]);
-    const r = run(cm, ridge((p) => [p[0] / 10, p[1] / 10, p[2] / 10]), false, 'cm')!;
-    expect(r.distances.map((d) => Math.round(d * 10) / 10)).toEqual(EDGE_ANGLE_DISTANCES_MM.map((d) => d / 10));
+    const r = run(cm, ridge((p) => [p[0] / 10, p[1] / 10, p[2] / 10]), false, 'cm', 10)!;
+    expect(r.distances.map((d) => Math.round(d! * 10) / 10)).toEqual([0.2, 0.5, 1]);
     expect(r.stations.length).toBe(31);
     expect(r.stations[1].position).toBeCloseTo(0.1, 8);
     const s = r.stations[15];

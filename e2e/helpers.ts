@@ -1,7 +1,7 @@
 import { test as base, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import type { ProjectFile } from '../src/core/schema';
-import type { ProjectState } from '../src/core/types';
+import type { ProjectState, SamplingKind } from '../src/core/types';
 import type { MeshFile, Vec3 } from './fixtures/meshes';
 
 /** The test hook the app exposes as window.lithicanalyst (see the end of src/ui/app.ts). */
@@ -71,6 +71,18 @@ export interface LithicApi {
   edgeAngles(curveId: string): import('../src/compute/edgeAngle').EdgeAngleResult | null;
   edgeColors(): { key: string; min: string | null; max: string | null } | null;
   exportEdgeAnglesCsvText(): string;
+  exportEdgeAngleMeansCsvText(): string;
+  flakeAngles(): import('../src/compute/flake').FlakeAngles | null;
+  exportFlakeAnglesCsvText(): string;
+  sampling(): { size: number | null; set: import('../src/core/types').Sampling; shown: Record<SamplingKind, number | null>; typed: Record<SamplingKind, number | null> };
+  addSampling(kind: SamplingKind, pct: number): void;
+  removeSampling(kind: SamplingKind, pct: number): void;
+  setSweep(kind: SamplingKind, change: Partial<import('../src/core/types').SamplingSweep>): void;
+  pickSampling(kind: SamplingKind, pct: number): void;
+  samplingInfo(kind: SamplingKind, pct: number): import('../src/ui/appApi').SamplingInfo;
+  coverage(): Array<{ role: 'selected' | 'other' | 'typed' | 'sweep'; pct: number; lines: number; strips: number; dots: number }>;
+  edgeStation(): { curveId: string; station: number; count: number; position: number } | null;
+  setEdgeStation(curveId: string, k: number): void;
   endpointPreview(): Vec3 | null;
   gm(): import('../src/compute/gm').GmResult | null;
   exportGmText(kind: 'tps' | 'csv' | 'curves' | 'surfaces' | 'pairs'): string;
@@ -404,6 +416,11 @@ export const dist = (a: Vec3, b: Vec3): number => Math.hypot(a[0] - b[0], a[1] -
 
 /** Points of the measurement being taken. */
 export const measureDraftLength = (page: Page): Promise<number> => page.evaluate(() => window.lithicanalyst.measureDraft()?.length ?? 0);
+
+/** Distances added to one of the three samplings (34j), in % of the specimen's size: without one its angles are not measured. The last is the one shown. */
+export async function addDistances(page: Page, kind: SamplingKind, pcts: readonly number[]): Promise<void> {
+  for (const p of pcts) await page.evaluate(([k, v]) => window.lithicanalyst.addSampling(k, v), [kind, p] as [SamplingKind, number]);
+}
 
 /** Open a sidebar section (sections fold when another tool is chosen). */
 export async function openSection(page: Page, id: string): Promise<void> {

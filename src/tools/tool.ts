@@ -49,6 +49,8 @@ export interface ToolContext {
   editable: () => boolean;
   /** The item under the select tool's cursor and where the cursor is (null: none); the app shows its name after a pause. */
   hovered: (item: { id: string; x: number; y: number } | null) => void;
+  /** The measure mode: a click on an edge, or beside the one selected, goes to the station there. True: that is all of the click (the selection stays). `picked`: what it would select. */
+  clickEdge: (x: number, y: number, picked: string | null) => boolean;
   /** An end of the technological axis was dragged to here. */
   moveAxisEnd: (which: 'start' | 'end', point: Vec3, normal: Vec3) => void;
   /** The technological axis's start is being dragged: where it is now and the cursor (null: let go). */

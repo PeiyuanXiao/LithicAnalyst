@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { type Vec3 } from './fixtures/meshes';
-import { expect, exportFile, nextFrames, openApp, openSection, parseCsv, state, test, toScreen } from './helpers';
+import { addDistances, expect, exportFile, nextFrames, openApp, openSection, parseCsv, state, test, toScreen } from './helpers';
 import { annotatedTool, look, retouch } from './retouchSetup';
 
 const rim = (deg: number): Vec3 => [30 * Math.cos((deg * Math.PI) / 180), 30 * Math.sin((deg * Math.PI) / 180), 0];
@@ -77,9 +77,10 @@ test('two halves by the tool: their rows, the columns of the files, the charts a
   await expect.poll(() => page.evaluate(() => window.lithicanalyst.workingEdges().drawn?.handles)).toBe(0);
   // ticks, not bands: one at each end
   expect((await page.evaluate(() => window.lithicanalyst.workingEdges().drawn))?.lines).toBe(4);
+  await addDistances(page, 'edge', [10]);
   const out = await exportFile(page, 'working-edges');
   expect(out.name).toBe('tool_working_edges.csv');
-  expect(out.text.split('\n')[0]).toBe('specimen_id,working_edge,name,curve_id,start_position,end_position,length,sharp_length,retouched_length,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,removed_volume,erp,erp_filled_share,giur,giur_stations,edge_curvature,edge_curvature_chord,edge_curvature_depth,edge_angle_3pt_2mm,edge_angle_3pt_5mm,edge_angle_3pt_10mm,edge_angle_2ln_2mm,edge_angle_2ln_5mm,edge_angle_2ln_10mm,edge_angle_sfa_2mm,edge_angle_sfa_5mm,edge_angle_sfa_10mm,note');
+  expect(out.text.split('\n')[0]).toBe('specimen_id,working_edge,name,curve_id,start_position,end_position,length,sharp_length,retouched_length,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,removed_volume,erp,erp_filled_share,giur,giur_stations,edge_curvature,edge_curvature_chord,edge_curvature_depth,note');
   const table = parseCsv(out.text);
   expect(table.map((r) => r.working_edge)).toEqual(['E1', 'E2']);
   expect(Math.abs(Number(table[0].edge_curvature) - 0.5)).toBeLessThan(0.02);
@@ -93,6 +94,7 @@ test('two halves by the tool: their rows, the columns of the files, the charts a
   // the sharp stretches are cut where a working edge begins or ends
   await page.evaluate((id) => window.lithicanalyst.selectForTest(id), st.curves[0].id);
   await openSection(page, 'edge-angle');
+  await page.locator('#sharp-distance').selectOption('10');
   await page.locator('#sharp-threshold').fill('170');
   await page.locator('#sharp-threshold').press('Enter');
   await expect.poll(() => page.evaluate((id) => window.lithicanalyst.sharpEdge(id)?.segments.length ?? 0, st.curves[0].id)).toBeGreaterThan(0);

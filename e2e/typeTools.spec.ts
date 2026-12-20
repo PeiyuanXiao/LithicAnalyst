@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { boxPly, boxPoint, fineBoxPly, T4, twoAnglePly, type Vec3 } from './fixtures/meshes';
-import { displayPanel, expect, exportFile, fileMenu, loadMesh, openApp, openSection, parseCsv, specimenPanel, state, test, viewFromTop } from './helpers';
+import { addDistances, displayPanel, expect, exportFile, fileMenu, loadMesh, openApp, openSection, parseCsv, specimenPanel, state, test, viewFromTop } from './helpers';
 
 const offered = async (page: Page): Promise<string[]> => {
   await page.locator('#btn-export').click();
@@ -25,7 +25,8 @@ function ringProject(ply: ReturnType<typeof boxPly>, type: 'core' | 'flake' | 'g
           workingEdges: [{ id: 'we1', label: 'E1', name: 'kept', curveId: 'ring', start: corners[0], end: corners[2], createdAt: '2026-11-01T00:00:00.000Z', modifiedAt: '2026-11-01T00:00:00.000Z' }],
           nextWorkingEdgeNumber: 2,
           split: { source: 'curve', id: 'ring', upHint: [0, 0, 1], swap: false },
-          sharpEdge: { method: 'three_points', distance: 2, threshold: 40 },
+          sampling: { edge: { values: [10] } },
+          sharpEdge: { method: 'three_points', distance_pct: 10, threshold: 40 },
         }
       : {}),
   };
@@ -76,8 +77,9 @@ test('a core: its edge angles, and no working edges or sharp edge anywhere; its 
   await expect(page.locator('#edge-color-sharp')).toBeHidden();
   // the curve runs along the flat sides: a surface average has no second side there, and says so
   await openSection(page, 'edge-angle');
+  await addDistances(page, 'edge', [10]);
   await page.locator('#edge-method-surface_average').click();
-  await page.locator('#edge-mean-surface_average-2').hover();
+  await page.locator('#edge-mean-surface_average-10').hover();
   await expect(page.locator('.tip')).toContainText('One side has no triangles within this distance');
   await expect(page.locator('#sec-symmetry')).toBeVisible();
   await page.locator('#symmetry-add').click();
@@ -86,8 +88,8 @@ test('a core: its edge angles, and no working edges or sharp edge anywhere; its 
   await expect(page.locator('#symmetry-volume-a')).toBeVisible();
   const keys = await offered(page);
   for (const key of ['retouch-angles', 'edge-sharp', 'flakes']) expect(keys).not.toContain(key);
-  // (working-edges: a core's means, a row for each curve)
-  for (const key of ['edge-angles', 'working-edges', 'measurements', 'manual', 'planes', 'symmetry', 'frames']) expect(keys).toContain(key);
+  expect(keys).not.toContain('working-edges');
+  for (const key of ['edge-angles', 'edge-angle-means', 'measurements', 'manual', 'planes', 'symmetry', 'frames']) expect(keys).toContain(key);
   expect(await page.evaluate(() => window.lithicanalyst.edgeAngles('ring')?.stations.length ?? 0)).toBeGreaterThan(50);
   // no working edge: the whole of the curve, for its means in the summary
   expect(await page.evaluate(() => window.lithicanalyst.workingEdges().rows.map((r) => r.label))).toEqual(['']);
@@ -108,7 +110,7 @@ test('a flake: symmetry too; its edge angles and working edges stay', async ({ p
   const [head] = row.trim().split('\n').map((l) => l.split(','));
   for (const c of ['volume_upper', 'volume_lower', 'volume_ratio']) expect(head).not.toContain(c);
   const keys = await offered(page);
-  for (const key of ['edge-angles', 'edge-sharp', 'working-edges', 'flakes', 'measurements']) expect(keys).toContain(key);
+  for (const key of ['edge-angles', 'edge-angle-means', 'edge-sharp', 'working-edges', 'flakes', 'flake-angles', 'measurements']) expect(keys).toContain(key);
 });
 
 test('a generic specimen: none of them; sections, fitted planes and symmetry stay', async ({ page }) => {
@@ -132,7 +134,7 @@ test('a file with what its type no longer has: kept when written again, shown on
     return { edge: f.annotations.curves[0].edgeAngle, working: f.workingEdges.map((e) => [e.id, e.label, e.name]), next: f.nextWorkingEdgeNumber, symmetry: f.symmetry.map((s) => ({ label: s.label, source: s.source, upHint: s.upHint, swap: s.swap })), sharp: f.sharpEdge };
   };
   // (the old split: S1 on its curve)
-  const want = { edge: true, working: [['we1', 'E1', 'kept']], next: 2, symmetry: [{ label: 'S1', source: { kind: 'curve', curveId: 'ring' }, upHint: [0, 0, 1], swap: false }], sharp: { method: 'three_points', distance: 2, threshold: 40 } };
+  const want = { edge: true, working: [['we1', 'E1', 'kept']], next: 2, symmetry: [{ label: 'S1', source: { kind: 'curve', curveId: 'ring' }, upHint: [0, 0, 1], swap: false }], sharp: { method: 'three_points', distance_pct: 10, threshold: 40 } };
   expect(await kept()).toEqual(want);
   await expect(page.locator('#sec-working-edges')).toBeHidden();
   await page.locator('#app-mode-measure').click();
@@ -177,6 +179,7 @@ test('a core\'s edge angles go by their own name in either language, never EPA; 
   // the edge of the bicone, about 24° on one half and 65° on the other
   const rim = Array.from({ length: 240 }, (_, i): Vec3 => [T4.radius * Math.cos((2 * Math.PI * i) / 240), T4.radius * Math.sin((2 * Math.PI * i) / 240), 0]);
   await openRing(page, 'core', false, twoAnglePly(), rim);
+  await addDistances(page, 'edge', [10, 20, 40]);
   await page.evaluate(() => window.lithicanalyst.selectForTest('ring'));
   const texts = async () => [await page.locator('body').evaluate((b) => (b as HTMLElement).innerText), await helpText(page)].join('\n');
   for (const [lang, title, box, file] of [['en', 'Edge angles', 'Measure edge angles', 'Edge angles CSV'], ['zh', '边缘角度', '测边缘角度', '边缘角度 CSV']] as const) {
@@ -198,7 +201,7 @@ test('a core\'s edge angles go by their own name in either language, never EPA; 
     await expect(page.locator('#edge-chart')).toHaveAttribute('aria-label', title);
     for (const m of ['two_lines', 'surface_average', 'three_points']) {
       await page.locator(`#edge-method-${m}`).click();
-      for (const d of [2, 5, 10]) await expect.poll(async () => Number(await page.locator(`#edge-mean-${m}-${d}`).textContent())).toBeGreaterThan(35);
+      for (const d of [10, 20, 40]) await expect.poll(async () => Number(await page.locator(`#edge-mean-${m}-${d}`).textContent())).toBeGreaterThan(35);
       await expect.poll(() => page.evaluate(() => window.lithicanalyst.edgeColors()?.key ?? '')).toContain(`|${m}|`);
     }
     expect(await texts()).not.toMatch(/EPA|刃角/);
@@ -209,14 +212,14 @@ test('a core\'s edge angles go by their own name in either language, never EPA; 
     await expect(page.locator('.modal')).toHaveCount(0);
     await page.locator('#sec-edge-angle').screenshot({ path: `test-results/34g/core-${lang}.png` });
   }
-  // the means' file has a name without working edges, which a core does not have
+  // the means' file
   await page.locator('#btn-export').click();
-  await expect(page.locator('label[for="export-file-working-edges"]')).toContainText('边缘角度均值 CSV');
+  await expect(page.locator('label[for="export-file-edge-angle-means"]')).toContainText('边缘角度均值 CSV');
   await page.keyboard.press('Escape');
   await expect(page.locator('.modal')).toHaveCount(0);
   // the file: every method and distance, no working edge
   const rows = parseCsv((await exportFile(page, 'edge-angles')).text);
-  expect(new Set(rows.map((r) => `${r.method} ${r.distance}`)).size).toBe(9);
+  expect(new Set(rows.map((r) => `${r.method} ${r.distance_pct}`)).size).toBe(9);
   expect(new Set(rows.map((r) => `${r.curve_type}|${r.working_edge}`))).toEqual(new Set(['core_edge|']));
   expect(pageErrors).toEqual([]);
 });

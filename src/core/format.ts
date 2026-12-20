@@ -28,6 +28,14 @@ export function fmtNum(v: number | null | undefined, digits = 3): string {
   return /^-0(\.0+)?$/.test(s) ? s.slice(1) : s;
 }
 
+/** A percentage of the specimen's size, as the user gave it (at most two decimals): "2.5 %". */
+export const fmtPct = (v: number): string => `${Math.round(v * 100) / 100} %`;
+
+/** A length as a share of the specimen's size comes to, or that size itself: two decimals (or `digits`) in millimetres, as many more as the unit is larger. */
+export function fmtSampling(v: number | null | undefined, unit: string, digits = 2): string {
+  return fmtNum(v, digits + Math.max(0, Math.round(Math.log10(mmPerUnit(unit as never) ?? 1))));
+}
+
 /** A quantity with the decimals of its kind. */
 export const fmtQuantity = (kind: Quantity, v: number | null | undefined): string => fmtNum(v, DIGITS[kind]);
 

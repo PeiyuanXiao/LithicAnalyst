@@ -53,6 +53,7 @@ export function icon(paths: string, title?: string): SVGSVGElement {
 
 export const ICONS = {
   open: 'M3 7h6l2 2h10v10H3z|M3 7V5h6',
+  folder: 'M3 6h6l2 2h10v11H3z',
   save: 'M5 3h11l3 3v15H5z|M8 3v6h8V3|M8 21v-7h8v7',
   undo: 'M9 14L4 9l5-5|M4 9h11a5 5 0 0 1 0 10h-3',
   redo: 'M15 14l5-5-5-5|M20 9H9a5 5 0 0 0 0 10h3',

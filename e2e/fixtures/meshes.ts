@@ -171,6 +171,12 @@ export const t1Ply = (): MeshFile => ({ name: 't1.ply', mimeType: 'application/o
 export const t2Ply = (): MeshFile => ({ name: 't2.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(flakeT2()) });
 /** T4: the bicone of the edge angles (edge radius 30, cones 8 and 5 high). */
 export const T4 = { radius: 30, upper: 8, lower: 5 };
+/** An ellipsoid of half axes 40, 28 and 10, `scale` times as large: an edge whose angle differs round it and with the distance from it. Its widest section, in Z = 0, is the edge (`lensEdge`). */
+export const lensPly = (scale: number, name: string): MeshFile => ({ name, mimeType: 'application/octet-stream', buffer: toBinaryPly(mapped(ellipsoid(40, 28, 10, 64, 128), (p) => [p[0] * scale, p[1] * scale, p[2] * scale])) });
+export const lensEdge = (scale: number): Vec3[] => Array.from({ length: 128 }, (_, j): Vec3 => [scale * 40 * Math.cos((2 * Math.PI * j) / 128), scale * 28 * Math.sin((2 * Math.PI * j) / 128), 0]);
+/** A long thin blade, an ellipsoid of half axes 80, 8 and 4, with its edge in Z = 0 as `lensEdge`. */
+export const bladePly = (): MeshFile => ({ name: 'blade.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(ellipsoid(80, 8, 4, 96, 64)) });
+export const bladeEdge = (): Vec3[] => Array.from({ length: 160 }, (_, j): Vec3 => [80 * Math.cos((2 * Math.PI * j) / 160), 8 * Math.sin((2 * Math.PI * j) / 160), 0]);
 export const t4Ply = (): MeshFile => ({ name: 't4.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(bicone(T4.radius, T4.upper, T4.lower, 96, 8)) });
 /** A tool with two tiers of retouch above a flat ventral face (edge radius 30; the tiers end at radius 24 and 12). */
 export const toolPly = (): MeshFile => ({ name: 'tool.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(steppedTool()) });

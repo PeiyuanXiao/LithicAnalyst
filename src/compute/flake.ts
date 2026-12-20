@@ -2,20 +2,19 @@ import { frameAxes, type FrameAxes } from '../core/frame';
 import { mmPerUnit } from '../core/format';
 import type { Vec3 } from '../core/types';
 import { convexHullSteps } from './convexHull';
-import { BSA_LEVEL_DEFAULT_MM, BSA_LEVEL_RANGE_MM, BSA_MIN_PROMINENCE, BSA_NEAR_POP_MM, BSA_OPEN_REACH_MM, BSA_REF_ITERATIONS, BSA_REF_RADIUS_MM, BSA_REF_TRIM, BSA_REF_TRIM_UP, BULB_ANGLE_DISTANCE_MM, bulbSteps, meshEdgeNearSteps, POP_MESH_RADIUS_MM, POP_MESH_WARN_MM, proximalPlaneSteps, VI_SAMPLE_MM, VI_WIDTHS_MM, type BulbPlane, type ViStrip } from './bulb';
+import { BSA_LEVEL_DEFAULT_MM, BSA_LEVEL_RANGE_MM, BSA_MIN_PROMINENCE, BSA_NEAR_POP_MM, BSA_OPEN_REACH_MM, BSA_REF_ITERATIONS, BSA_REF_RADIUS_MM, BSA_REF_TRIM, BSA_REF_TRIM_UP, bulbSteps, meshEdgeNearSteps, POP_MESH_RADIUS_MM, POP_MESH_WARN_MM, proximalPlaneSteps, VI_SAMPLE_MM, VI_WIDTHS_MM, type BulbPlane, type ViStrip } from './bulb';
 import { IPA_BAND_END, IPA_BAND_FALLBACK_START, IPA_MIN_BAND_SHARE, IPA_TRIM_SIGMA, ipaSteps, type IpaBand } from './ipa';
 import { arcLengths, pointAtArc } from './landmarks';
 import { symmetricEigen3 } from './linalg';
 import { inFrame, lineNear, sectionByPlane, type PlaneCandidates, type SectionLine } from './meshSection';
 import { closestOnTriangle, regionPathSteps } from './regionPath';
+import { distanceAt } from './sampling';
 import { runSync, YIELD_EVERY, type Steps } from './steps';
 import { MIN_AXIS_EDGES, MIN_STRIP_TRIANGLES, STRIP_HALF_WIDTH_RATIO, STRIP_NORMAL_OUTLIER_DEG } from './technologicalFrame';
 
 /** Points each stretch is resampled to before a line is fitted. */
 export const FIT_RESAMPLE_COUNT = 200;
-/** How far from the outer platform edge EPA is taken along the section. */
-export const EPA_DISTANCES_MM = [1, 2, 3] as const;
-/** EPA's methods, named as the edge angles' (the columns say them `3pt` and `2ln`). */
+/** The methods of EPA and the bulb angle, named as the edge angles'. */
 export const EPA_METHODS = ['three_points', 'two_lines'] as const;
 export type EpaMethod = (typeof EPA_METHODS)[number];
 /** The chord taken as the tangent of the two-lines methods. */
@@ -36,7 +35,6 @@ export const FLAKE_PARAMETERS = {
   MIN_AXIS_EDGES,
   MIN_STRIP_TRIANGLES,
   FIT_RESAMPLE_COUNT,
-  EPA_DISTANCES_MM: [...EPA_DISTANCES_MM],
   TWO_LINES_LENGTH_MM,
   IPA_BAND_END,
   IPA_BAND_FALLBACK_START,
@@ -45,7 +43,6 @@ export const FLAKE_PARAMETERS = {
   MIN_FIT_POINTS,
   PLATFORM_REACH_MM,
   PLATFORM_REACH_EDGES,
-  BULB_ANGLE_DISTANCE_MM,
   BSA_LEVEL_DEFAULT_MM,
   BSA_LEVEL_RANGE_MM: [...BSA_LEVEL_RANGE_MM],
   BSA_NEAR_POP_MM,
@@ -74,23 +71,17 @@ export const FLAKE_MEASURES = [
   'platform_depth_chord',
   'platform_depth_path',
   'platform_area',
-  'epa_3pt_1mm',
-  'epa_3pt_2mm',
-  'epa_3pt_3mm',
-  'epa_2ln_1mm',
-  'epa_2ln_2mm',
-  'epa_2ln_3mm',
   'ipa',
 ] as const;
 
-/** The proximal measures: PSIA, the bulb angle, the BSA and the vertical intervals, and the mesh's resolution at P (after the retouch indices in flakes.csv). */
-export const PROXIMAL_MEASURES = ['psia', 'bulb_angle_3pt_1mm', 'bulb_angle_2ln_1mm', 'bsa', 'vi_0_5mm', 'vi_1_0mm', 'vi_1_5mm', 'pop_mesh_edge'] as const;
+/** The proximal measures: PSIA, the BSA and the vertical intervals, and the mesh's resolution at P (after the retouch indices in flakes.csv). EPA and the bulb angle are apart (`flakeAngles`): they are taken at the user's distances. */
+export const PROXIMAL_MEASURES = ['psia', 'bsa', 'vi_0_5mm', 'vi_1_0mm', 'vi_1_5mm', 'pop_mesh_edge'] as const;
 /** Every measure of a flake, as `derived.flake.measures` holds them. */
 export const ALL_FLAKE_MEASURES = [...FLAKE_MEASURES, ...PROXIMAL_MEASURES] as const;
 export type FlakeMeasure = (typeof ALL_FLAKE_MEASURES)[number];
 export type FlakeMeasures = Record<FlakeMeasure, number | null>;
 /** The columns flakes.csv ends with, after the retouch indices (or after the measurements without them). */
-export const FLAKE_PROXIMAL_COLUMNS = ['psia', 'bulb_angle_3pt_1mm', 'bulb_angle_2ln_1mm', 'bsa', 'bsa_level_mm', 'bsa_ends_moved', 'vi_0_5mm', 'vi_1_0mm', 'vi_1_5mm', 'pop_mesh_edge'] as const;
+export const FLAKE_PROXIMAL_COLUMNS = ['psia', 'bsa', 'bsa_level_mm', 'bsa_ends_moved', 'vi_0_5mm', 'vi_1_0mm', 'vi_1_5mm', 'pop_mesh_edge'] as const;
 /** The vertical intervals, by `VI_WIDTHS_MM`. */
 export const VI_MEASURES = ['vi_0_5mm', 'vi_1_0mm', 'vi_1_5mm'] as const;
 
@@ -98,12 +89,10 @@ export const VI_MEASURES = ['vi_0_5mm', 'vi_1_0mm', 'vi_1_5mm'] as const;
 export const FLAKE_EMPTY_REASONS = ['no_hull', 'no_axis', 'frame_failed', 'along_z', 'no_platform', 'section_misses_platform', 'no_ends', 'no_path', 'no_unit', 'section_ends', 'no_ventral', 'no_bulb', 'bulb_one_side', 'band_too_small', 'pop_off_platform', 'bulb_open'] as const;
 export type FlakeEmptyReason = (typeof FLAKE_EMPTY_REASONS)[number];
 
-const EPA_MEASURES = ['epa_3pt_1mm', 'epa_3pt_2mm', 'epa_3pt_3mm', 'epa_2ln_1mm', 'epa_2ln_2mm', 'epa_2ln_3mm'] as const;
-const BULB_ANGLE_MEASURES = ['bulb_angle_3pt_1mm', 'bulb_angle_2ln_1mm'] as const;
 const BSA_MEASURES: readonly FlakeMeasure[] = ['bsa', ...VI_MEASURES];
-const PLATFORM_MEASURES: readonly FlakeMeasure[] = ['platform_width_chord', 'platform_width_path', 'platform_depth_chord', 'platform_depth_path', 'platform_area', ...EPA_MEASURES, 'ipa', ...BULB_ANGLE_MEASURES];
+const PLATFORM_MEASURES: readonly FlakeMeasure[] = ['platform_width_chord', 'platform_width_path', 'platform_depth_chord', 'platform_depth_path', 'platform_area', 'ipa'];
 /** What is taken on the longitudinal section: from the platform's edge there (S). */
-const SECTION_MEASURES: readonly FlakeMeasure[] = ['platform_depth_chord', 'platform_depth_path', ...EPA_MEASURES, 'ipa', ...BULB_ANGLE_MEASURES];
+const SECTION_MEASURES: readonly FlakeMeasure[] = ['platform_depth_chord', 'platform_depth_path', 'ipa'];
 const AXIS_MEASURES: readonly FlakeMeasure[] = ['tech_length', 'tech_width', 'tech_thickness', 'morph_tech_angle_deg', ...PLATFORM_MEASURES, ...BSA_MEASURES, 'psia', 'pop_mesh_edge'];
 
 /** Whether the mesh round P is coarser than `warnMm` (its mean edge length `popMeshEdge` is in the coordinate unit; no unit: not judged). */
@@ -444,32 +433,17 @@ export interface PlatformProfile {
   /** Platform line (null with too few points): unit direction P→E, and where it runs. */
   lineDir: Vec3 | null;
   line: [Vec3, Vec3] | null;
-  /** EPA by distance, three points and two lines; null where the section ends or no unit is stated. */
-  epa3: Array<number | null>;
-  epa2: Array<number | null>;
-  /** Where EPA was taken along the section, by distance. */
-  q: Array<Vec3 | null>;
-  /** The chord taken as the tangent there, by distance, its far end last (null where it runs past the section's end). */
-  chords: Array<[Vec3, Vec3] | null>;
-  /** The section's ventral side, from the stretch's start on (where IPA's band is marked). */
+  /** The section's dorsal side, from E on (where EPA is taken). */
+  dorsalWalk: Vec3[];
+  /** Its ventral side, from the stretch's start, nearest P, on (where the bulb angle is taken and IPA's band is marked). */
   ventralWalk: Vec3[];
-  /**
-   * The bulb angle at BULB_ANGLE_DISTANCE_MM: from the stretch's start (`bulbAt`, nearest P) along the ventral side, three points to Qv
-   * (`bulbQ`) and two lines by the chord there (`bulbChord`); measured from the platform line's direction toward the distal end, as IPA.
-   */
-  bulbAt: Vec3;
-  bulbQ: Vec3 | null;
-  bulbChord: [Vec3, Vec3] | null;
-  bulb3: number | null;
-  bulb2: number | null;
 }
 
 /**
- * The platform's measurements on the longitudinal section `line`. `mm`: millimetres per
- * coordinate unit (null: not stated, so no EPA). Null when the section has no stretch on
+ * The platform on the longitudinal section `line`, and the section's two sides from its ends. Null when the section has no stretch on
  * the platform that starts within `reach` of P.
  */
-export function platformProfile(line: SectionLine, P: Vec3, inPlatform: (face: number) => boolean, reach: number, mm: number | null): PlatformProfile | null {
+export function platformProfile(line: SectionLine, P: Vec3, inPlatform: (face: number) => boolean, reach: number): PlatformProfile | null {
   const { points: pts, faces, closed } = line;
   const n = pts.length;
   const segs = closed ? n : n - 1;
@@ -508,7 +482,7 @@ export function platformProfile(line: SectionLine, P: Vec3, inPlatform: (face: n
     }
     return out;
   };
-  const dorsal = walk(far, dir, start);
+  const dorsalWalk = walk(far, dir, start);
   const ventralWalk = walk(start, -dir, far);
 
   // the platform line
@@ -524,41 +498,76 @@ export function platformProfile(line: SectionLine, P: Vec3, inPlatform: (face: n
     segment = [on(stretch[0]), on(E)];
   }
 
-  // EPA: from E along the section
-  const epa3: Array<number | null> = [], epa2: Array<number | null> = [], q: Array<Vec3 | null> = [], chords: Array<[Vec3, Vec3] | null> = [];
-  const cum = arcLengths(dorsal, false);
-  const L = cum[cum.length - 1];
-  for (const d of EPA_DISTANCES_MM) {
-    if (mm === null || !lineDir) {
-      epa3.push(null);
-      epa2.push(null);
-      q.push(null);
-      chords.push(null);
-      continue;
-    }
-    const dm = d / mm;
-    const half = TWO_LINES_LENGTH_MM / 2 / mm;
-    const Q = dm <= L ? pointAtArc(dorsal, false, cum, dm) : null;
-    q.push(Q);
-    epa3.push(Q ? angleDeg(neg(lineDir), sub(Q, E)) : null);
-    const chord: [Vec3, Vec3] | null = Q && dm + half <= L ? [pointAtArc(dorsal, false, cum, dm - half), pointAtArc(dorsal, false, cum, dm + half)] : null;
-    chords.push(chord);
-    epa2.push(chord ? angleDeg(neg(lineDir), sub(chord[1], chord[0])) : null);
-  }
+  return { stretch, E, lineDir, line: segment, dorsalWalk, ventralWalk };
+}
 
-  // the bulb angle: from the stretch's start along the ventral side, the same two ways
-  const bulbAt = stretch[0];
-  let bulbQ: Vec3 | null = null, bulbChord: [Vec3, Vec3] | null = null;
-  if (mm !== null && lineDir) {
-    const vc = arcLengths(ventralWalk, false);
-    const VL = vc[vc.length - 1];
-    const dm = BULB_ANGLE_DISTANCE_MM / mm, half = TWO_LINES_LENGTH_MM / 2 / mm;
-    if (dm <= VL) bulbQ = pointAtArc(ventralWalk, false, vc, dm);
-    if (dm + half <= VL && dm - half >= 0) bulbChord = [pointAtArc(ventralWalk, false, vc, dm - half), pointAtArc(ventralWalk, false, vc, dm + half)];
-  }
-  const bulb3 = bulbQ && lineDir ? angleDeg(lineDir, sub(bulbQ, bulbAt)) : null;
-  const bulb2 = bulbChord && lineDir ? angleDeg(lineDir, sub(bulbChord[1], bulbChord[0])) : null;
-  return { stretch, E, lineDir, line: segment, epa3, epa2, q, chords, ventralWalk, bulbAt, bulbQ, bulbChord, bulb3, bulb2 };
+// ---------------------------------------------------------------- EPA and the bulb angle
+
+/** What EPA and the bulb angle are taken on, original coordinates: the platform line's direction (P to E), and the section's two sides, the dorsal from E and the ventral from S. */
+export interface FlakeWalks {
+  lineDir: Vec3;
+  epa: Vec3[];
+  bulb: Vec3[];
+}
+
+/** Why an angle at a distance is empty: what the whole section lacks, then no size, then the distance itself (the section ends before it; it is shorter than half the chord). */
+export type FlakeAngleReason = FlakeEmptyReason | 'not_closed' | 'chord_short';
+
+/** An angle at several distances along a section from its corner, by `pcts`. */
+export interface FlakeAngleSet {
+  /** In % of the specimen's size, and in the coordinate unit (null: the mesh is not closed). */
+  pcts: number[];
+  distances: Array<number | null>;
+  three_points: Array<number | null>;
+  two_lines: Array<number | null>;
+  /** The corner, and by distance where the angle was taken and the chord of the two lines there, its far end last; original coordinates. */
+  corner: Vec3 | null;
+  at: Array<Vec3 | null>;
+  chords: Array<[Vec3, Vec3] | null>;
+  /** Why either method is empty, by distance. */
+  reasons: Array<Partial<Record<EpaMethod, FlakeAngleReason>>>;
+}
+
+/** The exterior platform angle and the bulb angle. */
+export interface FlakeAngles {
+  epa: FlakeAngleSet;
+  bulb: FlakeAngleSet;
+}
+export const FLAKE_ANGLES = ['epa', 'bulb'] as const;
+export type FlakeAngleKind = (typeof FLAKE_ANGLES)[number];
+
+/**
+ * EPA and the bulb angle at the user's distances (% of the specimen's size `size`), on the section's two sides: EPA from E, between the
+ * platform line back toward P and the dorsal side, the bulb angle from S, between the platform line's direction and the ventral side
+ * (measured toward the distal end, as IPA). Three points: to the point at the distance along the section. Two lines: by the chord there.
+ */
+export function flakeAngles(r: Pick<FlakeResult, 'walks' | 'walksEmpty'>, size: number | null, unit: string, pcts: Record<FlakeAngleKind, readonly number[]>): FlakeAngles {
+  const mm = mmPerUnit(unit);
+  const w = r.walks;
+  const why: FlakeAngleReason | null = !w ? (r.walksEmpty ?? 'no_axis') : mm === null ? 'no_unit' : size === null ? 'not_closed' : null;
+  const of = (kind: FlakeAngleKind): FlakeAngleSet => {
+    const set: FlakeAngleSet = { pcts: [...pcts[kind]], distances: [], three_points: [], two_lines: [], corner: w ? w[kind][0] : null, at: [], chords: [], reasons: [] };
+    const walk = w?.[kind] ?? [];
+    const along = walk.length ? arcLengths(walk, false) : [0];
+    const L = along[along.length - 1];
+    // EPA looks back along the platform line, the bulb angle on
+    const base: Vec3 = w ? (kind === 'epa' ? neg(w.lineDir) : w.lineDir) : [0, 0, 0];
+    for (const k of set.pcts) {
+      const d = distanceAt(size, k);
+      const ok = why === null && d !== null;
+      const half = TWO_LINES_LENGTH_MM / 2 / (mm ?? 1);
+      const Q = ok && d <= L ? pointAtArc(walk, false, along, d) : null;
+      const chord: [Vec3, Vec3] | null = ok && d >= half && d + half <= L ? [pointAtArc(walk, false, along, d - half), pointAtArc(walk, false, along, d + half)] : null;
+      set.distances.push(d);
+      set.at.push(Q);
+      set.chords.push(chord);
+      set.three_points.push(Q ? angleDeg(base, sub(Q, walk[0])) : null);
+      set.two_lines.push(chord ? angleDeg(base, sub(chord[1], chord[0])) : null);
+      set.reasons.push({ ...(Q ? {} : { three_points: why ?? 'section_ends' }), ...(chord ? {} : { two_lines: why ?? (d! < half ? 'chord_short' : 'section_ends') }) });
+    }
+    return set;
+  };
+  return { epa: of('epa'), bulb: of('bulb') };
 }
 
 /** Where a walk along the section first reaches the technological Y `y` (null: it never does). */
@@ -613,15 +622,10 @@ export interface FlakeGeometry {
   P: Vec3 | null;
   E: Vec3 | null;
   platformLine: [Vec3, Vec3] | null;
-  epaPoints: Array<Vec3 | null>;
   /** IPA: where its band starts and ends on the section's ventral side, and where its plane meets the section over the band. */
   ipaFrom?: Vec3 | null;
   ipaTo?: Vec3 | null;
   ipaLine?: [Vec3, Vec3] | null;
-  /** The bulb angle: where it is taken from, Qv and the chord (absent in files from before it). */
-  bulbAt?: Vec3 | null;
-  bulbQ?: Vec3 | null;
-  bulbChord?: [Vec3, Vec3] | null;
 }
 
 /** What the BSA and the vertical intervals were taken from, in original coordinates (the plane too). */
@@ -699,12 +703,6 @@ export interface ProfileConstruction {
   platformLine: [Vec3, Vec3] | null;
   /** The platform line's unit direction, P to E. */
   lineDir: Vec3 | null;
-  /** By the distances of EPA. */
-  q: Array<Vec3 | null>;
-  chords: Array<[Vec3, Vec3] | null>;
-  bulbAt: Vec3;
-  bulbQ: Vec3 | null;
-  bulbChord: [Vec3, Vec3] | null;
 }
 
 export interface FlakeResult {
@@ -715,6 +713,9 @@ export interface FlakeResult {
   /** The longitudinal section (coordinates relative to the mesh's offset); not stored. */
   section: SectionLine | null;
   construction: FlakeConstruction;
+  /** What EPA and the bulb angle are taken on (`flakeAngles`), or why there is none; not stored. */
+  walks: FlakeWalks | null;
+  walksEmpty: FlakeEmptyReason | null;
   /** IPA's band as fitted (stored with the results), or null when there was none to fit. */
   ipaBand: IpaBand | null;
   /** The BSA's reference as fitted (stored with the results): its reach round P and the surface's noise over it (coordinate units); null: none. */
@@ -753,11 +754,44 @@ export const distanceToFaces = (positions: ArrayLike<number>, index: ArrayLike<n
   runSync(distanceToFacesSteps(positions, index, faces, q));
 
 /** Every measurement of a flake from its annotations. */
+/** Where the section meets the platform: how far the point of percussion lies off it, and the platform's stretch on the section with its two sides, or why there is none. */
+function* platformOnSectionSteps(input: Pick<FlakeInput, 'positions' | 'index' | 'unit' | 'meanEdge'>, platformFaces: ArrayLike<number>, localP: Vec3, section: SectionLine | null): Steps<{ popOff: NonNullable<FlakeResult['popOff']>; profile: PlatformProfile | null; empty: FlakeEmptyReason | null }> {
+  const { positions, index, unit, meanEdge } = input;
+  // P must lie near the platform, and the section's platform stretch start near P (at S)
+  const { reach, edges } = platformReach(unit, meanEdge);
+  const distance = yield* distanceToFacesSteps(positions, index, platformFaces, localP);
+  const popOff = { distance, reach, edges };
+  if (distance > reach) return { popOff, profile: null, empty: 'pop_off_platform' };
+  const mask = new Uint8Array(Math.floor(index.length / 3));
+  for (let i = 0; i < platformFaces.length; i++) mask[platformFaces[i]] = 1;
+  const profile = section ? platformProfile(section, localP, (f) => mask[f] === 1, reach) : null;
+  return { popOff, profile, empty: profile ? null : 'section_misses_platform' };
+}
+
+/** What EPA and the bulb angle are taken on, from a profile (points relative to `offset`). */
+const walksOf = (profile: PlatformProfile, toOriginal: (p: Vec3) => Vec3): FlakeWalks | null =>
+  profile.lineDir && { lineDir: profile.lineDir, epa: profile.dorsalWalk.map(toOriginal), bulb: profile.ventralWalk.map(toOriginal) };
+
+/** What EPA and the bulb angle are taken on alone, without a flake's other measures (a batch export takes them at distances a project has not stored). */
+export function* flakeWalksSteps(input: Pick<FlakeInput, 'positions' | 'index' | 'offset' | 'matrix' | 'P' | 'platformFaces' | 'unit' | 'meanEdge' | 'candidates'>): Steps<Pick<FlakeResult, 'walks' | 'walksEmpty'>> {
+  const { matrix, P, platformFaces } = input;
+  if (!matrix || !P) return { walks: null, walksEmpty: P ? 'frame_failed' : 'no_axis' };
+  if (!platformFaces?.length) return { walks: null, walksEmpty: 'no_platform' };
+  const o: Vec3 = input.offset ?? [0, 0, 0];
+  const axes = frameAxes(matrix);
+  const localP = sub(P, o);
+  const section = lineNear(sectionByPlane(input.positions, input.index, sub(axes.origin, o), axes.x, input.candidates ?? null), localP);
+  yield;
+  const { profile, empty } = yield* platformOnSectionSteps(input, platformFaces, localP, section);
+  const walks = profile && walksOf(profile, (p) => [p[0] + o[0], p[1] + o[1], p[2] + o[2]]);
+  return { walks, walksEmpty: walks ? null : (empty ?? 'section_misses_platform') };
+}
+
 export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
-  const { positions, index, matrix, P, ends, platformFaces, platformArea, unit, meanEdge, morph } = input;
+  const { positions, index, matrix, P, ends, platformFaces, platformArea, unit, morph } = input;
   const o: Vec3 = input.offset ?? [0, 0, 0];
   const m = emptyFlakeMeasures();
-  const geometry: FlakeGeometry = { P, E: null, platformLine: null, epaPoints: [], ipaFrom: null, ipaTo: null, ipaLine: null };
+  const geometry: FlakeGeometry = { P, E: null, platformLine: null, ipaFrom: null, ipaTo: null, ipaLine: null };
   let ipaBand: IpaBand | null = null;
   let bsaReference: FlakeResult['bsaReference'] = null;
   const reasons: FlakeResult['reasons'] = {};
@@ -790,7 +824,7 @@ export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
   } else why('no_hull', ['morph_length', 'morph_width', 'morph_thickness']);
   if (!matrix || !P) {
     why(P ? 'frame_failed' : 'no_axis', AXIS_MEASURES);
-    return { measures: m, reasons, geometry, section: null, construction, ipaBand, bsaReference, popOff: null };
+    return { measures: m, reasons, geometry, section: null, construction, walks: null, walksEmpty: P ? 'frame_failed' : 'no_axis', ipaBand, bsaReference, popOff: null };
   }
   const axes = frameAxes(matrix);
   const frame: FrameAxes = { ...axes, origin: toLocal(axes.origin) };
@@ -852,10 +886,11 @@ export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
   const section = input.section !== undefined ? input.section : lineNear(sectionByPlane(positions, index, frame.origin, frame.x, input.candidates ?? null), localP);
   yield;
   let popOff: FlakeResult['popOff'] = null;
-  const done = (): FlakeResult => ({ measures: m, reasons, geometry, section, construction, ipaBand, bsaReference, popOff });
+  let walks: FlakeWalks | null = null;
+  const done = (walksEmpty: FlakeEmptyReason | null = null): FlakeResult => ({ measures: m, reasons, geometry, section, construction, walks, walksEmpty, ipaBand, bsaReference, popOff });
   if (!platformFaces?.length) {
     why('no_platform', PLATFORM_MEASURES);
-    return done();
+    return done('no_platform');
   }
   // the platform's area and width: from the region and the ends, no section needed
   m.platform_area = platformArea;
@@ -868,24 +903,14 @@ export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
     why('no_path', ['platform_width_path']);
     construction.width = { ends: [ends[0], ends[1]], path: width ? width.points.map(toOriginal) : null };
   } else why('no_ends', ['platform_width_chord', 'platform_width_path']);
-  // what is taken on the section: P must lie near the platform, and the section's platform stretch start near P (at S)
-  const { reach, edges: reachEdges } = platformReach(unit, meanEdge);
-  const off = yield* distanceToFacesSteps(positions, index, platformFaces, localP);
-  popOff = { distance: off, reach, edges: reachEdges };
-  if (off > reach) {
-    why('pop_off_platform', SECTION_MEASURES);
-    return done();
-  }
-  if (!section) {
-    why('section_misses_platform', SECTION_MEASURES);
-    return done();
-  }
-  const mask = new Uint8Array(Math.floor(index.length / 3));
-  for (let i = 0; i < platformFaces.length; i++) mask[platformFaces[i]] = 1;
-  const profile = platformProfile(section, localP, (f) => mask[f] === 1, reach, mm);
-  if (!profile) {
-    why('section_misses_platform', SECTION_MEASURES);
-    return done();
+  // what is taken on the section
+  const found = yield* platformOnSectionSteps(input, platformFaces, localP, section);
+  popOff = found.popOff;
+  const profile = found.profile;
+  if (!section || !profile) {
+    const reason = found.empty ?? 'section_misses_platform';
+    why(reason, SECTION_MEASURES);
+    return done(reason);
   }
   // the depth: from S, where the platform's stretch starts at its edge (the vertex of EPA and the bulb angle too)
   const S = profile.stretch[0];
@@ -894,18 +919,9 @@ export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
   m.platform_depth_path = depth?.length ?? null;
   why('no_path', ['platform_depth_path']);
   construction.depth = { S: toOriginal(S), E: toOriginal(profile.E), path: depth ? depth.points.map(toOriginal) : null };
-  m.epa_3pt_1mm = profile.epa3[0];
-  m.epa_3pt_2mm = profile.epa3[1];
-  m.epa_3pt_3mm = profile.epa3[2];
-  m.epa_2ln_1mm = profile.epa2[0];
-  m.epa_2ln_2mm = profile.epa2[1];
-  m.epa_2ln_3mm = profile.epa2[2];
-  m.bulb_angle_3pt_1mm = profile.bulb3;
-  m.bulb_angle_2ln_1mm = profile.bulb2;
-  why(mm === null ? 'no_unit' : 'section_ends', [...EPA_MEASURES, ...BULB_ANGLE_MEASURES]);
+  walks = walksOf(profile, toOriginal);
   geometry.E = toOriginal(profile.E);
   geometry.platformLine = pair(profile.line);
-  geometry.epaPoints = profile.q.map((x) => (x ? toOriginal(x) : null));
   // IPA: the platform line against the plane of a band of the ventral face, from the bulb's far end on (where the bulb is sought, so
   // only with a stated unit)
   if (mm === null) why('no_unit', ['ipa']);
@@ -936,9 +952,6 @@ export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
       };
     }
   }
-  geometry.bulbAt = toOriginal(profile.bulbAt);
-  geometry.bulbQ = profile.bulbQ ? toOriginal(profile.bulbQ) : null;
-  geometry.bulbChord = pair(profile.bulbChord);
   construction.profile = {
     P,
     E: geometry.E,
@@ -946,13 +959,8 @@ export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
     closed: section.closed,
     platformLine: geometry.platformLine,
     lineDir: profile.lineDir,
-    q: geometry.epaPoints,
-    chords: profile.chords.map(pair),
-    bulbAt: geometry.bulbAt,
-    bulbQ: geometry.bulbQ,
-    bulbChord: geometry.bulbChord,
   };
-  return done();
+  return done(walks ? null : 'section_misses_platform');
 }
 
 export const flakeMeasures = (input: FlakeInput): FlakeResult => runSync(flakeMeasuresSteps(input));

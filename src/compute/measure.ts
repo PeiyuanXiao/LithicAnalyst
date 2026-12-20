@@ -3,6 +3,7 @@ import type { SpecimenFrame, Vec3 } from '../core/types';
 import type { ConfigBox } from './configuration';
 import { buildEdgesSteps, meshTopologySteps, surfaceIntegralsSteps, surfacePca, vertexPcaSteps, type EdgeTable, type MeshTopology, type PrincipalAxes } from './meshGeometry';
 import { morphDimensionsSteps, type MorphConstruction, type MorphDimensions } from './flake';
+import { specimenSize } from './sampling';
 import { runSync, YIELD_EVERY, type Steps } from './steps';
 
 /** What the automatic measurements need from the mesh; computed once per mesh. */
@@ -131,6 +132,7 @@ export function* autoMeasurementsSteps(positions: ArrayLike<number>, base: Surfa
       thickness: d?.thickness ?? 0,
       surfaceArea: base.surfaceArea,
       volume: base.volume,
+      sizeS: specimenSize(base.volume),
       closed: base.topology.closed,
     },
     construction: c ? { length: pair(c.length), width: pair(c.width), thickness: pair(c.thickness), widthVertices: pair(c.widthVertices), thicknessVertices: pair(c.thicknessVertices) } : null,

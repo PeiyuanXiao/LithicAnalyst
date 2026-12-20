@@ -2639,8 +2639,7 @@ input[type="checkbox"]:disabled {
 }
 
 /* the row and the column of a cell shown or fixed */
-.measure-table th.is-lit,
-.measure-table th.is-lit .measure-row-pick {
+.measure-table th.is-lit {
   color: var(--ink);
 }
 
@@ -2648,7 +2647,7 @@ input[type="checkbox"]:disabled {
   width: 1%;
 }
 
-/* a cell with no measure in it (the bulb angle's further distances): nothing in it */
+/* a cell with no measure in it: nothing in it */
 .measure-table td.is-blank {
   padding: 0;
 }
@@ -4319,6 +4318,10 @@ input[type="checkbox"]:disabled {
   gap: 8px;
 }
 
+.export-item:has(.export-rows) {
+  grid-template-columns: auto auto auto minmax(0, 1fr);
+}
+
 .export-item.is-empty {
   color: var(--ink-2);
   cursor: default;
@@ -4859,6 +4862,8 @@ input[type="checkbox"]:disabled {
 .profile-svg {
   display: block;
   flex: none;
+  /* a label beside a narrow section reaches past the drawing */
+  overflow: visible;
 }
 
 .profile-long {
@@ -5006,6 +5011,292 @@ input[type="checkbox"]:disabled {
   margin: 0;
 }
 
+/* a distance on a profile: the one shown or typed larger; a sweep's as small as a tick */
+.profile-epa.is-typed,
+.profile-bulb.is-typed,
+.edge-section-dot.is-typed {
+  fill: var(--surface);
+  stroke: var(--accent-line);
+  stroke-width: 1.6;
+}
+
+.profile-epa.is-selected,
+.profile-bulb.is-selected {
+  stroke: var(--accent-line);
+  stroke-width: 1.6;
+}
+
+.profile-epa.is-sweep,
+.profile-bulb.is-sweep {
+  fill: #55738f;
+}
+
+/* an edge angle's section, the edge at the top */
+.edge-section-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--step--1);
+  color: var(--ink-2);
+}
+
+.edge-section {
+  max-width: 100%;
+  height: auto;
+}
+
+.edge-section-body {
+  fill: var(--ink);
+  fill-opacity: 0.05;
+  stroke: none;
+}
+
+.edge-section-dot.is-selected {
+  fill: var(--accent);
+  stroke: var(--accent-line);
+  stroke-width: 1.2;
+}
+
+.edge-section-dot.is-other {
+  fill: var(--ink-2);
+}
+
+.edge-section-tick {
+  stroke: #55738f;
+  stroke-width: 1;
+}
+
+.edge-section-construction {
+  fill: none;
+  stroke: var(--accent-line);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#edge-section-surface ~ .edge-section-construction,
+#edge-section-surface {
+  stroke-width: 4;
+  stroke-opacity: 0.6;
+}
+
+.edge-section-extended {
+  fill: none;
+  stroke: var(--accent-line);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.edge-section-arc {
+  fill: none;
+  stroke: var(--accent-line);
+  stroke-width: 1.2;
+}
+
+.edge-section-angle {
+  font-family: var(--font-data);
+  font-size: 13px;
+  fill: var(--ink);
+}
+
+.edge-section .profile-label.is-shown {
+  fill: var(--ink);
+}
+
+/* ------------------------------------------------------------ the sampling distances of the angles */
+
+.sampling {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sampling-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sampling-size {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.sampling-shared {
+  display: inline-grid;
+  color: var(--ink-3);
+}
+
+.sampling-shared svg {
+  width: 14px;
+  height: 14px;
+}
+
+.sampling-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sampling-chips {
+  display: contents;
+}
+
+.sampling-chip {
+  display: inline-flex;
+  align-items: stretch;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  transition: background-color 140ms cubic-bezier(.2, .7, .2, 1), border-color 140ms cubic-bezier(.2, .7, .2, 1);
+}
+
+.sampling-chip.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.sampling-pick,
+.sampling-del {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 8px 2px;
+  font-family: var(--font-data);
+  font-size: 12px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.sampling-del {
+  padding-inline: 5px 7px;
+  color: var(--ink-3);
+}
+
+.sampling-chip.is-on .sampling-pick {
+  color: var(--accent-text);
+}
+
+.sampling-chip:not(.is-on):hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.sampling-del:hover {
+  color: var(--ink);
+}
+
+.sampling-pick:focus-visible,
+.sampling-del:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+  border-radius: var(--radius);
+}
+
+.sampling-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.sampling .ctl-input {
+  width: 52px;
+  height: 26px;
+  min-width: 0;
+  padding: 0 6px;
+  font-size: 12px;
+}
+
+.sampling .ctl-input.is-invalid {
+  border-color: var(--danger);
+}
+
+.sampling-add {
+  width: 26px;
+  height: 26px;
+}
+
+.sampling-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.sampling-warn {
+  color: var(--warn);
+}
+
+.sampling-sweep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 26px;
+}
+
+.sampling-sweep-range {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.sampling .sampling-sweep-range .ctl-input {
+  width: 42px;
+}
+
+.sampling-step {
+  margin-left: 4px;
+}
+
+.sampling-count {
+  margin-left: 4px;
+}
+
+.sampling-sweep-range.is-over,
+.sampling-sweep-range.is-over .ctl-input {
+  color: var(--danger);
+}
+
+.sampling-sweep-range.is-over .ctl-input {
+  border-color: var(--danger);
+}
+
+.sampling [hidden] {
+  display: none;
+}
+
+/* what the distances give, drawn anew in its place; laid out as what holds it */
+.edge-results:not([hidden]),
+.measure-part:not([hidden]) {
+  display: contents;
+}
+
+.measure-part + .measure-group,
+.measure-group + .measure-part > .measure-group:first-child {
+  border-top: 0.5px solid var(--line);
+  padding-top: 10px;
+}
+
+#flake-group-angles {
+  gap: 8px;
+}
+
+.export-rows {
+  color: var(--ink-2);
+  font-size: 11px;
+}
+
 /* ------------------------------------------------------------ edge angles */
 
 .edge-chart {
@@ -5105,30 +5396,9 @@ input[type="checkbox"]:disabled {
 }
 
 /* the method and distances the chart and the colours show: as a fixed cell */
-.measure-table td.is-chosen,
-.measure-row-pick.is-chosen {
+.measure-table td.is-chosen {
   background: var(--accent-soft);
   color: var(--accent-text);
-}
-
-/* a row's name in the table of means: all its distances */
-.measure-row-pick {
-  all: unset;
-  box-sizing: border-box;
-  display: block;
-  width: 100%;
-  padding: 0 4px;
-  border-radius: var(--radius);
-  cursor: pointer;
-}
-
-.measure-row-pick:hover {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-}
-
-.measure-row-pick:focus-visible {
-  outline: 2px solid var(--accent-line);
-  outline-offset: -2px;
 }
 
 .edge-chart-threshold-grip {

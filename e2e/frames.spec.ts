@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { frameAxes } from '../src/core/frame';
 import { boxPly, coarseBiconePly, HALF_CONE, halfConePly, T4, t4Ply, twoAnglePly, type MeshFile, type Vec3 } from './fixtures/meshes';
-import { exportFile, expect, fileMenu, folderPaths, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, state, test } from './helpers';
+import { addDistances, exportFile, expect, fileMenu, folderPaths, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, state, test } from './helpers';
 
 const frame = async (page: Page) => (await state(page)).specimen.frame;
 const meshName = (page: Page) => page.evaluate(() => window.lithicanalyst.state().mesh?.fileName ?? null);
@@ -210,25 +210,27 @@ test('a core’s mean edge angles: the same rows in its own export and in the fo
   await openMockFolder(page);
   await expect.poll(() => meshName(page)).toBe('two.ply');
   await page.locator('#app-mode-measure').click();
+  await addDistances(page, 'edge', [10, 20]);
   await expect.poll(() => page.evaluate(() => window.lithicanalyst.edgeAngles('rim')?.stations.length ?? 0)).toBeGreaterThan(50);
-  const one = parseCsv(await page.evaluate(() => window.lithicanalyst.exportWorkingEdgesCsvText()));
-  expect(one).toHaveLength(1);
+  const one = parseCsv(await page.evaluate(() => window.lithicanalyst.exportEdgeAngleMeansCsvText()));
+  // a row for each method and distance
+  expect(one).toHaveLength(3 * 2);
   expect(one[0]).toMatchObject({ specimen_id: 'two', working_edge: '', curve_id: 'C1' });
 
   // in the dialog of measuring, as a file of this specimen
   await page.locator('#btn-export').click();
-  const box = page.locator('#export-file-working-edges');
+  const box = page.locator('#export-file-edge-angle-means');
   await expect(box).toBeChecked();
-  await expect(page.locator('label[for="export-file-working-edges"]')).toContainText('Mean edge angles CSV');
+  await expect(page.locator('label[for="export-file-edge-angle-means"]')).toContainText('Mean edge angles CSV');
   await page.locator('.modal [data-choice="export"]').click();
-  await expect.poll(() => exported(page, 'two_working_edges.csv')).not.toBeNull();
-  expect(parseCsv((await folderText(page, (await exported(page, 'two_working_edges.csv'))!))!)).toEqual(one);
+  await expect.poll(() => exported(page, 'two_edge_angle_means.csv')).not.toBeNull();
+  expect(parseCsv((await folderText(page, (await exported(page, 'two_edge_angle_means.csv'))!))!)).toEqual(one);
 
   await page.locator('#btn-export').click();
   await page.locator('#export-scope-folder').click();
   await page.locator('.modal [data-choice="export"]').click();
-  await expect.poll(() => exported(page, 'working_edges.csv'), { timeout: 60_000 }).not.toBeNull();
-  const all = parseCsv((await folderText(page, (await exported(page, 'working_edges.csv'))!))!);
+  await expect.poll(() => exported(page, 'edge_angle_means.csv'), { timeout: 60_000 }).not.toBeNull();
+  const all = parseCsv((await folderText(page, (await exported(page, 'edge_angle_means.csv'))!))!);
   expect(all.map(({ annotator: _, ...r }) => r)).toEqual(one);
 });
 
@@ -238,8 +240,9 @@ test('a mesh too coarse for the surface average says so, with its mean edge leng
   await page.evaluate(() => window.lithicanalyst.selectForTest('rim'));
   await page.locator('#app-mode-measure').click();
   await openSection(page, 'edge-angle');
+  await addDistances(page, 'edge', [5]);
   await page.locator('#edge-method-surface_average').click();
-  await page.locator('#edge-mean-surface_average-2').hover();
+  await page.locator('#edge-mean-surface_average-5').hover();
   const tip = page.locator('.tip');
   await expect(tip).toContainText(/Mesh too coarse: mean edge length \d+(\.\d+)? mm/);
   const said = Number(/length (\d+(\.\d+)?)/.exec((await tip.textContent())!)![1]);

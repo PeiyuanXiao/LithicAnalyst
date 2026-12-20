@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { EDGE_ANGLE_MEAN_COLUMNS, EDGE_ANGLE_METHOD_SHORT, EDGE_ANGLE_METHODS, edgeAngleMeans, edgeAngles, type EdgeAngleStation } from '../src/compute/edgeAngle';
+import { EDGE_ANGLE_METHODS, edgeAngleMeans, edgeAngles, type EdgeAngleMethod, type EdgeAngleStation } from '../src/compute/edgeAngle';
 import { buildEdges } from '../src/compute/meshGeometry';
 import { workingEdgeDetails } from '../src/compute/workingEdge';
 import { addCurve, addWorkingEdge } from '../src/core/actions';
 import { emptyProject, ProjectStore } from '../src/core/store';
 import type { Vec3 } from '../src/core/types';
-import { edgeAnglesCsv, workingEdgesCsv } from '../src/io/csv';
+import { edgeAngleMeansCsv, edgeAnglesCsv, workingEdgesCsv } from '../src/io/csv';
 import { mapped, retouchPrism, type Mesh } from './meshes';
 
 /** Stations with known angles (null: none at that distance), as `three_points` and `two_lines` by distance (2, 5, 10 mm). */
-const station = (three_points: Array<number | null>, two_lines: Array<number | null>): Pick<EdgeAngleStation, 'three_points' | 'two_lines'> => ({ three_points, two_lines });
+const station = (three_points: Array<number | null>, two_lines: Array<number | null>): Pick<EdgeAngleStation, EdgeAngleMethod> => ({ three_points, two_lines, surface_average: [null, null, null] });
 const STATIONS = [station([10, 20, null], [12, null, null]), station([20, null, null], [14, null, null]), station([30, 40, null], [null, null, null]), station([null, 60, null], [16, null, null])];
 
 describe('mean edge angles', () => {
   it('all the stations: the plain mean of those with a value, the sample SD, how many', () => {
-    const m = edgeAngleMeans({ stations: STATIONS });
+    const m = edgeAngleMeans({ pcts: [2, 5, 10], stations: STATIONS });
     expect(m.three_points).toEqual([
       { mean: 20, sd: 10, n: 3 },
       { mean: 40, sd: 20, n: 3 },
@@ -28,18 +28,14 @@ describe('mean edge angles', () => {
   });
 
   it('the stations in scope only; one value has no SD; none in scope, nothing', () => {
-    const m = edgeAngleMeans({ stations: STATIONS }, [0, 2]);
+    const m = edgeAngleMeans({ pcts: [2, 5, 10], stations: STATIONS }, [0, 2]);
     expect(m.three_points[0].mean).toBe(20);
     expect(m.three_points[0].sd).toBeCloseTo(Math.SQRT2 * 10, 12);
     expect(m.three_points[0].n).toBe(2);
     expect(m.three_points[1]).toMatchObject({ mean: 30, n: 2 });
     expect(m.two_lines[0]).toEqual({ mean: 12, sd: null, n: 1 });
-    const none = edgeAngleMeans({ stations: STATIONS }, []);
+    const none = edgeAngleMeans({ pcts: [2, 5, 10], stations: STATIONS }, []);
     expect([...none.three_points, ...none.two_lines].every((x) => x.mean === null && x.sd === null && x.n === 0)).toBe(true);
-  });
-
-  it('the columns are named as the EPA columns of flakes.csv', () => {
-    expect(EDGE_ANGLE_MEAN_COLUMNS).toEqual(['edge_angle_3pt_2mm', 'edge_angle_3pt_5mm', 'edge_angle_3pt_10mm', 'edge_angle_2ln_2mm', 'edge_angle_2ln_5mm', 'edge_angle_2ln_10mm', 'edge_angle_sfa_2mm', 'edge_angle_sfa_5mm', 'edge_angle_sfa_10mm']);
   });
 });
 
@@ -59,12 +55,12 @@ const table = (text: string): Array<Record<string, string>> => {
   return rows.map((r) => Object.fromEntries(head.map((k, i) => [k, r[i] ?? ''])));
 };
 
-describe('working_edges.csv: the means are those of edge_angles.csv grouped by curve, working edge, method and distance', () => {
+describe('edge_angle_means.csv: the means are those of edge_angles.csv grouped by curve, working edge, method and distance', () => {
   // T7 bent and widened along its length, so the angles change from station to station
   const bend = (p: Vec3): Vec3 => [p[0] * (1 + 0.012 * p[1]) + 0.002 * p[1] * p[1], p[1], p[2] * (1 + 0.006 * p[1])];
   const mesh = mapped(retouchPrism('unifacial'), bend);
   const edge = Array.from({ length: 61 }, (_, i) => bend([4, 5 + i / 2, 0]));
-  const result = edgeAngles({ positions: mesh.positions, index: mesh.index, points: edge, closed: false, unit: 'mm', meanEdge: meanEdgeOf(mesh) })!;
+  const result = edgeAngles({ positions: mesh.positions, index: mesh.index, points: edge, closed: false, unit: 'mm', meanEdge: meanEdgeOf(mesh), size: 25, pcts: [8, 20, 40] })!;
 
   const check = (edges: Array<[Vec3, Vec3]>) => {
     const store = new ProjectStore(emptyProject());
@@ -77,38 +73,39 @@ describe('working_edges.csv: the means are those of edge_angles.csv grouped by c
     const angles = table(edgeAnglesCsv(store.state, curves, { excelBom: false }));
     const edgesCsv = table(workingEdgesCsv(store.state, rows, curves, { excelBom: false }));
     expect(edgesCsv.length).toBe(Math.max(1, edges.length));
+    // (the means have a file of their own)
+    expect(Object.keys(edgesCsv[0]).some((k) => k.startsWith('edge_angle'))).toBe(false);
+    const means = table(edgeAngleMeansCsv(store.state, rows, curves, { excelBom: false }));
+    expect(means.length).toBe(edgesCsv.length * EDGE_ANGLE_METHODS.length * 3);
     let compared = 0;
     const methods = new Set<string>();
-    for (const row of edgesCsv) {
-      for (const method of EDGE_ANGLE_METHODS)
-        for (const d of [2, 5, 10]) {
-          // in R: aggregate(angle_deg ~ curve_id + working_edge + method + distance, edge_angles, mean)
-          const values = angles.filter((a) => a.curve_id === row.curve_id && a.working_edge === row.working_edge && a.method === method && a.distance === String(d) && a.angle_deg !== '').map((a) => Number(a.angle_deg));
-          const cell = row[`edge_angle_${EDGE_ANGLE_METHOD_SHORT[method]}_${d}mm`];
-          if (!values.length) {
-            expect(cell).toBe('');
-            continue;
-          }
-          const mean = values.reduce((s, v) => s + v, 0) / values.length;
-          expect(Math.abs(Number(cell) - mean)).toBeLessThanOrEqual(1e-9);
-          compared++;
-          methods.add(method);
-        }
-      expect(row.note).toBe('');
+    for (const row of means) {
+      // in R: aggregate(angle_deg ~ curve_id + working_edge + method + distance_pct, edge_angles, mean)
+      const values = angles.filter((a) => a.curve_id === row.curve_id && a.working_edge === row.working_edge && a.method === row.method && a.distance_pct === row.distance_pct && a.angle_deg !== '').map((a) => Number(a.angle_deg));
+      expect(Number(row.distance)).toBe((Number(row.distance_pct) / 100) * 25);
+      if (!values.length) {
+        expect(row.mean_deg).toBe('');
+        continue;
+      }
+      const mean = values.reduce((s, v) => s + v, 0) / values.length;
+      expect(Math.abs(Number(row.mean_deg) - mean)).toBeLessThanOrEqual(1e-9);
+      compared++;
+      methods.add(row.method);
     }
     expect([...methods]).toEqual([...EDGE_ANGLE_METHODS]);
-    return { compared, edgesCsv };
+    return { compared, edgesCsv, means };
   };
 
   it('two working edges: each its own stations', () => {
-    const { compared, edgesCsv } = check([
+    const { compared, edgesCsv, means } = check([
       [bend([4, 5, 0]), bend([4, 20, 0])],
       [bend([4, 20, 0]), bend([4, 35, 0])],
     ]);
     expect(edgesCsv.map((r) => r.working_edge)).toEqual(['E1', 'E2']);
     expect(compared).toBeGreaterThanOrEqual(8);
     // the angles do change along the edge: the two edges' means differ
-    expect(edgesCsv[0].edge_angle_3pt_2mm).not.toBe(edgesCsv[1].edge_angle_3pt_2mm);
+    const of = (edge: string) => means.find((r) => r.working_edge === edge && r.method === 'three_points' && r.distance_pct === '8')!.mean_deg;
+    expect(of('E1')).not.toBe(of('E2'));
   });
 
   it('no working edge: the whole curve, its row with working_edge empty', () => {

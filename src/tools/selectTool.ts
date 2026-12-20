@@ -260,7 +260,9 @@ export class SelectTool implements Tool {
       return;
     }
     if (this.down && Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) <= CLICK_PX && e.button === 0) {
-      this.ctx.selection.set(this.pick(e.clientX, e.clientY)?.id ?? null);
+      const id = this.pick(e.clientX, e.clientY)?.id ?? null;
+      if (id) this.ctx.selection.set(id);
+      if (!this.ctx.clickEdge(e.clientX, e.clientY, id) && !id) this.ctx.selection.set(null);
     }
     this.down = null;
   }

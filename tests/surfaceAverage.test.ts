@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { coarseMeshMm, EDGE_ANGLE_DISTANCES_MM, edgeAngleMeans, edgeAngles, SURFACE_SLAB_MM, surfaceAverageAt, surfaceAverageStation, type EdgeAngleResult } from '../src/compute/edgeAngle';
+import { coarseMeshMm, edgeAngleMeans, edgeAngles, edgeSectionsSteps, SURFACE_SLAB_MM, surfaceAverageAt, surfaceAverageStation, type EdgeAngleResult } from '../src/compute/edgeAngle';
 import { buildEdges } from '../src/compute/meshGeometry';
+import { runSync } from '../src/compute/steps';
 import type { Vec3 } from '../src/core/types';
 import { bicone, mapped, rigid, wedge, wedgeTip, type Mesh } from './meshes';
 
@@ -16,7 +17,8 @@ const meanEdge = (m: Mesh): number => {
   return s / e.v0.length;
 };
 
-const run = (m: Mesh, points: Vec3[], closed: boolean, unit = 'mm'): EdgeAngleResult | null => edgeAngles({ positions: m.positions, index: m.index, points, closed, unit, meanEdge: meanEdge(m) });
+/** At 2, 5 and 10 mm: 2, 5 and 10 % of a size of 100 mm. */
+const run = (m: Mesh, points: Vec3[], closed: boolean, unit = 'mm', size = 100): EdgeAngleResult | null => edgeAngles({ positions: m.positions, index: m.index, points, closed, unit, meanEdge: meanEdge(m), size, pcts: [2, 5, 10] });
 
 /** The edge of a wedge from x = −8 to 8 (away from its ends). */
 const edgeLine = (tip = 0, f: (p: Vec3) => Vec3 = (p) => p): Vec3[] => Array.from({ length: 17 }, (_, i) => f([-8 + i, tip, 0]));
@@ -46,7 +48,7 @@ describe('the surface average (Valletta et al. 2020, by station)', () => {
     }
     // of stations that differ, each counted once; one without a value is left out
     const of = (surface_average: Array<number | null>) => ({ three_points: [null, null, null], two_lines: [null, null, null], surface_average });
-    expect(edgeAngleMeans({ stations: [of([40, 50, null]), of([60, null, null]), of([80, 70, null])] }).surface_average).toEqual([
+    expect(edgeAngleMeans({ pcts: [2, 5, 10], stations: [of([40, 50, null]), of([60, null, null]), of([80, 70, null])] }).surface_average).toEqual([
       { mean: 60, sd: 20, n: 3 },
       { mean: 60, sd: Math.sqrt(200), n: 2 },
       { mean: null, sd: null, n: 0 },
@@ -119,20 +121,23 @@ describe('the surface average (Valletta et al. 2020, by station)', () => {
       s.surface_average.forEach((x, i) => expect(Math.abs(b.stations[k].surface_average[i]! - x!)).toBeLessThanOrEqual(0.05));
     });
     const k = 8;
-    const again = surfaceAverageStation({ positions: moved.positions, index: moved.index, points: edgeLine(0, f), closed: false, unit: 'mm', meanEdge: 0 }, k, b.stations[k].point!)!;
-    expect(again.angles).toEqual(b.stations[k].surface_average);
-    for (let i = 0; i < 3; i++) {
-      expect(again.faces![i].one.length).toBeGreaterThan(0);
-      expect(again.faces![i].other.length).toBeGreaterThan(0);
+    const input = { positions: moved.positions, index: moved.index, points: edgeLine(0, f), closed: false, unit: 'mm', meanEdge: meanEdge(moved) };
+    const normal = runSync(edgeSectionsSteps(input, 10))!.stations[k].normal;
+    let last = 0;
+    b.distances.forEach((d, i) => {
+      const again = surfaceAverageStation(input, normal, b.stations[k].point!, d!)!;
+      expect(again.angles[0]).toBeCloseTo(b.stations[k].surface_average[i]!, 6);
+      expect(again.faces![0].other.length).toBeGreaterThan(0);
       // the further, the more
-      if (i) expect(again.faces![i].one.length).toBeGreaterThan(again.faces![i - 1].one.length);
-    }
+      expect(again.faces![0].one.length).toBeGreaterThan(last);
+      last = again.faces![0].one.length;
+    });
   });
 
   it('the distances follow the unit', () => {
     const cm = mapped(wedge(60), (p) => [p[0] / 10, p[1] / 10, p[2] / 10]);
-    const r = run(cm, edgeLine(0, (p) => [p[0] / 10, p[1] / 10, p[2] / 10]), false, 'cm')!;
-    expect(r.distances.map((d) => Math.round(d * 100) / 100)).toEqual(EDGE_ANGLE_DISTANCES_MM.map((d) => d / 10));
+    const r = run(cm, edgeLine(0, (p) => [p[0] / 10, p[1] / 10, p[2] / 10]), false, 'cm', 10)!;
+    expect(r.distances.map((d) => Math.round(d! * 100) / 100)).toEqual([0.2, 0.5, 1]);
     for (const a of r.stations[8].surface_average) expect(Math.abs(a! - 60)).toBeLessThanOrEqual(0.05);
   });
 });

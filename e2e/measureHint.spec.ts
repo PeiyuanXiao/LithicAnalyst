@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { boxPly, boxPoint, t1Ply, type Vec3 } from './fixtures/meshes';
-import { annotate, drawEdge } from './flakeSetup';
-import { expect, fileMenu, loadMesh, nextFrames, openApp, openSection, state, test, viewFromTop } from './helpers';
+import { addFlakeDistances, annotate, drawEdge, epaAt } from './flakeSetup';
+import { addDistances, expect, fileMenu, loadMesh, nextFrames, openApp, openSection, state, test, viewFromTop } from './helpers';
 
 const SHOTS = 'test-results/23';
 
@@ -30,7 +30,8 @@ async function flakeInMeasureMode(page: Page): Promise<void> {
   await page.locator('#app-mode-measure').click();
   await expect.poll(() => page.evaluate(() => window.lithicanalyst.flake()?.measures?.platform_width_path ?? null)).not.toBeNull();
   await expect.poll(() => page.evaluate(() => window.lithicanalyst.flake()?.measures?.ipa ?? null)).not.toBeNull();
-  await expect.poll(() => page.evaluate(() => window.lithicanalyst.flake()?.measures?.epa_3pt_2mm ?? null)).not.toBeNull();
+  await addFlakeDistances(page);
+  await expect.poll(() => epaAt(page, 10)).not.toBeNull();
   await openSection(page, 'flake');
   // a three-quarter view, the panel out of the way
   if (await page.locator('#profile-panel').isVisible()) await page.locator('#profile-close').click();
@@ -119,8 +120,8 @@ test('in the dark theme too, and a change of theme while one is fixed', async ({
   expect((await hint(page)).drawn!.lines).toBe(6);
   await nextFrames(page, 3);
   await page.screenshot({ path: `${SHOTS}/hint-tech-length-dark.png` });
-  await hover(page, 'flake-epa_3pt_2mm');
-  await expect.poll(() => shown(page)).toBe('flake:epa_3pt_2mm');
+  await hover(page, 'flake-epa-three_points-10');
+  await expect.poll(() => shown(page)).toBe('epa:three_points|10');
   await nextFrames(page, 3);
   await page.screenshot({ path: `${SHOTS}/hint-epa-dark.png` });
 });
@@ -165,14 +166,14 @@ test('every measure of a flake draws its own; a pinned one goes with the mode an
   await expect.poll(() => shown(page)).toBe('flake:platform_area');
   expect((await hint(page)).drawn!.faces).toBe(1);
 
-  await hover(page, 'flake-epa_3pt_2mm');
-  await expect.poll(() => shown(page)).toBe('flake:epa_3pt_2mm');
+  await hover(page, 'flake-epa-three_points-10');
+  await expect.poll(() => shown(page)).toBe('epa:three_points|10');
   expect(await parts(page)).toEqual(expect.arrayContaining(['line:section', 'line:platform-line', 'line:to-q', 'arc:arc', 'dots:points']));
   await page.screenshot({ path: `${SHOTS}/hint-epa.png` });
 
   await page.locator('#epa-method-two_lines').click();
-  await hover(page, 'flake-epa_2ln_1mm');
-  await expect.poll(() => shown(page)).toBe('flake:epa_2ln_1mm');
+  await hover(page, 'flake-epa-two_lines-5');
+  await expect.poll(() => shown(page)).toBe('epa:two_lines|5');
   expect(await parts(page)).toEqual(expect.arrayContaining(['line:section', 'line:chord', 'arc:arc']));
 
   await hover(page, 'flake-ipa');
@@ -293,30 +294,31 @@ test('a generic specimen: the same three lines, and the same for the whole model
 
 test('the EPA by one method at a time, the bulb angle by both; the choice stays for the next time, as the edge angles\' does; both are exported', async ({ page, pageErrors }) => {
   await flakeInMeasureMode(page);
-  const table = page.locator('#flake-angle-table');
-  const cells = () => table.locator('td[id^="flake-epa_"]').evaluateAll((els) => els.map((e) => e.id));
+  const cells = () => page.locator('#flake-epa-table td').evaluateAll((els) => els.map((e) => e.id));
   await expect(page.locator('[id^="epa-method-"]')).toHaveText(['Three points', 'Two lines']);
   await expect(page.locator('#epa-method-three_points')).toHaveAttribute('aria-checked', 'true');
-  expect(await cells()).toEqual(['flake-epa_3pt_1mm', 'flake-epa_3pt_2mm', 'flake-epa_3pt_3mm']);
+  expect(await cells()).toEqual(['flake-epa-three_points-5', 'flake-epa-three_points-10', 'flake-epa-three_points-15']);
   // one fixed goes with its row
-  await page.locator('#flake-epa_3pt_2mm').click();
-  expect((await hint(page)).pinned).toBe('flake:epa_3pt_2mm');
+  await page.locator('#flake-epa-three_points-10').click();
+  expect((await hint(page)).pinned).toBe('epa:three_points|10');
   await page.locator('#epa-method-two_lines').click();
-  expect(await cells()).toEqual(['flake-epa_2ln_1mm', 'flake-epa_2ln_2mm', 'flake-epa_2ln_3mm']);
+  expect(await cells()).toEqual(['flake-epa-two_lines-5', 'flake-epa-two_lines-10', 'flake-epa-two_lines-15']);
   expect((await hint(page)).pinned).toBeNull();
   await expect(page.locator('#epa-method-two_lines')).toBeFocused();
-  const m = await page.evaluate(() => window.lithicanalyst.flake()!.measures!);
-  await expect(page.locator('#flake-epa_2ln_2mm')).toHaveText(m.epa_2ln_2mm!.toFixed(1));
+  const two = (await page.evaluate(() => window.lithicanalyst.flakeAngles()!.epa.two_lines[1]))!.toFixed(1);
+  await expect(page.locator('#flake-epa-two_lines-10')).toHaveText(two);
   // the others are there whichever is chosen
-  for (const k of ['bulb_angle_3pt_1mm', 'bulb_angle_2ln_1mm', 'ipa', 'psia']) await expect(page.locator(`#flake-${k}`)).toBeVisible();
+  for (const k of ['bulb-three_points-5', 'bulb-two_lines-5', 'ipa', 'psia']) await expect(page.locator(`#flake-${k}`)).toBeVisible();
   await page.locator('#sec-flake').screenshot({ path: 'test-results/34g/epa-card.png' });
-  const [head] = (await page.evaluate(() => window.lithicanalyst.exportFlakesCsvText())).trim().split('\n');
-  for (const c of ['epa_3pt_1mm', 'epa_3pt_2mm', 'epa_3pt_3mm', 'epa_2ln_1mm', 'epa_2ln_2mm', 'epa_2ln_3mm']) expect(head.split(',')).toContain(c);
+  const out = (await page.evaluate(() => window.lithicanalyst.exportFlakeAnglesCsvText())).trim().split('\n').map((l) => l.split(','));
+  expect(out[0]).toEqual(['specimen_id', 'angle', 'method', 'distance_pct', 'distance', 'angle_deg']);
+  expect(out.slice(1).map((r) => r.slice(1, 4).join(' '))).toEqual([5, 10, 15].flatMap((d) => [`epa three_points ${d}`, `epa two_lines ${d}`]).concat(['bulb three_points 5', 'bulb two_lines 5']));
 
   // the edge angles' buttons apart from these
   const edge = (await state(page)).curves.find((c) => c.attributes.type === 'edge')!.id;
   await page.evaluate((id) => window.lithicanalyst.selectForTest(id), edge);
   await openSection(page, 'edge-angle');
+  await addDistances(page, 'edge', [10]);
   await expect(page.locator('#edge-method-three_points')).toHaveAttribute('aria-checked', 'true');
   await page.locator('#edge-method-surface_average').click();
   await expect(page.locator('#epa-method-two_lines')).toHaveAttribute('aria-checked', 'true');
@@ -328,9 +330,9 @@ test('the EPA by one method at a time, the bulb angle by both; the choice stays 
   await page.getByRole('dialog').getByRole('button', { name: 'Restore', exact: true }).click();
   await expect.poll(async () => (await state(page)).curves.length).toBe(2);
   await page.evaluate((id) => window.lithicanalyst.selectForTest(id), edge);
-  await expect(page.locator('#flake-epa_2ln_2mm')).toHaveText(m.epa_2ln_2mm!.toFixed(1));
+  await expect(page.locator('#flake-epa-two_lines-10')).toHaveText(two);
   await expect(page.locator('#epa-method-two_lines')).toHaveAttribute('aria-checked', 'true');
-  expect(await cells()).toEqual(['flake-epa_2ln_1mm', 'flake-epa_2ln_2mm', 'flake-epa_2ln_3mm']);
+  expect(await cells()).toEqual(['flake-epa-two_lines-5', 'flake-epa-two_lines-10', 'flake-epa-two_lines-15']);
   await expect(page.locator('#edge-method-surface_average')).toHaveAttribute('aria-checked', 'true');
   expect(pageErrors).toEqual([]);
 });

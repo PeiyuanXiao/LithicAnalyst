@@ -1,7 +1,7 @@
 import { inflateSync } from 'node:zlib';
 import type { Page } from '@playwright/test';
 import { boxPly, boxPoint, t1Ply } from './fixtures/meshes';
-import { annotate } from './flakeSetup';
+import { addFlakeDistances, epaAt, annotate } from './flakeSetup';
 import { dragArrow, enterModule, expect, fileMenu, loadMesh, nextFrames, openApp, openStart, state, test, toScreen, viewFromTop } from './helpers';
 
 const SHOTS = 'test-results/25';
@@ -150,7 +150,8 @@ test('a flake: the measures in groups; platform width and depth 2 × 2, EPA 2 ×
   await page.locator('#app-mode-annotate').click();
   await annotate(page);
   await page.locator('#app-mode-measure').click();
-  await expect.poll(() => page.evaluate(() => window.lithicanalyst.flake()?.measures?.epa_3pt_2mm ?? null)).not.toBeNull();
+  await addFlakeDistances(page);
+  await expect.poll(() => epaAt(page, 10)).not.toBeNull();
   if (await page.locator('#profile-panel').isVisible()) await page.locator('#profile-close').click();
 
   // the groups, their titles in the interface's face (the tables' heads in the data face)
@@ -165,29 +166,31 @@ test('a flake: the measures in groups; platform width and depth 2 × 2, EPA 2 ×
   for (const r of await pw.locator('tbody tr').all()) await expect(r.locator('td')).toHaveCount(2);
   await expect(pw.locator('thead th')).toHaveText(['mm', 'Chord', 'Along surface']);
   await expect(pw.locator('tbody th')).toHaveText(['Width', 'Depth']);
-  const epa = page.locator('#flake-angle-table');
-  // the EPA by the method shown, and the bulb angle by both
-  await expect(epa.locator('tbody tr')).toHaveCount(3);
-  for (const r of await epa.locator('tbody tr').all()) await expect(r.locator('td')).toHaveCount(3);
-  await expect(epa.locator('thead th')).toHaveText(['', '1 mm', '2 mm', '3 mm']);
+  const epa = page.locator('#flake-epa-table');
+  // the EPA by the method shown, at each of its distances; the bulb angle by both, at its own
+  await expect(epa.locator('tbody tr')).toHaveCount(1);
+  await expect(epa.locator('tbody td')).toHaveCount(3);
+  await expect(epa.locator('thead th')).toHaveText(['', '5 %', '10 %', '15 %']);
+  await expect(page.locator('#flake-bulb-table tbody tr')).toHaveCount(2);
+  await expect(page.locator('#flake-bulb-table tbody td')).toHaveCount(2);
   // the unit is in the head, not in the cells; the numbers right-aligned in the data face
   expect(await epa.locator('td').first().textContent()).not.toContain('°');
   expect(await epa.locator('td').first().evaluate((e) => getComputedStyle(e).textAlign)).toBe('right');
   // the same values as the measures, in the same places
-  const m = await page.evaluate(() => window.lithicanalyst.flake()!.measures!);
-  await expect(page.locator('#flake-epa_3pt_3mm')).toHaveText(m.epa_3pt_3mm!.toFixed(1));
+  const m = await page.evaluate(() => window.lithicanalyst.flakeAngles()!.epa);
+  await expect(page.locator('#flake-epa-three_points-15')).toHaveText(m.three_points[2]!.toFixed(1));
 
   // the pointer on a cell of EPA: that EPA's drawing (as in 23.2)
-  await page.locator('#flake-epa_3pt_2mm').hover();
-  await expect.poll(() => page.evaluate(() => window.lithicanalyst.measureHint().key)).toBe('flake:epa_3pt_2mm');
+  await page.locator('#flake-epa-three_points-10').hover();
+  await expect.poll(() => page.evaluate(() => window.lithicanalyst.measureHint().key)).toBe('epa:three_points|10');
   const parts = (await page.evaluate(() => window.lithicanalyst.measureHint())).prims.map((p) => `${p.kind}:${p.part}`);
   expect(parts).toEqual(expect.arrayContaining(['line:section', 'line:platform-line', 'line:to-q', 'arc:arc', 'dots:points']));
-  await expect(page.locator('#flake-epa_3pt_2mm')).toHaveClass(/is-hinted/);
+  await expect(page.locator('#flake-epa-three_points-10')).toHaveClass(/is-hinted/);
   // another cell, another drawing
   await page.locator('#epa-method-two_lines').click();
-  await expect(page.locator('#flake-epa_2ln_3mm')).toHaveText(m.epa_2ln_3mm!.toFixed(1));
-  await page.locator('#flake-epa_2ln_1mm').hover();
-  await expect.poll(() => page.evaluate(() => window.lithicanalyst.measureHint().key)).toBe('flake:epa_2ln_1mm');
+  await expect(page.locator('#flake-epa-two_lines-15')).toHaveText(m.two_lines[2]!.toFixed(1));
+  await page.locator('#flake-epa-two_lines-5').hover();
+  await expect.poll(() => page.evaluate(() => window.lithicanalyst.measureHint().key)).toBe('epa:two_lines|5');
   // the keyboard: a cell takes the focus and shows its own
   await page.locator('#flake-platform_depth_path').focus();
   await page.keyboard.press('Shift+Tab');
@@ -430,7 +433,8 @@ test.describe('with motion', () => {
     await loadMesh(page, t1Ply());
     await annotate(page);
     await page.locator('#app-mode-measure').click();
-    await expect.poll(() => page.evaluate(() => window.lithicanalyst.flake()?.measures?.epa_3pt_2mm ?? null)).not.toBeNull();
+    await addFlakeDistances(page);
+    await expect.poll(() => epaAt(page, 10)).not.toBeNull();
     // (the platform's values come after the EPA, and flash if the list is in sight by then: they are in before looking)
     const idle = () => page.evaluate(() => window.lithicanalyst.idle());
     await expect.poll(idle).toBe(true);
@@ -453,14 +457,14 @@ test.describe('with motion', () => {
     await page.locator('#specimen-more').click();
     await page.locator('#specimen-unit').selectOption('');
     await page.keyboard.press('Escape');
-    await expect(page.locator('#flake-epa_3pt_2mm')).toHaveText('—');
-    await expect.poll(flashed).toContain('flake-epa_3pt_2mm');
+    await expect(page.locator('#flake-epa-three_points-10')).toHaveText('—');
+    await expect.poll(flashed).toContain('flake-epa-three_points-10');
     // the values that did not change stay still, once all that the unit changes is computed
     await expect.poll(idle).toBe(true);
     expect(await flashed()).not.toContain('flake-tech_length');
     await page.evaluate(() => (window as unknown as { flashed: Set<string> }).flashed.clear());
     await page.keyboard.press('Control+z');
-    await expect(page.locator('#flake-epa_3pt_2mm')).not.toHaveText('—');
+    await expect(page.locator('#flake-epa-three_points-10')).not.toHaveText('—');
     await expect.poll(idle).toBe(true);
     expect(await flashed()).toEqual([]);
   });
@@ -559,7 +563,8 @@ test('screenshots: the five modes in both themes, the shortcuts, the profile pan
   await openApp(page, 'flake');
   await loadMesh(page, t1Ply());
   await annotate(page);
-  await expect.poll(() => page.evaluate(() => window.lithicanalyst.flake()?.measures?.epa_3pt_2mm ?? null)).not.toBeNull();
+  await addFlakeDistances(page);
+  await expect.poll(() => epaAt(page, 10)).not.toBeNull();
   await page.evaluate(() => window.lithicanalyst.view([-0.62, -0.42, 0.66], [0, 0.7, 0.7]));
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);

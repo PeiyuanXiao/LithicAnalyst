@@ -7,8 +7,8 @@ import type { GmResult } from '../compute/gm';
 import { gmConfigSummary, gmInUse } from '../compute/gmTemplate';
 import type { RetouchAngleResult } from '../compute/retouchAngle';
 import type { RetouchIndices } from '../compute/retouchIndex';
-import { SHARP_EDGE_PARAMETERS, sharpOfCurve, type SharpSegment } from '../compute/sharpEdge';
-import { FLAKE_PARAMETERS, type FlakeGeometry, type FlakeMeasures, type FlakeResult } from '../compute/flake';
+import { SHARP_EDGE_PARAMETERS, sharpOfCurve, sharpRuleLack, type SharpSegment } from '../compute/sharpEdge';
+import { FLAKE_PARAMETERS, type FlakeAngles, type FlakeGeometry, type FlakeMeasures, type FlakeResult } from '../compute/flake';
 import { WORKING_EDGE_PARAMETERS, type WorkingEdgeRow, type WorkingEdgesDerived } from '../compute/workingEdge';
 import { MEASURED_LINE_PARAMETERS, measuredLine } from '../compute/measuredLine';
 import { computePlane, type PlaneResult } from '../compute/planes';
@@ -33,6 +33,8 @@ export interface AutoMeasurements {
   surfaceArea: number;
   /** Null when the mesh is not closed (no hole filling). */
   volume: number | null;
+  /** The specimen's size S, the cube root of its volume: what the angles' distances are percentages of. Null when the mesh is not closed. */
+  sizeS: number | null;
   closed: boolean;
 }
 
@@ -52,6 +54,8 @@ export interface FlakeDerived {
   frameSource: string;
   measures: FlakeMeasures;
   geometry: FlakeGeometry;
+  /** The exterior platform angle and the bulb angle at their distances, with the points they were taken at (none without a distance). */
+  angles: FlakeAngles | null;
   /** IPA's band as fitted: technological Y from and to (coordinate units), the area fitted, whether it started at the fallback, the triangles trimmed; null: none was fitted. */
   ipaBand: IpaBand | null;
   /** The BSA's reference plane as fitted: its reach round P and the surface's robust deviation from it (coordinate units); null: none. */
@@ -122,6 +126,8 @@ export interface MeshResults {
   box?: ConfigBox | null;
   /** A flake's measurements. */
   flake?: FlakeResult | null;
+  /** Its EPA and bulb angle. */
+  flakeAngles?: FlakeAngles | null;
   /** Each region plane's fit to its regions, by plane id. */
   regionFits?: ReadonlyMap<string, { centroid: Vec3; normal: Vec3; count: number }> | null;
   /** The curves' edge angles. */
@@ -139,11 +145,14 @@ export interface MeshResults {
 /** Where the specimen frame came from, for flakes.csv. */
 export const frameSource = (state: Pick<ProjectState, 'specimen'>): string => state.specimen.frame?.source ?? 'principal';
 
-/** The sharp stretches of these curves under the project's rule; null without a threshold, or without edge angles. */
+/** A curve's edge angles as they are stored: without the points they were taken at. */
+const storedEdgeAngles = (r: EdgeAngleCurve): EdgeAngleCurve => ({ ...r, stations: r.stations.map(({ at: _at, ...s }) => s) });
+
+/** The sharp stretches of these curves under the project's rule; null without a threshold, without its distance among the edge angles', or without edge angles. */
 function sharpDerived(state: Readonly<ProjectState>, curves: readonly EdgeAngleCurve[]): DerivedResults['sharpEdge'] {
   const rule = state.sharpEdge;
   // (a flake's: a core's edge angles have none)
-  if (rule.threshold === null || !curves.length || !hasWorkingEdges(state.specimen.type)) return null;
+  if (sharpRuleLack(rule, state.sampling.edge.values) || !curves.length || !hasWorkingEdges(state.specimen.type)) return null;
   return {
     rule: { ...rule },
     parameters: SHARP_EDGE_PARAMETERS,
@@ -184,8 +193,8 @@ export function computeDerived(state: Readonly<ProjectState>, mesh: MeshResults 
     relations: relationResults(state),
     landmarks: landmarkTable(state),
     configuration: state.specimen.type === 'core' ? coreConfiguration(state, mesh?.box ?? null, biconeVolumes(state, mesh?.symmetry)) : null,
-    flake: state.specimen.type === 'flake' && mesh?.flake ? { parameters: FLAKE_PARAMETERS, frameSource: frameSource(state), measures: mesh.flake.measures, geometry: mesh.flake.geometry, ipaBand: mesh.flake.ipaBand, bsaReference: mesh.flake.bsaReference } : null,
-    edgeAngles: mesh?.edgeAngles?.length ? { parameters: EDGE_ANGLE_PARAMETERS, curves: [...mesh.edgeAngles] } : null,
+    flake: state.specimen.type === 'flake' && mesh?.flake ? { parameters: FLAKE_PARAMETERS, frameSource: frameSource(state), measures: mesh.flake.measures, geometry: mesh.flake.geometry, angles: mesh.flakeAngles ?? null, ipaBand: mesh.flake.ipaBand, bsaReference: mesh.flake.bsaReference } : null,
+    edgeAngles: mesh?.edgeAngles?.length ? { parameters: EDGE_ANGLE_PARAMETERS, curves: mesh.edgeAngles.map(storedEdgeAngles) } : null,
     retouchAngles: mesh?.retouchAngles?.length ? { curves: [...mesh.retouchAngles] } : null,
     ...(state.specimen.type === 'flake' && mesh?.retouchIndices ? { retouchIndices: mesh.retouchIndices } : {}),
     sharpEdge: sharpDerived(state, mesh?.edgeAngles ?? []),

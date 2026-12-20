@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { convexHull } from '../src/compute/convexHull';
 import { POP_MESH_WARN_MM } from '../src/compute/bulb';
-import { ALL_FLAKE_MEASURES, distanceToFaces, emptyFlakeMeasures, FLAKE_PARAMETERS, flakeMeasures, PLATFORM_REACH_EDGES, platformReach, FLAKE_MEASURES, meshSparseNearP, morphDimensions, morphTechAngle, type FlakeMeasure, type FlakeMeasures, type FlakeResult } from '../src/compute/flake';
+import { ALL_FLAKE_MEASURES, distanceToFaces, FLAKE_PARAMETERS, flakeMeasures, PLATFORM_REACH_EDGES, platformReach, FLAKE_MEASURES, meshSparseNearP, morphDimensions, morphTechAngle, type FlakeMeasures, type FlakeResult } from '../src/compute/flake';
 import { buildEdges } from '../src/compute/meshGeometry';
 import { crossSectionAt, lineNear, sectionByPlane } from '../src/compute/meshSection';
 import { regionPlane } from '../src/compute/planes';
@@ -12,11 +12,13 @@ import { techAngleDeg, technologicalFrame, MIN_AXIS_EDGES } from '../src/compute
 import { frameAxes, frameMatrix, type FrameAxes } from '../src/core/frame';
 import type { Vec3 } from '../src/core/types';
 import { symmetricEigen3 } from '../src/compute/linalg';
+import { namedAngles, type AngleName } from './proximal';
 import { box, cylinderPatch, ellipsoid, facesFacing, flakeT1, flakeT2, flakeT6, mapped, rigid, T1, T6, t6Dorsal, t6Ventral, t6Zv, type Mesh } from './meshes';
 
 const deg = (r: number) => (r * 180) / Math.PI;
 const IPA = 180 - deg(Math.atan(10 / 2));
 const EPA = deg(Math.acos((2 * 62 + 10 * 10) / (Math.hypot(2, 10) * Math.hypot(62, 10))));
+const EPA_NAMES = ['epa_3pt_1mm', 'epa_3pt_2mm', 'epa_3pt_3mm', 'epa_2ln_1mm', 'epa_2ln_2mm', 'epa_2ln_3mm'] as const;
 const closeTo = (v: number | null, want: number, tol: number) => {
   expect(v).not.toBeNull();
   expect(Math.abs(v! - want)).toBeLessThanOrEqual(tol);
@@ -60,15 +62,15 @@ function ventralOf(m: Mesh, f: (p: Vec3) => Vec3 = (p) => p): Uint32Array {
   return facesFacing(m, [b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
 }
 
-function measure(m: Mesh, opts: { f?: (p: Vec3) => Vec3; unit?: string; platform?: boolean; ends?: boolean } = {}): FlakeMeasures {
+function measure(m: Mesh, opts: { f?: (p: Vec3) => Vec3; unit?: string; platform?: boolean; ends?: boolean } = {}): FlakeMeasures & Record<AngleName, number | null> {
   const f = opts.f ?? ((p: Vec3) => p);
   const edge = meanEdge(m);
   const P = f(T1.P), A = f(T1.A);
   const fr = technologicalFrame({ positions: m.positions, index: m.index, meanEdge: edge }, P, A);
   expect(fr.ok).toBe(true);
-  if (!fr.ok) return emptyFlakeMeasures();
+  if (!fr.ok) throw new Error('no frame');
   const plat = opts.platform === false ? null : platformOf(m, f);
-  return flakeMeasures({
+  const r = flakeMeasures({
     positions: m.positions,
     index: m.index,
     matrix: fr.matrix,
@@ -80,7 +82,8 @@ function measure(m: Mesh, opts: { f?: (p: Vec3) => Vec3; unit?: string; platform
     meanEdge: edge,
     morph: morphDimensions(m.positions),
     ventralFaces: ventralOf(m, f),
-  }).measures;
+  });
+  return { ...r.measures, ...namedAngles(r, opts.unit ?? 'mm').values };
 }
 
 const T1_TURN = rigid([1, 2, -0.5], 73, [120, -40, 15]);
@@ -258,12 +261,12 @@ describe('the platform (T1)', () => {
     closeTo(r.platform_depth_chord, Math.sqrt(104), 0.05);
     closeTo(r.platform_depth_path, Math.sqrt(104), 0.1);
     closeTo(r.platform_area, 30 * Math.sqrt(104), 1.5);
-    for (const k of ['epa_3pt_1mm', 'epa_3pt_2mm', 'epa_3pt_3mm', 'epa_2ln_1mm', 'epa_2ln_2mm', 'epa_2ln_3mm'] as const) closeTo(r[k], EPA, 0.5);
+    for (const k of EPA_NAMES) closeTo(r[k], EPA, 0.5);
     closeTo(r.ipa, IPA, 0.5);
   });
   it('without a stated unit there is no EPA and no IPA, and the rest is measured', () => {
     const r = measure(m, { unit: '' });
-    for (const k of ['epa_3pt_1mm', 'epa_3pt_2mm', 'epa_3pt_3mm', 'epa_2ln_1mm', 'epa_2ln_2mm', 'epa_2ln_3mm'] as const) expect(r[k]).toBeNull();
+    for (const k of EPA_NAMES) expect(r[k]).toBeNull();
     expect(r.ipa).toBeNull();
     closeTo(r.platform_width_chord, 30, 0.15);
     closeTo(r.platform_depth_chord, Math.sqrt(104), 0.05);
@@ -277,7 +280,8 @@ describe('the platform (T1)', () => {
   });
   it('without a platform region every platform measure is empty; the dimensions stay', () => {
     const r = measure(m, { platform: false });
-    for (const k of FLAKE_MEASURES.filter((x) => x.startsWith('platform') || x.startsWith('epa') || x === 'ipa')) expect(r[k]).toBeNull();
+    for (const k of FLAKE_MEASURES.filter((x) => x.startsWith('platform') || x === 'ipa')) expect(r[k]).toBeNull();
+    for (const k of EPA_NAMES) expect(r[k]).toBeNull();
     closeTo(r.tech_length, 60, 0.3);
   });
   it('with fewer than two ends the width is empty', () => {
@@ -515,8 +519,9 @@ describe('T6, a flake of realistic shape', () => {
       }
     };
     const line = sub3(E, P);
-    closeTo(r.bulb_angle_3pt_1mm, angle(line, sub3(profile(1), P)), 1);
-    closeTo(r.bulb_angle_2ln_1mm, angle(line, sub3(profile(1.25), profile(0.75))), 1);
+    const bulb = namedAngles(result).values;
+    closeTo(bulb.bulb_3pt_1mm, angle(line, sub3(profile(1), P)), 1);
+    closeTo(bulb.bulb_2ln_1mm, angle(line, sub3(profile(1.25), profile(0.75))), 1);
     // the BSA's plane, fitted again here from the surface sampled densely within 10 mm of P, by the same rule (each sample by its area):
     // T6's bump is broad (about 13 mm across), so it fills most of that disc, the noise comes out large and the top is under 3 of it: no bulb
     const near: Vec3[] = [], w: number[] = [];
@@ -579,7 +584,7 @@ describe('T6, a flake of realistic shape', () => {
     const within = (v: number | null, want: number) => closeTo(v, want, 0.01 * want);
     within(r.platform_depth_chord, 7.04);
     within(r.platform_width_chord, 22.0);
-    for (const [key, want] of [['epa_3pt_1mm', 59.83], ['epa_3pt_2mm', 59.59], ['epa_3pt_3mm', 59.98], ['epa_2ln_1mm', 59.32], ['epa_2ln_2mm', 59.73], ['epa_2ln_3mm', 62.23]] as Array<[FlakeMeasure, number]>) closeTo(r[key], want, 1);
+    for (const [key, want] of [['epa_3pt_1mm', 59.83], ['epa_3pt_2mm', 59.59], ['epa_3pt_3mm', 59.98], ['epa_2ln_1mm', 59.32], ['epa_2ln_2mm', 59.73], ['epa_2ln_3mm', 62.23]] as Array<[AngleName, number]>) closeTo(namedAngles(result).values[key], want, 1);
     // IPA (32a): no bulb near P, so the band starts at 0.25 of the length; the angle as T6's own surface gives it (it was 106.46° by the section's line)
     expect(result.reasons.bsa).toBe('no_bulb');
     expect(result.ipaBand!.fallback).toBe(true);
@@ -589,7 +594,7 @@ describe('T6, a flake of realistic shape', () => {
   it('T1 measures the same as before', () => {
     const r = measure(flakeT1());
     closeTo(r.ipa, IPA, 0.5);
-    for (const k of ['epa_3pt_1mm', 'epa_3pt_2mm', 'epa_3pt_3mm', 'epa_2ln_1mm', 'epa_2ln_2mm', 'epa_2ln_3mm'] as const) closeTo(r[k], EPA, 0.5);
+    for (const k of EPA_NAMES) closeTo(r[k], EPA, 0.5);
     closeTo(r.platform_depth_chord, Math.sqrt(104), 0.01);
     closeTo(r.platform_width_chord, 30, 0.01);
     expect(FLAKE_PARAMETERS).toMatchObject({ MIN_FIT_POINTS: 2, PLATFORM_REACH_MM: 1, PLATFORM_REACH_EDGES: 5 });
@@ -597,8 +602,9 @@ describe('T6, a flake of realistic shape', () => {
 });
 
 describe('why a measure is empty', () => {
-  const EPA_KEYS = ['epa_3pt_1mm', 'epa_3pt_2mm', 'epa_3pt_3mm', 'epa_2ln_1mm', 'epa_2ln_2mm', 'epa_2ln_3mm'] as const;
-  const PLATFORM_KEYS = ['platform_width_chord', 'platform_width_path', 'platform_depth_chord', 'platform_depth_path', 'platform_area', ...EPA_KEYS, 'ipa'] as const;
+  const PLATFORM_KEYS = ['platform_width_chord', 'platform_width_path', 'platform_depth_chord', 'platform_depth_path', 'platform_area', 'ipa'] as const;
+  /** Of the platform's measures and the EPAs, the reasons. */
+  const reasonsOf = (r: FlakeResult, unit = 'mm') => ({ ...r.reasons, ...namedAngles(r, unit).reasons });
 
   function run(opts: { P?: Vec3 | null; unit?: string; platform?: boolean; ends?: Vec3[]; matrix?: 'none' } = {}): FlakeResult {
     const m = flakeT1();
@@ -626,12 +632,13 @@ describe('why a measure is empty', () => {
     // (T1's ventral face is flat: it has no bulb; the bulb's measures are T8's, in tests/bulb.test.ts)
     expect(r.reasons).toEqual({ bsa: 'no_bulb', vi_0_5mm: 'no_bulb', vi_1_0mm: 'no_bulb', vi_1_5mm: 'no_bulb' });
     for (const k of FLAKE_MEASURES) expect(r.measures[k]).not.toBeNull();
-    for (const k of ['psia', 'bulb_angle_3pt_1mm', 'bulb_angle_2ln_1mm', 'pop_mesh_edge'] as const) expect(r.measures[k]).not.toBeNull();
+    for (const k of ['psia', 'pop_mesh_edge'] as const) expect(r.measures[k]).not.toBeNull();
+    expect(namedAngles(r).reasons).toEqual({});
   });
 
   it('no stated unit: the EPAs and the IPA (34d), and no ventral reference plane', () => {
     const r = run({ unit: '' });
-    for (const k of EPA_KEYS) expect(r.reasons[k]).toBe('no_unit');
+    for (const k of EPA_NAMES) expect(reasonsOf(r, '')[k]).toBe('no_unit');
     expect(r.measures.ipa).toBeNull();
     expect(r.reasons.ipa).toBe('no_unit');
     expect(r.ipaBand).toBeNull();
@@ -650,7 +657,7 @@ describe('why a measure is empty', () => {
 
   it('no platform outline: everything of the platform', () => {
     const r = run({ platform: false });
-    for (const k of PLATFORM_KEYS) expect(r.reasons[k]).toBe('no_platform');
+    for (const k of [...PLATFORM_KEYS, ...EPA_NAMES]) expect(reasonsOf(r)[k]).toBe('no_platform');
   });
 
   it('one platform end: the widths, not the depth', () => {
@@ -663,7 +670,7 @@ describe('why a measure is empty', () => {
 
   it('the axis starts on the ventral face, away from the platform: nothing taken on the section (pop_off_platform); the area and width stand', () => {
     const r = run({ P: [0, 5, 0] });
-    for (const k of PLATFORM_KEYS.filter((x) => !['platform_area', 'platform_width_chord', 'platform_width_path'].includes(x))) expect(r.reasons[k], k).toBe('pop_off_platform');
+    for (const k of [...PLATFORM_KEYS, ...EPA_NAMES].filter((x) => !['platform_area', 'platform_width_chord', 'platform_width_path'].includes(x))) expect(reasonsOf(r)[k], k).toBe('pop_off_platform');
     for (const k of ['platform_area', 'platform_width_chord', 'platform_width_path'] as const) expect(r.measures[k], k).not.toBeNull();
   });
 
@@ -703,7 +710,7 @@ describe('why a measure is empty', () => {
   it('no axis: the technological dimensions, not the morphological ones', () => {
     const r = run({ P: null });
     for (const k of ['tech_length', 'tech_width', 'tech_thickness', 'morph_tech_angle_deg'] as const) expect(r.reasons[k]).toBe('no_axis');
-    for (const k of PLATFORM_KEYS) expect(r.reasons[k]).toBe('no_axis');
+    for (const k of [...PLATFORM_KEYS, ...EPA_NAMES]) expect(reasonsOf(r)[k]).toBe('no_axis');
     for (const k of ['morph_length', 'morph_width', 'morph_thickness'] as const) expect(r.measures[k]).not.toBeNull();
   });
 
@@ -723,7 +730,7 @@ describe('why a measure is empty', () => {
     if (!fr.ok) return;
     const plat = platformOf(m, scale);
     const r = flakeMeasures({ positions: m.positions, index: m.index, matrix: fr.matrix, P: scale(T1.P), ends: T1.ends.map(scale), platformFaces: plat.faces, platformArea: plat.area, unit: 'mm', meanEdge: edge, morph: null });
-    expect(r.reasons.epa_3pt_3mm).toBe('section_ends');
+    expect(namedAngles(r).reasons.epa_3pt_3mm).toBe('section_ends');
     expect(r.reasons.morph_length).toBe('no_hull');
   });
 

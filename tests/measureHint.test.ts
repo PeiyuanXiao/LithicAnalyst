@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { EPA_DISTANCES_MM, flakeMeasures, FLAKE_MEASURES, morphDimensions, type FlakeMeasure, type FlakeResult } from '../src/compute/flake';
-import { arcAngle, dimensionsHint, flakeHint, HINT_LOOK, hintLook, noduleHint, sharpHint, stationsHint, symmetryHint, wholeModelHint, type HintArc, type HintDots, type HintFaces, type HintLine, type HintPrim, type MeasureHint } from '../src/compute/measureHint';
+import { EPA_METHODS, flakeMeasures, FLAKE_MEASURES, morphDimensions, type FlakeMeasure, type FlakeResult } from '../src/compute/flake';
+import { arcAngle, dimensionsHint, flakeAngleHint, flakeHint, HINT_LOOK, hintLook, noduleHint, sharpHint, stationsHint, symmetryHint, wholeModelHint, type HintArc, type HintDots, type HintFaces, type HintLine, type HintPrim, type MeasureHint } from '../src/compute/measureHint';
 import { buildEdges, surfaceArea, signedVolume } from '../src/compute/meshGeometry';
 import { autoMeasurements, surfaceMeasures } from '../src/compute/measure';
 import { splitByLoopSteps, splitByPlaneSteps, type SplitParts } from '../src/compute/split';
 import { runSync } from '../src/compute/steps';
 import { technologicalFrame } from '../src/compute/technologicalFrame';
 import type { Vec3 } from '../src/core/types';
+import { anglesAtMm } from './proximal';
 import { box, facesFacing, flakeT1, mapped, rigid, sphere, T1, type Mesh } from './meshes';
 
 const TOLERANCE = 1e-9;
@@ -173,18 +174,18 @@ describe('what the hints draw comes back to the numbers', () => {
 
   it('EPA, each distance and method: the section, P and Q, the lines or the chord, the arc', () => {
     const p = r.construction.profile!;
-    EPA_DISTANCES_MM.forEach((d, i) => {
-      for (const method of ['3pt', '2ln'] as const) {
-        const key = `epa_${method}_${d}mm` as FlakeMeasure;
-        const h = hint(key);
-        close(arcAngle(arcOf(h))!, v[key]!);
+    const angles = anglesAtMm(r), { epa } = angles;
+    epa.pcts.forEach((_, i) => {
+      for (const method of EPA_METHODS) {
+        const h = flakeAngleHint('epa', method, i, angles, p)!;
+        close(arcAngle(arcOf(h))!, epa[method][i]!);
         expect(arcOf(h).at).toEqual(p.E);
         expect(line(h, 'section').points).toBe(p.section);
         expect(line(h, 'platform-line').points).toBe(p.platformLine);
-        expect(dots(h, 'points')).toEqual([p.P, p.E, p.q[i]]);
-        if (method === '3pt') expect(line(h, 'to-q').points).toEqual([p.E, p.q[i]]);
+        expect(dots(h, 'points')).toEqual([p.P, p.E, epa.at[i]]);
+        if (method === 'three_points') expect(line(h, 'to-q').points).toEqual([p.E, epa.at[i]]);
         else {
-          expect(line(h, 'chord').points).toBe(p.chords[i]);
+          expect(line(h, 'chord').points).toBe(epa.chords[i]);
           close(lengthOf(line(h, 'chord')), 0.5);
         }
         expect(dots(h, 'other-distances')).toHaveLength(2);
@@ -218,7 +219,7 @@ describe('what the hints draw comes back to the numbers', () => {
     expect(best).toBeLessThan(1e-4);
     expect(size(offset)).toBeGreaterThan(0);
     // the depth from S, where the section's platform stretch starts: the bulb angle's vertex too
-    close(size(sub(r.construction.depth!.S, r.construction.profile!.bulbAt)), 0);
+    close(size(sub(r.construction.depth!.S, r.walks!.bulb[0])), 0);
   });
 
   it('an empty value draws nothing', () => {
@@ -230,12 +231,13 @@ describe('what the hints draw comes back to the numbers', () => {
     const noPlatform = flakeMeasures({ positions: flakeT1().positions, index: flakeT1().index, matrix: fr.matrix, P: T1.P, ends: [], platformFaces: null, platformArea: null, unit: 'mm', meanEdge: 1, morph: null });
     expect(flakeHint('tech_length', noPlatform, 'mm')).not.toBeNull();
     expect(flakeHint('morph_length', noPlatform, 'mm')).toBeNull();
-    for (const k of ['platform_area', 'platform_width_chord', 'epa_3pt_1mm', 'ipa'] as const) expect(flakeHint(k, noPlatform, 'mm')).toBeNull();
+    for (const k of ['platform_area', 'platform_width_chord', 'ipa'] as const) expect(flakeHint(k, noPlatform, 'mm')).toBeNull();
+    expect(flakeAngleHint('epa', 'three_points', 0, anglesAtMm(noPlatform), noPlatform.construction.profile)).toBeNull();
     // no unit: no EPA, the rest stands
     const f = rigid([0, 0, 1], 0, [0, 0, 0]);
     const plat = platformOf(flakeT1(), f);
     const noUnit = flakeMeasures({ positions: flakeT1().positions, index: flakeT1().index, matrix: fr.matrix, P: T1.P, ends: T1.ends, platformFaces: plat.faces, platformArea: plat.area, unit: '', meanEdge: meanEdge(flakeT1()), morph: null });
-    expect(flakeHint('epa_3pt_2mm', noUnit, '')).toBeNull();
+    expect(flakeAngleHint('epa', 'three_points', 1, anglesAtMm(noUnit, ''), noUnit.construction.profile)).toBeNull();
     expect(flakeHint('platform_depth_chord', noUnit, '')).not.toBeNull();
     expect(line(flakeHint('platform_depth_chord', noUnit, '')!, 'chord').label).not.toMatch(/mm/);
   });

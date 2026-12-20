@@ -8,7 +8,7 @@ import type { FigureLayout, FigureSettings } from '../render/figure';
 import type { RegionResult, RegionTotals } from '../compute/regions';
 import type { AutoMeasurements } from '../core/derived';
 import type { ProjectStore } from '../core/store';
-import type { Measurement, Vec3 } from '../core/types';
+import type { Measurement, SamplingKind, Vec3 } from '../core/types';
 import type { ArrowDisplay } from '../render/arrowLayer';
 import type { LightSettings } from '../render/lighting';
 import type { ShadingMode } from '../render/meshView';
@@ -56,9 +56,21 @@ export interface DisplaySettings {
   excelBom: boolean;
   /** The axes in the view's lower left. */
   axes: boolean;
+  /** Where the sampling distances of the angles lie on the model (measure mode, while their card is open). */
+  coverage: boolean;
 }
 
-export type DisplayAspect = 'height' | 'symmetry' | 'retouch' | 'gm' | 'light' | 'shading' | 'curvature' | 'arrows' | 'snap' | 'regions' | 'harris' | 'configuration' | 'profile' | 'axes' | 'other';
+/** What a sampling distance comes to on the open specimen. */
+export interface SamplingInfo {
+  /** In the coordinate unit; null without the specimen's size. */
+  distance: number | null;
+  /** Too short for the mesh's triangles (COARSE_DISTANCE_EDGES). */
+  coarse: boolean;
+  /** How many stations end before it (EPA, the bulb angle: 1 when their section does). */
+  beyond: number;
+}
+
+export type DisplayAspect = 'height' | 'symmetry' | 'retouch' | 'gm' | 'light' | 'shading' | 'curvature' | 'arrows' | 'snap' | 'regions' | 'harris' | 'configuration' | 'profile' | 'axes' | 'coverage' | 'other';
 
 /** What can be picked in the configuration: a face of the box or a cone of the bicone. */
 export type ConfigPick = import('../core/fields').ConfigFace | import('../core/fields').BiconeCone;
@@ -276,8 +288,28 @@ export interface AppApi {
   retouchAngleResult(curveId: string): RetouchAngleResult | null;
   sharpOf(curveId: string): SharpResult | null;
   suggestSharpEdge(): Promise<void>;
-  edgeSeries: string;
-  setEdgeSeries(series: string): void;
+  /** The specimen's size S: the cube root of its volume (coordinate unit); null while it is not measured, and for a mesh that is not closed. */
+  specimenSizeS(): number | null;
+  /** The mesh is measured and not closed: it has no size. */
+  meshOpen(): boolean;
+  /** The sampling distances are the open folder's. */
+  samplingShared(): boolean;
+  /** The distance of a kind that is shown (%; null: there is none). */
+  samplingPick(kind: SamplingKind): number | null;
+  pickSampling(kind: SamplingKind, pct: number): void;
+  /** The distance being typed and not added yet (%; null: none). */
+  samplingTypedNow(kind: SamplingKind): number | null;
+  typeSampling(kind: SamplingKind, pct: number | null): void;
+  /** Add a distance and show it; one there already is only shown. */
+  addSampling(kind: SamplingKind, pct: number): void;
+  samplingInfo(kind: SamplingKind, pct: number): SamplingInfo;
+  /** A flake's EPA and bulb angle at its distances (null for a core, or before they are computed). */
+  flakeAngles(): import('../compute/flake').FlakeAngles | null;
+  /** The station of the selected curve (else of the last one, or the first) whose section the profile panel shows. */
+  edgeStationNow(): { curveId: string; station: number; count: number; position: number } | null;
+  setEdgeStation(curveId: string, k: number): void;
+  /** The profile panel has something to show. */
+  profileReady(): boolean;
   edgeColorMode: 'angle' | 'sharp';
   setEdgeColorMode(mode: 'angle' | 'sharp'): void;
   setEdgeMethod(method: import('../compute/edgeAngle').EdgeAngleMethod): void;

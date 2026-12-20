@@ -1,6 +1,6 @@
 import { mmPerUnit } from '../core/format';
 import type { SharpEdgeRule } from '../core/types';
-import { EDGE_ANGLE_DISTANCES_MM, type EdgeAngleResult } from './edgeAngle';
+import type { EdgeAngleResult } from './edgeAngle';
 
 /**
  * The sharp part of an edge: the stations whose angle, in one series (method and distance), is at most a
@@ -36,10 +36,18 @@ export interface SharpResult {
   length: number;
 }
 
-/** The angles of the rule's series along a curve (null where a station has none). */
+/** What a rule still needs before it can judge: its threshold, its distance, or that distance back among the edge angles' (it was deleted); null: nothing. */
+export type SharpRuleLack = 'no_threshold' | 'no_distance' | 'distance_gone';
+export function sharpRuleLack(rule: SharpEdgeRule, values: readonly number[]): SharpRuleLack | null {
+  if (rule.distance_pct === null) return 'no_distance';
+  if (!values.includes(rule.distance_pct)) return 'distance_gone';
+  return rule.threshold === null ? 'no_threshold' : null;
+}
+
+/** The angles of the rule's series along a curve (null where a station has none, or the angles were not taken at its distance). */
 export function ruleValues(result: EdgeAngleResult, rule: SharpEdgeRule): Array<number | null> {
-  const i = EDGE_ANGLE_DISTANCES_MM.indexOf(rule.distance as (typeof EDGE_ANGLE_DISTANCES_MM)[number]);
-  return i < 0 ? result.stations.map(() => null) : result.stations.map((s) => s[rule.method]?.[i] ?? null);
+  const i = rule.distance_pct === null ? -1 : result.pcts.indexOf(rule.distance_pct);
+  return result.stations.map((s) => (i < 0 ? null : s[rule.method][i]));
 }
 
 /** The runs of true in a mask, each [first, count]; round a closed curve a run may go on past the end. */
@@ -99,9 +107,9 @@ export function sharpSegments(values: ReadonlyArray<number | null>, positions: r
   return { mask, segments, length: segments.reduce((s, x) => s + x.length, 0) };
 }
 
-/** The curve's sharp stretches under a rule; null without a threshold or a station. */
+/** The curve's sharp stretches under a rule; null without a threshold, without angles at its distance, or without a station. */
 export function sharpOfCurve(result: EdgeAngleResult, closed: boolean, rule: SharpEdgeRule, unit: string): SharpResult | null {
-  if (rule.threshold === null || !result.stations.length) return null;
+  if (rule.threshold === null || rule.distance_pct === null || !result.pcts.includes(rule.distance_pct) || !result.stations.length) return null;
   return sharpSegments(ruleValues(result, rule), result.stations.map((s) => s.position), closed, result.length, rule.threshold, unit);
 }
 

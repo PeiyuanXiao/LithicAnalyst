@@ -205,14 +205,14 @@ describe('the exports of a flake', () => {
     setTechnologicalAxis(s, axis);
     const [head, row] = flakesCsv(s.state, m, { excelBom: false }).trim().split('\n');
     expect(head).toBe(`specimen_id,unit,frame_source,${FLAKE_MEASURES.join(',')},${FLAKE_PROXIMAL_COLUMNS.join(',')}`);
-    expect(head.split(',').slice(3, 22)).toEqual(['tech_length', 'tech_width', 'tech_thickness', 'morph_length', 'morph_width', 'morph_thickness', 'morph_tech_angle_deg', 'platform_width_chord', 'platform_width_path', 'platform_depth_chord', 'platform_depth_path', 'platform_area', 'epa_3pt_1mm', 'epa_3pt_2mm', 'epa_3pt_3mm', 'epa_2ln_1mm', 'epa_2ln_2mm', 'epa_2ln_3mm', 'ipa']);
+    expect(head.split(',').slice(3, 16)).toEqual(['tech_length', 'tech_width', 'tech_thickness', 'morph_length', 'morph_width', 'morph_thickness', 'morph_tech_angle_deg', 'platform_width_chord', 'platform_width_path', 'platform_depth_chord', 'platform_depth_path', 'platform_area', 'ipa']);
     expect(row.split(',')[0]).toBe('F1');
     expect(row.split(',')[1]).toBe('mm');
     expect(row.split(',')[2]).toBe('technological_axis');
     expect(row.split(',')[3]).toBe('60');
-    expect(row.split(',')[21]).toBe('101.25');
+    expect(row.split(',')[15]).toBe('101.25');
     // then the proximal measures: empty here, but the BSA's level and whether its ends were moved
-    expect(row.split(',').slice(22)).toEqual(['', '', '', '', '0.1', 'false', '', '', '', '']);
+    expect(row.split(',').slice(16)).toEqual(['', '', '0.1', 'false', '', '', '', '']);
     expect(row.split(',').length).toBe(head.split(',').length);
     expect(flakesCsv(new ProjectStore(emptyProject()).state, null, { excelBom: true }).charCodeAt(0)).toBe(0xfeff);
   });
@@ -231,7 +231,7 @@ describe('the exports of a flake', () => {
       setSpecimenType(s, type);
       const m = emptyFlakeMeasures();
       m.tech_length = 10;
-      return { file: `${id}.ply`, state: s.state, auto: { length: 1, width: 1, thickness: 1, surfaceArea: 1, volume: 1, closed: true }, planes: [], configuration: null, regions: [], regionTotals: null, nodule: null, symmetry: [], flake: type === 'flake' ? m : null, edgeAngles: [], retouchAngles: [], gm: null, observers: new Map() };
+      return { file: `${id}.ply`, state: s.state, auto: { length: 1, width: 1, thickness: 1, surfaceArea: 1, volume: 1, sizeS: 1, closed: true }, planes: [], configuration: null, regions: [], regionTotals: null, nodule: null, symmetry: [], flake: type === 'flake' ? m : null, edgeAngles: [], retouchAngles: [], gm: null, observers: new Map() };
     };
     const files = batchOutputs([make('A', 'core'), make('B', 'flake'), make('C', 'flake')], { excelBom: false });
     const flakes = files.find((f) => f.suffix === 'flakes.csv')!.text.trim().split('\n');

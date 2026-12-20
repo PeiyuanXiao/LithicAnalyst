@@ -60,17 +60,17 @@ import { planeMethodsOf } from '../compute/planes';
 import { BACK_RIDGE, BICONE_ROLES, CONFIG_MODELS, CONFIG_ROLES, CURVE_FIELDS, customValue, fieldLock, hasEdgeAngles, hasWorkingEdges, isCustomValue, isUpperRegion, measuresEdgeAngle, offeredOptions, optionKey, PLATFORM_OUTLINE, POLARITIES, REGION_FIELDS, RETOUCH_LAYERS, UPPER_REGION_TYPES, SCAR_FIELDS, SPECIMEN_TYPES, type BiconeRole, type ConfigFace, type ConfigModel, type ConfigRole, type FieldDef, type Polarity, type SpecimenType } from '../core/fields';
 import { biconeRefOf, edgeCurves, isBicone, soleEdgeCurve, type BiconeResult } from '../compute/bicone';
 import type { SymmetryReason, SymmetryValues } from '../compute/symmetry';
-import { EDGE_ANGLE_DISTANCES_MM, EDGE_ANGLE_METHODS, type EdgeAngleMean, type EdgeAngleMethod, type EdgeAngleResult } from '../compute/edgeAngle';
+import { EDGE_ANGLE_METHODS, type EdgeAngleMean, type EdgeAngleMethod, type EdgeAngleResult } from '../compute/edgeAngle';
 import { RETOUCH_ANGLE_METHODS, type RetouchAngleResult } from '../compute/retouchAngle';
 import { FIT_LENGTH_RANGE_MM, FIT_LENGTH_STEP_MM, ORIGINAL_FIT_MM, type RetouchSummaryKey } from '../compute/retouchIndex';
 import { edgeAxis, rangeOf, type EdgeRetouchKey } from '../compute/workingEdge';
-import { EPA_DISTANCES_MM, EPA_METHODS, meshSparseNearP, type EpaMethod, type FlakeMeasure } from '../compute/flake';
+import { EPA_METHODS, FLAKE_ANGLES, meshSparseNearP, type EpaMethod, type FlakeAngleKind, type FlakeAngleReason, type FlakeMeasure } from '../compute/flake';
 import { bsaSettingsOf, VI_WIDTHS_MM } from '../compute/bulb';
 import { gmCounts, gmListTotal, gmMissingInputs, gmTotal, type GmAnchor } from '../compute/gm';
 import { FLAKE_TEMPLATE_PATCHES, gmConfigSummary, GM_TEMPLATE_PARAMETERS, usesTemplate } from '../compute/gmTemplate';
 import { landmarkName, platformSides, shownLandmarks } from '../compute/landmarks';
 import type { ConfigurationResult, FlakingSurface } from '../compute/configuration';
-import { fmtCount, fmtDuration, fmtNum, fmtQuantity, MISSING, quantityUnit, type Quantity } from '../core/format';
+import { fmtCount, fmtDuration, fmtNum, fmtPct, fmtQuantity, MISSING, quantityUnit, type Quantity } from '../core/format';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { vectorLength } from '../core/store';
 import { deleteWorkingEdge, updateWorkingEdge } from '../core/actions';
@@ -93,6 +93,8 @@ import type { AppApi, AppMode, EdgeChartMethod } from './appApi';
 import { addButton, checkbox, coordRow, iconButton, numRow, optionList, plusButton, rowCells, segmented, selectRow, slider, softSet, textRow, textValueRow } from './controls';
 import { clear, h, icon, ICONS, revealInList } from './dom';
 import { EdgeAngleChart, type ChartSeries } from './edgeAngleChart';
+import { SamplingBlock } from './samplingBlock';
+import { sharpRuleLack } from '../compute/sharpEdge';
 import { t, tl } from './i18n';
 import { lightBall } from './lightBall';
 import { reducedMotion } from './motion';
@@ -103,7 +105,7 @@ import { keepFocus } from './boxes';
 /** The trash can, in the danger colour. */
 const deleteButton = (id: string, onClick: () => void) => iconButton(ICONS.trash, t('arrows.delete'), onClick, { id, danger: true });
 
-export type RefreshKind = 'hidden' | 'retouch' | 'station' | 'all' | 'flake' | 'edge' | 'arrows' | 'curves' | 'measurements' | 'measure' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'configuration' | 'compare' | 'workspace' | 'nodule' | 'symmetry' | 'figure' | 'selection' | 'specimen' | 'display' | 'mesh' | 'mode' | 'symmetryProgress' | 'figurePreview';
+export type RefreshKind = 'hidden' | 'retouch' | 'station' | 'all' | 'flake' | 'edge' | 'arrows' | 'curves' | 'measurements' | 'measure' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'configuration' | 'compare' | 'workspace' | 'nodule' | 'symmetry' | 'figure' | 'selection' | 'specimen' | 'display' | 'mesh' | 'mode' | 'symmetryProgress' | 'figurePreview' | 'sampling' | 'edgeStation';
 
 interface Section {
   el: HTMLElement;
@@ -872,6 +874,7 @@ function displaySection(api: AppApi): Section {
   const config = panelRow('config-show', t('sec.configuration'), d.configuration, (v) => api.setDisplay((x) => (x.configuration = v), 'configuration'));
   const harris = panelRow('harris-show', t('harris.title'), d.harris, (v) => api.setDisplay((x) => (x.harris = v), 'harris'));
   const profile = panelRow('profile-show', t('profile.title'), d.profile, (v) => api.setDisplay((x) => (x.profile = v), 'profile'));
+  const coverage = panelRow('coverage-show', t('display.coverage'), d.coverage, (v) => api.setDisplay((x) => (x.coverage = v), 'coverage'));
   const gmPoints = panelRow('gm-show', t('display.gmPoints'), d.gmPoints, (v) => api.setDisplay((x) => (x.gmPoints = v), 'gm'));
   const retouchRows = [
     panelRow('retouch-section-show', t('retouch.section'), d.retouchSection, (v) => api.setDisplay((x) => (x.retouchSection = v), 'retouch')),
@@ -880,7 +883,7 @@ function displaySection(api: AppApi): Section {
     panelRow('retouch-edge-show', t('retouch.edge'), d.retouchEdge, (v) => api.setDisplay((x) => (x.retouchEdge = v), 'retouch')),
   ];
 
-  body.append(shading.el, curvGroup, heightGroup, symGroup, lightRow, colorMode.el, axes.el, config.el, harris.el, profile.el, gmPoints.el, ...retouchRows.map((r) => r.el), h('div', { class: 'check-row' }, labels, hidden, regions));
+  body.append(shading.el, curvGroup, heightGroup, symGroup, lightRow, colorMode.el, axes.el, config.el, harris.el, profile.el, coverage.el, gmPoints.el, ...retouchRows.map((r) => r.el), h('div', { class: 'check-row' }, labels, hidden, regions));
 
   const refresh = (kind: RefreshKind) => {
     // these panels belong to the annotate mode
@@ -894,10 +897,13 @@ function displaySection(api: AppApi): Section {
     axes.input.checked = api.display.axes;
     config.input.checked = api.display.configuration;
     harris.input.checked = api.display.harris;
-    // a flake's: it needs the technological axis
-    profile.el.hidden = !flake || api.mode === 'retouch';
+    // a flake's profiles (they need the technological axis), and in the measure mode the sections of the edge angles
+    const edges = api.mode === 'measure' && hasEdgeAngles(type);
+    profile.el.hidden = api.mode === 'retouch' || !(flake || edges);
     profile.input.checked = api.display.profile;
-    profile.input.disabled = !api.store.state.flake.axis?.matrix;
+    profile.input.disabled = !api.profileReady();
+    coverage.el.hidden = !edges;
+    coverage.input.checked = api.display.coverage;
     gmPoints.el.hidden = !flake || api.mode === 'retouch';
     gmPoints.input.checked = api.display.gmPoints;
     // the retouch mode's own
@@ -988,10 +994,10 @@ function watchHints(api: AppApi, box: HTMLElement): void {
   });
 }
 
-/** Fill a box of such rows anew: the keyboard's focus stays on its row, and the rows are marked. */
-function rebuildHints(api: AppApi, box: HTMLElement, fill: () => void): void {
+/** Fill a box of such rows anew (or only these parts of it): the keyboard's focus stays on its row, and the rows are marked. */
+function rebuildHints(api: AppApi, box: HTMLElement, fill: () => void, parts: readonly HTMLElement[] = [box]): void {
   const focused = box.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.hint : undefined;
-  clear(box);
+  parts.forEach(clear);
   fill();
   if (focused) box.querySelector<HTMLElement>(`[data-hint="${CSS.escape(focused)}"][tabindex]`)?.focus();
   api.paintHintRows();
@@ -1068,6 +1074,18 @@ function measureTable(id: string, corner: string, kind: Quantity, columns: strin
   );
 }
 
+/** Such a table whose columns are sampling distances (%): the one shown is marked, a click in a column shows its distance. */
+function pickable(table: HTMLTableElement, pcts: readonly number[], shown: number | null, pick: (pct: number) => void): HTMLTableElement {
+  for (const row of table.querySelectorAll('tbody tr')) {
+    row.querySelectorAll('td').forEach((td, i) => {
+      td.classList.toggle('is-chosen', pcts[i] === shown);
+      td.setAttribute('aria-pressed', String(pcts[i] === shown));
+      td.addEventListener('click', () => pick(pcts[i]));
+    });
+  }
+  return table;
+}
+
 /** A table's corner: what it measures and its unit, "VI (mm)"; the unit alone without a name. */
 const cornerOf = (name: string, unit: string): string => (name && unit ? `${name} (${unit})` : name || unit);
 
@@ -1128,20 +1146,20 @@ function measureAutoSection(api: AppApi): Section {
 }
 
 /** The kind of quantity of each of a flake's measurements. */
-const flakeQuantity = (k: string): Quantity => (k === 'platform_area' ? 'area' : k.startsWith('epa') || k.startsWith('bulb_angle') || k === 'ipa' || k === 'psia' || k === 'bsa' || k.endsWith('_deg') ? 'angle' : 'length');
+const flakeQuantity = (k: string): Quantity => (k === 'platform_area' ? 'area' : k === 'ipa' || k === 'psia' || k === 'bsa' || k.endsWith('_deg') ? 'angle' : 'length');
 
 /** A flake's groups of measures, each with what is in it (a group all empty for one reason is one line). */
 const FLAKE_GROUPS = {
   size: ['tech_length', 'tech_width', 'tech_thickness', 'morph_length', 'morph_width', 'morph_thickness', 'morph_tech_angle_deg'],
   platform: ['platform_width_chord', 'platform_width_path', 'platform_depth_chord', 'platform_depth_path', 'platform_area'],
-  angles: ['epa_3pt_1mm', 'epa_3pt_2mm', 'epa_3pt_3mm', 'epa_2ln_1mm', 'epa_2ln_2mm', 'epa_2ln_3mm', 'bulb_angle_3pt_1mm', 'bulb_angle_2ln_1mm', 'ipa', 'psia'],
+  angles: ['ipa', 'psia'],
   bulb: ['bsa', 'vi_0_5mm', 'vi_1_0mm', 'vi_1_5mm'],
 } as const satisfies Record<string, readonly FlakeMeasure[]>;
 
 /**
  * A flake's measurements (measure mode), in four groups: the dimensions (technological and morphological as a small table, then
  * the angle between their axes, the area and the volume); the platform (width and depth, chord and along the surface; its area);
- * the proximal angles (EPA and the bulb angle by method and distance; IPA, PSIA); the bulb (BSA at its level, VI). The mesh's
+ * the proximal angles (EPA and the bulb angle, each with its own sampling distances, by method and distance; IPA, PSIA); the bulb (BSA at its level, VI). The mesh's
  * resolution round P is no measure of the flake: only when it is coarse, a warning by the card's title says so.
  */
 function flakeSection(api: AppApi): Section {
@@ -1152,14 +1170,21 @@ function flakeSection(api: AppApi): Section {
     const u = quantityUnit('length', api.store.state.specimen.unit);
     return v === null ? null : { label: `${t('flake.pop_mesh_edge')}: ${fmtQuantity('length', v)}${u ? ` ${u}` : ''}` };
   });
-  const box = h('div', { class: 'measure-groups measure-auto', id: 'flake-measures' });
+  // the proximal angles' group stays as the rest is drawn anew: their distances are typed in it
+  const before = h('div', { class: 'measure-part' }), after = h('div', { class: 'measure-part' });
+  const anglesHead = h('div', { class: 'measure-part' }), epaBox = h('div', { class: 'measure-part' }), bulbBox = h('div', { class: 'measure-part' }), anglesRest = h('div', { class: 'measure-part' });
+  const epaSampling = new SamplingBlock(api, 'epa', 'EPA'), bulbSampling = new SamplingBlock(api, 'bulb', t('flake.table.bulb'));
+  const anglesGroup = h('section', { class: 'measure-group', id: 'flake-group-angles' }, anglesHead, epaSampling.el, epaBox, bulbSampling.el, bulbBox, anglesRest);
+  const box = h('div', { class: 'measure-groups measure-auto', id: 'flake-measures' }, before, anglesGroup, after);
   body.append(box);
   watchHints(api, box);
   const flash = valueFlash(api, box);
   // the EPA by one method at a time (both are exported); the bulb angle, IPA and PSIA are not touched by it
   const epaMethod = segmented('epa-method', null, EPA_METHODS.map((m) => ({ value: m, label: t(`edge.method.${m}`) })), api.epaMethod, (v) => api.setEpaMethod(v as EpaMethod));
   const refresh = (kind: RefreshKind) => {
-    if (!['all', 'mesh', 'measure', 'specimen', 'flake'].includes(kind)) return;
+    if (!['all', 'mesh', 'measure', 'specimen', 'flake', 'sampling'].includes(kind)) return;
+    epaSampling.refresh();
+    bulbSampling.refresh();
     const onMethod = epaMethod.el.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
     epaMethod.set(api.epaMethod);
     const u = api.store.state.specimen.unit;
@@ -1171,22 +1196,22 @@ function flakeSection(api: AppApi): Section {
       const value = (k: FlakeMeasure) => m?.[k] ?? null;
       const off = api.flakePopOff();
       // P off the platform: how far and how far it may be
-      const reason = (k: FlakeMeasure) =>
-        empty?.[k] === 'pop_off_platform' && off ? popOffText(off.distance, off.reach, off.edges, u) : empty?.[k] ? t(`flake.empty.${empty[k]}`) : undefined;
+      const said = (why: FlakeAngleReason | undefined) => (why === 'pop_off_platform' && off ? popOffText(off.distance, off.reach, off.edges, u) : why ? t(`flake.empty.${why}`) : undefined);
+      const reason = (k: FlakeMeasure) => said(empty?.[k]);
       const row = (k: FlakeMeasure, label = t(`flake.${k}`), unit: string | false = u) => measureRow(label, flakeQuantity(k), value(k), unit, `flake-${k}`, `flake:${k}`, reason(k));
       const cell = (k: FlakeMeasure): MeasureCell => ({ id: `flake-${k}`, hint: `flake:${k}`, value: value(k), label: t(`flake.${k}`), reason: reason(k) });
       const a = api.autoMeasurements();
       const mm = quantityUnit('length', u);
       /** A group, or one line when all of it is empty for the one reason (`others`: it has values of its own besides). */
-      const group = (key: keyof typeof FLAKE_GROUPS, title: string, parts: () => HTMLElement[], others = false): HTMLElement => {
-        const keys = FLAKE_GROUPS[key];
+      const group = (key: Exclude<keyof typeof FLAKE_GROUPS, 'angles'>, title: string, parts: () => HTMLElement[], others = false): HTMLElement => {
+        const keys: readonly FlakeMeasure[] = FLAKE_GROUPS[key];
         const why = others ? null : oneReason(keys.map(value), keys.map(reason));
         const g = why ? emptyGroup(title, why) : measureGroup(title, ...parts());
         g.id = `flake-group-${key}`;
         return g;
       };
       const level = fmtNum(bsaSettingsOf(api.store.state.flake).level, 2);
-      box.append(
+      before.append(
         group(
           'size',
           t('measure.group.size'),
@@ -1211,31 +1236,35 @@ function flakeSection(api: AppApi): Section {
           ]),
           measureList(row('platform_area', t('flake.table.area'))),
         ]),
-        // the unit in the group's title: none in the table's corner, none on the rows
-        group('angles', t('measure.group.angles'), () => [
-          epaMethod.el,
-          measureTable(
-            'flake-angle-table',
-            '',
-            'angle',
-            EPA_DISTANCES_MM.map((d) => `${d} mm`),
-            [
-              api.epaMethod === 'two_lines'
-                ? { head: `EPA ${t('flake.method.2ln')}`, cells: [cell('epa_2ln_1mm'), cell('epa_2ln_2mm'), cell('epa_2ln_3mm')] }
-                : { head: `EPA ${t('flake.method.3pt')}`, cells: [cell('epa_3pt_1mm'), cell('epa_3pt_2mm'), cell('epa_3pt_3mm')] },
-              // the bulb angle is taken at 1 mm only
-              { head: `${t('flake.table.bulb')} ${t('flake.method.3pt')}`, cells: [cell('bulb_angle_3pt_1mm'), null, null] },
-              { head: `${t('flake.table.bulb')} ${t('flake.method.2ln')}`, cells: [cell('bulb_angle_2ln_1mm'), null, null] },
-            ],
-          ),
-          measureList(row('ipa', undefined, false), row('psia', undefined, false)),
-        ]),
+      );
+      after.append(
         group('bulb', t('measure.group.bulb'), () => [
           measureList(row('bsa', t('flake.bsaAt', { level }))),
           measureTable('flake-vi-table', cornerOf('VI', mm), 'length', VI_WIDTHS_MM.map((w) => `${fmtNum(w, 1)} mm`), [{ head: '', cells: [cell('vi_0_5mm'), cell('vi_1_0mm'), cell('vi_1_5mm')] }]),
         ]),
       );
-    });
+      // the unit in the group's title: none in a table's corner, none on the rows
+      const angles = api.flakeAngles();
+      const at = (kind: FlakeAngleKind, method: EpaMethod): MeasureCell[] => {
+        const set = angles?.[kind];
+        const name = `${kind === 'epa' ? 'EPA' : t('flake.table.bulb')} ${t(`edge.method.${method}`)}`;
+        return (set?.pcts ?? []).map((pct, i) => ({ id: `flake-${kind}-${method}-${pct}`, hint: `${kind}:${method}|${pct}`, value: set![method][i], label: `${name} ${fmtPct(pct)}`, reason: set![method][i] === null ? said(set!.reasons[i][method]) : undefined }));
+      };
+      const cells = FLAKE_ANGLES.flatMap((k) => EPA_METHODS.flatMap((m) => at(k, m)));
+      const why = oneReason([value('ipa'), value('psia'), ...cells.map((c) => c.value)], [reason('ipa'), reason('psia'), ...cells.map((c) => c.reason)]);
+      const title = t('measure.group.angles');
+      anglesGroup.classList.toggle('is-empty', !!why);
+      anglesHead.append(...(why ? emptyGroup(title, why) : measureGroup(title)).children);
+      if (why) return;
+      /** An angle's table: a method a row, a distance a column; a click on one shows it. */
+      const table = (kind: FlakeAngleKind, methods: readonly EpaMethod[]) => {
+        const pcts = angles?.[kind].pcts ?? [];
+        return pickable(measureTable(`flake-${kind}-table`, '', 'angle', pcts.map(fmtPct), methods.map((m) => ({ head: t(`edge.method.${m}`), cells: at(kind, m) }))), pcts, api.samplingPick(kind), (v) => api.pickSampling(kind, v));
+      };
+      if (angles?.epa.pcts.length) epaBox.append(epaMethod.el, table('epa', [api.epaMethod]));
+      if (angles?.bulb.pcts.length) bulbBox.append(table('bulb', EPA_METHODS));
+      anglesRest.append(measureList(row('ipa', undefined, false), row('psia', undefined, false)));
+    }, [before, anglesHead, epaBox, bulbBox, anglesRest, after]);
     // (the list was built anew round the buttons: the keyboard's focus stays on them)
     onMethod?.focus();
     flash();
@@ -1282,7 +1311,7 @@ function axisSection(api: AppApi): Section {
 const LAYER_DASHES = ['', '6 3', '2 3', '8 3 2 3', '1 3'];
 
 /** A text about edge angles, by the type of specimen: a flake's and a core's go by different names in Chinese. */
-export const edgeAngleKey = <K extends 'sec.edgeAngle' | 'curves.edgeAngle' | 'export.edgeAngles'>(key: K, type: SpecimenType): K | `${K}.core` => (type === 'core' ? `${key}.core` : key);
+export const edgeAngleKey = <K extends 'sec.edgeAngle' | 'curves.edgeAngle' | 'export.edgeAngles' | 'export.edgeAngleMeans'>(key: K, type: SpecimenType): K | `${K}.core` => (type === 'core' ? `${key}.core` : key);
 
 function edgeAngleSection(api: AppApi): Section {
   const { el, body } = section('edge-angle', t('sec.edgeAngle'));
@@ -1291,14 +1320,15 @@ function edgeAngleSection(api: AppApi): Section {
   const list = h('ol', { class: 'arrow-list num-list', id: 'edge-angle-list', role: 'listbox', 'aria-label': t('sec.edgeAngle') });
   // one method at a time: the chart, the means, the colours of the edge (all of them are exported)
   const method = segmented('edge-method', null, EDGE_ANGLE_METHODS.map((m) => ({ value: m, label: t(`edge.method.${m}`) })), api.edgeMethod, (v) => api.setEdgeMethod(v as EdgeAngleMethod));
-  // its means over the stations in view, a distance a column: a click on one shows it, on the row's name all its distances
+  // its means over the stations in view, a distance a column: a click on one shows it
   const meanBox = h('div', { id: 'edge-mean-box', class: 'edge-mean-box', hidden: true });
+  const sampling = new SamplingBlock(api, 'edge');
   const chart = new EdgeAngleChart();
   chart.el.hidden = true;
   const edgeView = edgeChoice('edge-view', () => refresh('edge'));
-  // the rule for what is sharp: reads as "three points, 2 mm, at most 45°"
+  // the rule for what is sharp: reads as "three points, 10 %, at most 45°"
   const ruleMethod = h('select', { id: 'sharp-method', class: 'ctl-select', 'aria-label': t('edge.sharp') }, ...EDGE_ANGLE_METHODS.map((m) => h('option', { value: m }, t(`edge.method.${m}`)))) as HTMLSelectElement;
-  const ruleDistance = h('select', { id: 'sharp-distance', class: 'ctl-select', 'aria-label': t('edge.sharp') }, ...EDGE_ANGLE_DISTANCES_MM.map((d) => h('option', { value: String(d) }, `${d} mm`))) as HTMLSelectElement;
+  const ruleDistance = h('select', { id: 'sharp-distance', class: 'ctl-select', 'aria-label': `${t('edge.sharp')} ${t('sampling.title')}` }) as HTMLSelectElement;
   const ruleValue = h('input', { id: 'sharp-threshold', class: 'ctl-input mono', type: 'number', min: '0', max: '180', step: '0.1', 'aria-label': t('edge.sharp') }) as HTMLInputElement;
   const ruleAuto = h('button', { type: 'button', class: 'btn', id: 'sharp-auto', onclick: () => void api.suggestSharpEdge() }, t('edge.sharp.auto'));
   const setRule = (change: Partial<SharpEdgeRule>) => {
@@ -1306,11 +1336,11 @@ function edgeAngleSection(api: AppApi): Section {
     const r = api.store.state.sharpEdge;
     // what the rule is about comes into view
     api.setEdgeMethod(r.method);
-    api.setEdgeSeries(`d${r.distance}`);
+    if (r.distance_pct !== null) api.pickSampling('edge', r.distance_pct);
     if (r.threshold !== null) api.setEdgeColorMode('sharp');
   };
   ruleMethod.addEventListener('change', () => setRule({ method: ruleMethod.value as SharpEdgeRule['method'] }));
-  ruleDistance.addEventListener('change', () => setRule({ distance: Number(ruleDistance.value) }));
+  ruleDistance.addEventListener('change', () => setRule({ distance_pct: Number(ruleDistance.value) }));
   ruleValue.addEventListener('change', () => {
     const v = ruleValue.value.trim() === '' ? null : Number(ruleValue.value);
     if (v === null || Number.isFinite(v)) setRule({ threshold: v });
@@ -1324,17 +1354,35 @@ function edgeAngleSection(api: AppApi): Section {
   );
   const colorBy = segmented('edge-color', null, [{ value: 'angle', label: t('edge.color.angle') }, { value: 'sharp', label: t('edge.color.sharp') }], api.edgeColorMode, (v) => api.setEdgeColorMode(v as 'angle' | 'sharp'));
   const sharpSummary = h('dl', { class: 'num-grid', id: 'sharp-summary' });
-  body.append(status, method.el, list, edgeView.el, chart.el, meanBox, rule, colorBy.el, sharpSummary);
+  // why there is no sharp edge: its distance is not chosen, or was deleted
+  const sharpLack = h('p', { class: 'field-hint', id: 'sharp-lack', hidden: true });
+  const results = h('div', { class: 'edge-results', id: 'edge-results' }, method.el, list, edgeView.el, chart.el, meanBox, rule, sharpLack, colorBy.el, sharpSummary);
+  body.append(status, sampling.el, results);
   watchHints(api, list);
   watchHints(api, sharpSummary);
   watchHints(api, meanBox);
   meanBox.addEventListener('pointerleave', () => chart.setMean(null));
+  const measured = () => api.store.state.curves.filter((c) => measuresEdgeAngle(c, api.store.state.specimen.type));
+  /** The curve the chart and the means are of: the one selected; the only one there is needs no choosing. */
+  const current = (): string | null => {
+    const curves = measured(), id = api.selection.id;
+    return curves.find((c) => c.id === id)?.id ?? (curves.length === 1 ? curves[0].id : null);
+  };
   // a station's surface average: the two groups of triangles it took, on the model (a press fixes them)
-  const surfaceKey = (v: { station: number; series: string }) => (api.edgeMethod === 'surface_average' ? `edgesfa:${api.selection.id}|${v.station}|${EDGE_ANGLE_DISTANCES_MM.findIndex((d) => `d${d}` === v.series)}` : null);
+  const surfaceKey = (v: { station: number; series: string }) => (api.edgeMethod === 'surface_average' ? `edgesfa:${current()}|${v.station}|${v.series}` : null);
   chart.onHover = (v) => api.hoverHint(v && surfaceKey(v));
   chart.onPress = (v) => {
     const key = surfaceKey(v);
     if (key) api.pinHint(key);
+  };
+  // a press on the chart: that station's section
+  chart.onPick = (position) => {
+    const id = current(), k = id ? (api.edgeAngleResult(id)?.stations.findIndex((s) => s.position === position) ?? -1) : -1;
+    if (k >= 0) api.setEdgeStation(id!, k);
+  };
+  const placeCursor = () => {
+    const at = api.edgeStationNow();
+    chart.setCursor(at && at.curveId === current() ? at.position : null);
   };
   /** What a mean's tooltip says: its SD (of two or more) and how many stations. */
   const meanTip = (x: EdgeAngleMean) => {
@@ -1347,55 +1395,48 @@ function edgeAngleSection(api: AppApi): Section {
     return mm === null ? null : t('edge.mean.coarse', { n: fmtNum(mm, 2) });
   };
   /** The table of means of the curve `id` over the stretch in view (null: all of it), the cells shown marked. */
-  const meanTable = (id: string, edge: string | null, chosen: string): HTMLElement | null => {
-    const got = api.edgeAngleMeansOf(id, edge);
-    if (!got) return null;
+  const meanTable = (id: string, edge: string | null, chosen: number | null): HTMLElement | null => {
+    const got = api.edgeAngleMeansOf(id, edge), pcts = api.edgeAngleResult(id)?.pcts ?? [];
+    if (!got || !pcts.length) return null;
     const m = api.edgeMethod;
     const at = api.edgeAngleResult(id)?.stations;
     const coarse = m === 'surface_average' && got.stations.some((k) => at?.[k]?.point) ? tooCoarse() : null;
-    const empty = !got.stations.length ? t('edge.mean.noStations') : (coarse ?? t(m === 'surface_average' ? 'edge.mean.oneSide' : 'edge.mean.tooShort'));
+    const empty = !got.stations.length ? t('edge.mean.noStations') : api.meshOpen() ? t('sampling.open') : (coarse ?? t(m === 'surface_average' ? 'edge.mean.oneSide' : 'edge.mean.tooShort'));
     const row = {
       head: t(`edge.method.${m}`),
-      cells: EDGE_ANGLE_DISTANCES_MM.map((d, i): MeasureCell => {
+      cells: pcts.map((d, i): MeasureCell => {
         const x = got.means[m][i];
-        return { id: `edge-mean-${m}-${d}`, hint: `edgemean:${id}|${edge ?? ''}|${m}|${i}`, value: x.mean, label: `${t(`edge.method.${m}`)} ${d} mm`, reason: x.mean === null ? empty : undefined, more: x.mean === null ? undefined : meanTip(x) };
+        return { id: `edge-mean-${m}-${d}`, hint: `edgemean:${id}|${edge ?? ''}|${m}|${d}`, value: x.mean, label: `${t(`edge.method.${m}`)} ${fmtPct(d)}`, reason: x.mean === null ? empty : undefined, more: x.mean === null ? undefined : meanTip(x) };
       }),
     };
-    const table = measureTable('edge-mean-table', t('edge.mean.corner'), 'angle', EDGE_ANGLE_DISTANCES_MM.map((d) => `${d} mm`), [row]);
-    // the row's name: all three distances
-    const th = table.querySelector('tbody th')!;
-    const pick = h('button', { type: 'button', class: `measure-row-pick${chosen === 'all' ? ' is-chosen' : ''}`, id: `edge-mean-row-${m}`, 'aria-pressed': String(chosen === 'all') }, th.textContent ?? '');
-    pick.addEventListener('click', () => api.setEdgeSeries('all'));
-    th.replaceChildren(pick);
+    const table = pickable(measureTable('edge-mean-table', t('edge.mean.corner'), 'angle', pcts.map(fmtPct), [row]), pcts, chosen, (v) => api.pickSampling('edge', v));
     table.querySelectorAll('tbody td').forEach((td, i) => {
-      const d = EDGE_ANGLE_DISTANCES_MM[i];
-      const on = chosen === 'all' || chosen === `d${d}`;
-      td.classList.toggle('is-chosen', on);
-      td.setAttribute('aria-pressed', String(on));
       const mean = got.means[m][i].mean;
       if (mean === null) return;
-      // the mean on the chart, as a dashed line in its distance's colour
-      const show = () => chart.setMean(mean, `var(--series-${i + 1})`);
+      // the mean on the chart, as a dashed line
+      const show = () => chart.setMean(mean, 'var(--series-1)');
       td.addEventListener('pointerenter', show);
       td.addEventListener('focus', show);
       td.addEventListener('pointerleave', () => chart.setMean(null));
       td.addEventListener('blur', () => chart.setMean(null));
-      td.addEventListener('click', () => api.setEdgeSeries(`d${d}`));
     });
     return table;
   };
-  /** The lines of the selected curve in the method shown: the distances. */
-  const chartSeries = (edge: EdgeAngleResult, m: EdgeAngleMethod, unit: string): ChartSeries[] => {
-    const u = quantityUnit('length', unit);
-    return edge.distances.map((d, i) => {
-      const label = `${fmtNum(d, d < 1 ? 2 : 0)}${u ? ` ${u}` : ''}`;
-      return { id: `d${EDGE_ANGLE_DISTANCES_MM[i]}`, key: label, label, color: `var(--series-${i + 1})`, values: edge.stations.map((s) => s[m][i]), ...(m === 'surface_average' ? { why: (k: number) => (edge.stations[k].point ? tooCoarse() : null) } : {}) };
-    });
+  /** The line of the selected curve: the method and the distance shown. */
+  const chartSeries = (edge: EdgeAngleResult, m: EdgeAngleMethod, pct: number): ChartSeries[] => {
+    const i = edge.pcts.indexOf(pct);
+    if (i < 0) return [];
+    const label = fmtPct(pct);
+    return [{ id: String(pct), key: label, label, color: 'var(--series-1)', values: edge.stations.map((s) => s[m][i]), ...(m === 'surface_average' ? { why: (k: number) => (edge.stations[k].point ? tooCoarse() : null) } : {}) }];
   };
-  const measured = () => api.store.state.curves.filter((c) => measuresEdgeAngle(c, api.store.state.specimen.type));
   const refresh = (kind: RefreshKind) => {
-    if (!['all', 'mesh', 'curves', 'regions', 'selection', 'specimen', 'edge', 'figure'].includes(kind)) return;
+    if (kind === 'edgeStation') placeCursor();
+    if (!['all', 'mesh', 'curves', 'regions', 'selection', 'specimen', 'edge', 'figure', 'sampling', 'measure'].includes(kind)) return;
     const st = api.store.state;
+    sampling.refresh();
+    // no distance, no angles: nothing but the box for one
+    const { values } = st.sampling.edge;
+    results.hidden = !values.length;
     status.hidden = !!st.specimen.unit || !measured().length;
     const title = t(edgeAngleKey('sec.edgeAngle', st.specimen.type));
     el.querySelector('.panel-title')!.textContent = title;
@@ -1419,21 +1460,20 @@ function edgeAngleSection(api: AppApi): Section {
         list.append(hintRow(row, n ? `edge:${c.id}` : null));
       }
     });
-    const shown = sel && curves.some((c) => c.id === sel) ? api.edgeAngleResult(sel) : null;
+    const id = current();
+    const shown = id ? api.edgeAngleResult(id) : null;
     const m = api.edgeMethod;
-    // what is shown: all the distances, or one (chosen in the table of means)
-    const all = shown ? chartSeries(shown, m, st.specimen.unit) : [];
-    const chosen = all.some((s) => s.id === api.edgeSeries) ? api.edgeSeries : 'all';
+    const chosen = api.samplingPick('edge');
     const rl = st.sharpEdge;
-    const sharp = sel && shown ? api.sharpOf(sel) : null;
+    const sharp = id && shown ? api.sharpOf(id) : null;
     // (a core has no sharp edge)
     const sharpens = hasWorkingEdges(st.specimen.type);
-    const ruleShown = sharpens && rl.threshold !== null && rl.method === m && (chosen === 'all' || chosen === `d${rl.distance}`);
-    const ruleIndex = EDGE_ANGLE_DISTANCES_MM.indexOf(rl.distance as (typeof EDGE_ANGLE_DISTANCES_MM)[number]);
-    const stretches = edgeView.update(shown && sel ? api.workingEdgesOn(sel) : []);
+    const lack = sharpRuleLack(rl, values);
+    const ruleShown = sharpens && !lack && rl.method === m && rl.distance_pct === chosen;
+    const stretches = edgeView.update(shown && id ? api.workingEdgesOn(id) : []);
     // the means over the stretch in view: all of the curve, or a working edge
     rebuildHints(api, meanBox, () => {
-      const table = shown && sel ? meanTable(sel, stretches.view?.label ?? null, chosen) : null;
+      const table = shown && id ? meanTable(id, stretches.view?.label ?? null, chosen) : null;
       if (table) meanBox.append(table);
     });
     meanBox.hidden = !meanBox.childElementCount;
@@ -1443,24 +1483,32 @@ function edgeAngleSection(api: AppApi): Section {
             positions: shown.stations.map((s) => s.position),
             length: shown.length,
             unit: st.specimen.unit,
-            series: all.filter((s) => chosen === 'all' || s.id === chosen),
-            threshold: ruleShown ? { value: rl.threshold!, color: `var(--series-${ruleIndex + 1})`, onSet: (v) => setRule({ threshold: v }) } : null,
+            series: chosen === null ? [] : chartSeries(shown, m, chosen),
+            threshold: ruleShown ? { value: rl.threshold!, color: 'var(--series-1)', onSet: (v) => setRule({ threshold: v }) } : null,
             bands: ruleShown ? sharp?.segments ?? [] : [],
             edges: stretches.edges,
             view: stretches.view,
           }
         : null,
     );
+    placeCursor();
     // the rule stands whichever curve is selected: it is the specimen's
     rule.hidden = !curves.length || !sharpens;
     ruleMethod.value = rl.method;
-    ruleDistance.value = String(rl.distance);
+    // the distances there are; one to choose while none is, or the rule's was deleted
+    const has = rl.distance_pct !== null && values.includes(rl.distance_pct);
+    ruleDistance.replaceChildren(...(has ? [] : [h('option', { value: '', disabled: true }, t('edge.sharp.choose'))]), ...values.map((v) => h('option', { value: String(v) }, fmtPct(v))));
+    ruleDistance.value = has ? String(rl.distance_pct) : '';
+    ruleAuto.toggleAttribute('disabled', !has);
+    const missing = rule.hidden || (lack !== 'no_distance' && lack !== 'distance_gone') || (lack === 'no_distance' && rl.threshold === null) ? null : lack;
+    sharpLack.hidden = !missing;
+    sharpLack.textContent = missing ? t(`edge.sharp.lack.${missing}`) : '';
     if (document.activeElement !== ruleValue) ruleValue.value = rl.threshold === null ? '' : String(rl.threshold);
     colorBy.set(api.edgeColorMode);
-    (colorBy.el as HTMLElement).hidden = !sharpens || !shown || rl.threshold === null;
+    (colorBy.el as HTMLElement).hidden = !sharpens || !shown || !!lack;
     sharpSummary.hidden = !sharp;
     rebuildHints(api, sharpSummary, () => {
-      if (sharp) sharpSummary.append(hintRow(numRow(t('edge.sharp.length'), ...quantity('length', sharp.length, st.specimen.unit), 'sharp-length'), `sharp:${sel}`), hintRow(numRow(t('edge.sharp.count'), fmtCount(sharp.segments.length), '', 'sharp-count'), `sharp:${sel}`));
+      if (sharp) sharpSummary.append(hintRow(numRow(t('edge.sharp.length'), ...quantity('length', sharp.length, st.specimen.unit), 'sharp-length'), `sharp:${id}`), hintRow(numRow(t('edge.sharp.count'), fmtCount(sharp.segments.length), '', 'sharp-count'), `sharp:${id}`));
     });
   };
   refresh('all');
@@ -3816,6 +3864,8 @@ export interface Sidebar {
   focusTool: (tool: string) => void;
   /** Open a section and fold the others but the folder's. */
   focusSection: (id: string) => void;
+  /** A section is on screen and not folded. */
+  sectionOpen: (id: string) => boolean;
 }
 
 /** The section each tool works in: switching to the tool opens it and folds the others. */
@@ -3957,6 +4007,7 @@ export function buildSidebar(api: AppApi): Sidebar {
       if (!target) return;
       for (const d of shown()) if (d.id !== 'sec-workspace') setOpen(d, d.id === `sec-${target}`);
     },
+    sectionOpen: (id) => shown().some((d) => d.id === `sec-${id}` && d.open),
     focusSection: (id) => {
       for (const d of shown()) if (d.id !== 'sec-workspace') setOpen(d, d.id === `sec-${id}`);
       shown().find((d) => d.id === `sec-${id}`)?.scrollIntoView({ block: 'start' });

@@ -13,7 +13,8 @@ import type { CurvatureService } from '../src/compute/curvatureService';
 import { buildAdjacency, meanCurvature, robustAbsRange, smoothField } from '../src/compute/curvature';
 import { frameMeasures, surfaceMeasuresSteps } from '../src/compute/measure';
 import { fitPlane } from '../src/compute/meshGeometry';
-import { edgeAnglesSteps } from '../src/compute/edgeAngle';
+import { edgeAnglesOnSteps, edgeCoverage, edgeSectionsSteps, reachFor, stationsBeyond } from '../src/compute/edgeAngle';
+import { specimenSize, sweepValues } from '../src/compute/sampling';
 import { gmSteps } from '../src/compute/gm';
 import { retouchAnglesSteps, retouchSectionsSteps, sectionAtStation } from '../src/compute/retouchAngle';
 import { FACE_DORSAL, FACE_VENTRAL, removedVolumeCurveSteps, retouchIndexSteps, segmentFrameSteps, segmentOutlineSteps } from '../src/compute/retouchIndex';
@@ -280,10 +281,19 @@ async function benchGenerated(triangles: number): Promise<void> {
   steps('6h plane of a region', regionPlaneSteps(pos, idx, platformFaces, o));
   steps('6i all the flake measures', flakeMeasuresSteps({ positions: pos, index: idx, offset: o, matrix: frameResult.matrix, P, ends: [], platformFaces, platformArea: 1, unit: 'mm', meanEdge: base.meanEdge, morph, candidates }));
 
-  // ⑦ the edge angles along the core's edge
+  // ⑦ the edge angles along the core's edge: its sections, a distance added, one typed (drawn, no angle), a sweep
   const edgeLength = rim.reduce((s, p, i) => s + Math.hypot(p[0] - rim[(i + 1) % rim.length][0], p[1] - rim[(i + 1) % rim.length][1], p[2] - rim[(i + 1) % rim.length][2]), 0);
-  const angles = steps(`7 edge angles along ${edgeLength.toFixed(0)} mm`, edgeAnglesSteps({ positions: pos, index: idx, offset: o, points: rim, closed: true, unit: 'mm', meanEdge: base.meanEdge, candidates }));
-  console.log(`${angles?.stations.length ?? 0} stations`);
+  const size = specimenSize(base.volume)!;
+  const mmAt = (pct: number) => (pct / 100) * size;
+  const edgeInput = { positions: pos, index: idx, offset: o, points: rim, closed: true, unit: 'mm', meanEdge: base.meanEdge, candidates };
+  const edgeSections = steps(`7a the sections along ${edgeLength.toFixed(0)} mm of edge, for 10 % of S (${size.toFixed(1)} mm)`, edgeSectionsSteps(edgeInput, 1.15 * reachFor([mmAt(10)], 1)))!;
+  steps('7b a distance added: the angles at 10 %', edgeAnglesOnSteps({ ...edgeInput, size, pcts: [10] }, edgeSections));
+  once('7c a distance typed: 8 % on the model', () => [stationsBeyond(edgeSections, mmAt(8)), edgeCoverage(edgeSections, mmAt(8), 10)]);
+  const farther = steps('7d a distance past the sections there are: cut again, for 30 %', edgeSectionsSteps(edgeInput, 1.15 * reachFor([mmAt(30)], 1)))!;
+  steps('7e a distance added: the angles at 30 %', edgeAnglesOnSteps({ ...edgeInput, size, pcts: [30] }, farther));
+  const sweep = sweepValues({ on: true, start: 2, end: 30, step: 2 });
+  const swept = steps(`7f a sweep of ${sweep.length} distances, 2 to 30 %`, edgeAnglesOnSteps({ ...edgeInput, size, pcts: sweep }, farther));
+  console.log(`${swept.stations.length} stations`);
 
   // ⑧ the retouch layers along it: both sides of the edge a layer, as far as the whole section
   const rimPart = runSync(regionsSteps(pos, idx, base.edges, runSync(polylineEdgesSteps(rim, true, (p) => snap.nearestVertex(p), base.edges, (a, b) => {

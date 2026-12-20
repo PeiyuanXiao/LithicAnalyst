@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { BSA_LEVEL_DEFAULT_MM, BSA_MIN_PROMINENCE, bsaSettingsOf, bulb, planeCoords, proximalPlane, referencePlane, surfaceOver } from '../src/compute/bulb';
 import { compareObservers } from '../src/compute/agreement';
 import { batchSpecimen, iccCsv, type BatchProject } from '../src/io/batch';
-import { emptyFlakeMeasures, flakeMeasures, FLAKE_PROXIMAL_COLUMNS, type FlakeInput, type FlakeMeasures, type FlakeResult } from '../src/compute/flake';
-import { flakeHint, type HintArc, type MeasureHint } from '../src/compute/measureHint';
+import { emptyFlakeMeasures, EPA_METHODS, flakeMeasures, FLAKE_PROXIMAL_COLUMNS, type FlakeInput, type FlakeMeasures, type FlakeResult } from '../src/compute/flake';
+import { flakeAngleHint, flakeHint, type HintArc, type MeasureHint } from '../src/compute/measureHint';
 import { addMeasurement, setBsaEnds, setBsaLevel } from '../src/core/actions';
 import { parseProjectFile, serializeProject } from '../src/core/schema';
 import { emptyProject, ProjectStore } from '../src/core/store';
@@ -11,6 +11,7 @@ import { flakesCsv } from '../src/io/csv';
 import { buildEdges, meshTopology, signedVolume } from '../src/compute/meshGeometry';
 import { frameMatrix } from '../src/core/frame';
 import type { Vec3 } from '../src/core/types';
+import { namedAngles, anglesAtMm } from './proximal';
 import { flakeT8, T8, t8Bulb, t8Dorsal, T8_RETOUCH, type Mesh } from './meshes';
 import { IPA_BAND_END, IPA_BAND_FALLBACK_START } from '../src/compute/ipa';
 
@@ -170,12 +171,13 @@ describe('T8, the bulb', () => {
     const two = angleOf([0, 0, 1], [b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
     expect(three).toBeGreaterThan(100);
     expect(three).toBeLessThan(150);
-    expect(Math.abs(r.measures.bulb_angle_3pt_1mm! - three)).toBeLessThan(1);
-    expect(Math.abs(r.measures.bulb_angle_2ln_1mm! - two)).toBeLessThan(1);
+    const got = anglesAtMm(r).bulb;
+    expect(Math.abs(got.three_points[0]! - three)).toBeLessThan(1);
+    expect(Math.abs(got.two_lines[0]! - two)).toBeLessThan(1);
     // its points, for the profile panel and the hint
-    expect(r.geometry.bulbAt).toEqual([0, 0, 0]);
-    expect(Math.hypot(...(r.geometry.bulbQ as Vec3).map((x, i) => x - Q[i]))).toBeLessThan(0.02);
-    expect(r.geometry.bulbChord).not.toBeNull();
+    expect(got.corner).toEqual([0, 0, 0]);
+    expect(Math.hypot(...(got.at[0] as Vec3).map((x, i) => x - Q[i]))).toBeLessThan(0.02);
+    expect(got.chords[0]).not.toBeNull();
   });
 
   it('the reference plane: the ventral face\'s near P, the bulb left out (z = 0), its normal away from the dorsal side', () => {
@@ -238,7 +240,8 @@ describe('T8, the bulb', () => {
   it('without a unit: no bulb angle, BSA, VI or mesh resolution, and why; PSIA stands', () => {
     const x = run({ unit: '' });
     expect(x.measures.psia).not.toBeNull();
-    for (const k of ['bulb_angle_3pt_1mm', 'bulb_angle_2ln_1mm', 'bsa', 'vi_0_5mm', 'vi_1_0mm', 'vi_1_5mm', 'pop_mesh_edge'] as const) {
+    expect(namedAngles(x, '').reasons).toMatchObject({ bulb_3pt_1mm: 'no_unit', bulb_2ln_1mm: 'no_unit' });
+    for (const k of ['bsa', 'vi_0_5mm', 'vi_1_0mm', 'vi_1_5mm', 'pop_mesh_edge'] as const) {
       expect(x.measures[k]).toBeNull();
       expect(x.reasons[k]).toBe('no_unit');
     }
@@ -258,7 +261,8 @@ describe('T8, the bulb', () => {
     expect(y.measures.psia).toBeNull();
     expect(y.reasons.psia).toBe('no_ends');
     const z = run({ P: null, matrix: null });
-    for (const k of ['psia', 'bsa', 'bulb_angle_3pt_1mm', 'pop_mesh_edge'] as const) expect(z.reasons[k]).toBe('no_axis');
+    for (const k of ['psia', 'bsa', 'pop_mesh_edge'] as const) expect(z.reasons[k]).toBe('no_axis');
+    expect(namedAngles(z).reasons.bulb_3pt_1mm).toBe('no_axis');
   });
 
   it('a level above the bulb\'s top: no bulb (no_bulb)', () => {
@@ -307,7 +311,7 @@ describe('T8, the bulb', () => {
   });
 
   it('the columns of flakes.csv end with the proximal measures', () => {
-    expect(FLAKE_PROXIMAL_COLUMNS).toEqual(['psia', 'bulb_angle_3pt_1mm', 'bulb_angle_2ln_1mm', 'bsa', 'bsa_level_mm', 'bsa_ends_moved', 'vi_0_5mm', 'vi_1_0mm', 'vi_1_5mm', 'pop_mesh_edge']);
+    expect(FLAKE_PROXIMAL_COLUMNS).toEqual(['psia', 'bsa', 'bsa_level_mm', 'bsa_ends_moved', 'vi_0_5mm', 'vi_1_0mm', 'vi_1_5mm', 'pop_mesh_edge']);
   });
 });
 
@@ -546,22 +550,26 @@ describe('the proximal measures made robust (32b)', () => {
 
   it('a narrow platform, P 0.8 mm from it: everything, the depth from S at the platform\'s edge', () => {
     const x = offPlatform(0.8);
-    for (const k of ['platform_area', 'platform_width_chord', 'platform_width_path', 'platform_depth_chord', 'platform_depth_path', 'epa_3pt_1mm', 'epa_2ln_1mm', 'bulb_angle_3pt_1mm', 'bulb_angle_2ln_1mm', 'ipa'] as const) expect(x.measures[k], k).not.toBeNull();
+    for (const k of ['platform_area', 'platform_width_chord', 'platform_width_path', 'platform_depth_chord', 'platform_depth_path', 'ipa'] as const) expect(x.measures[k], k).not.toBeNull();
+    expect(namedAngles(x).reasons).toEqual({});
     // S: where the section meets the platform's edge, (0, 0, 0); E the dorsal edge above it: the depth T8.D
     expect(Math.hypot(...x.construction.depth!.S)).toBeLessThan(1e-6);
     expect(x.measures.platform_depth_chord).toBeCloseTo(T8.D, 6);
     expect(Math.abs(x.measures.platform_depth_path! - T8.D)).toBeLessThan(0.01);
     expect(x.measures.platform_width_chord).toBeCloseTo(6, 6);
     // the bulb angle's vertex is S as well
-    expect(x.construction.profile!.bulbAt).toEqual(x.construction.depth!.S);
+    expect(x.walks!.bulb[0]).toEqual(x.construction.depth!.S);
   });
 
   it('P 1.5 mm from it: nothing taken on the section (pop_off_platform); the area and width stand', () => {
     const x = offPlatform(1.5);
-    for (const k of ['platform_depth_chord', 'platform_depth_path', 'epa_3pt_1mm', 'epa_2ln_3mm', 'bulb_angle_3pt_1mm', 'bulb_angle_2ln_1mm', 'ipa'] as const) {
+    for (const k of ['platform_depth_chord', 'platform_depth_path', 'ipa'] as const) {
       expect(x.measures[k], k).toBeNull();
       expect(x.reasons[k], k).toBe('pop_off_platform');
     }
+    const angles = namedAngles(x);
+    expect(Object.values(angles.values).every((v) => v === null)).toBe(true);
+    expect(new Set(Object.values(angles.reasons))).toEqual(new Set(['pop_off_platform']));
     expect(x.measures.platform_area).not.toBeNull();
     expect(x.measures.platform_width_chord).toBeCloseTo(6, 6);
     expect(x.measures.platform_width_path).not.toBeNull();
@@ -575,8 +583,8 @@ describe('the proximal measures made robust (32b)', () => {
         expect(x.measures[k], k).toBeNull();
         expect(x.reasons[k], k).toBe('no_bulb');
       }
-      expect(x.measures.bulb_angle_3pt_1mm).not.toBeNull();
-      expect(x.measures.bulb_angle_2ln_1mm).not.toBeNull();
+      expect(namedAngles(x).values.bulb_3pt_1mm).not.toBeNull();
+      expect(namedAngles(x).values.bulb_2ln_1mm).not.toBeNull();
       expect(Math.abs(x.measures.ipa! - 90)).toBeLessThan(0.5);
       expect(x.ipaBand!.fallback).toBe(true);
       expect(x.ipaBand!.from).toBeCloseTo(IPA_BAND_FALLBACK_START * x.measures.tech_length!, 9);
@@ -624,11 +632,13 @@ describe('the hints of the proximal measures', () => {
   const arcDeg = (a: HintArc) => angleOf(a.from, a.to);
 
   it('PSIA, the bulb angle and the BSA: their arcs are their values', () => {
-    for (const k of ['psia', 'bulb_angle_3pt_1mm', 'bulb_angle_2ln_1mm', 'bsa'] as const) {
+    for (const k of ['psia', 'bsa'] as const) {
       const h = flakeHint(k, r, 'mm')!;
       expect(h, k).not.toBeNull();
       expect(arcDeg(arcOf(h))).toBeCloseTo(r.measures[k]!, 6);
     }
+    const angles = anglesAtMm(r);
+    for (const m of EPA_METHODS) expect(arcDeg(arcOf(flakeAngleHint('bulb', m, 0, angles, r.construction.profile)!))).toBeCloseTo(angles.bulb[m][0]!, 6);
   });
 
   it('the BSA: the reference plane as a disc round P as far as it was fitted, the outline, the ends', () => {
@@ -667,7 +677,8 @@ describe('the hints of the proximal measures', () => {
 
   it('nothing for an empty value', () => {
     const x = run({ unit: '' });
-    for (const k of ['bsa', 'vi_1_0mm', 'bulb_angle_3pt_1mm', 'pop_mesh_edge'] as const) expect(flakeHint(k, x, '')).toBeNull();
+    for (const k of ['bsa', 'vi_1_0mm', 'pop_mesh_edge'] as const) expect(flakeHint(k, x, '')).toBeNull();
+    expect(flakeAngleHint('bulb', 'three_points', 0, anglesAtMm(x, ''), x.construction.profile)).toBeNull();
   });
 });
 
@@ -697,7 +708,7 @@ describe('flake measures between observers (34d: annotations only)', () => {
   });
 
   it('icc.csv: only the manual measurements of every observer, on two specimens or more', () => {
-    const auto = { length: 1, width: 1, thickness: 1, surfaceArea: 1, volume: 1, closed: true };
+    const auto = { length: 1, width: 1, thickness: 1, surfaceArea: 1, volume: 1, sizeS: 1, closed: true };
     // each project stored its flake measures; they are not compared
     const project = (annotator: string, r: FlakeResult, path: string, length: number): BatchProject => ({ path, state: flakeState(annotator, length), derived: { flake: { measures: r.measures }, regionTotals: { cortexRatio: 0.2 }, nodule: { radius: 3 } }, appVersion: 'x' });
     const specimen = (file: string, ra: FlakeResult, rb: FlakeResult, la: number, lb: number) => {

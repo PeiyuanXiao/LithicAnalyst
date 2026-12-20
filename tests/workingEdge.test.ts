@@ -50,7 +50,7 @@ function measure(m: Mesh, edge: Vec3[], closed: boolean, faceOf: ArrayLike<numbe
   const frame = segmentFrame({ positions: m.positions, index: m.index, faceOf, settings: defaultRetouchSettings(), matrix, morph: matrix ? null : morphDimensions(m.positions), specimenFrame: null });
   const volume = Math.abs(signedVolume(m.positions, m.index));
   const result = retouchIndices({ positions: m.positions, index: m.index, faceOf, pieceOfFace: pieceOf, pieces, curves, unit: 'mm', meanEdge, volume, fitLength: null, frame });
-  const stations = sec?.result.stations ?? edgeAngles({ positions: m.positions, index: m.index, points: edge, closed, unit: 'mm', meanEdge })!.stations;
+  const stations = sec?.result.stations ?? edgeAngles({ positions: m.positions, index: m.index, points: edge, closed, unit: 'mm', meanEdge, size: 100, pcts: [2, 5, 10] })!.stations;
   const details = workingEdgeDetails({ curves: [{ id: 'C1', points: edge, closed, stations, sharp }], edges, unit: 'mm', retouch: result, volume });
   return { result, details, stations };
 }
@@ -525,9 +525,9 @@ describe('the working edges as data', () => {
     const plain = { excelBom: false };
     const station = { position: 3, point: [3, 0, 0] as Vec3, three_points: [20, 20, 20], two_lines: [20, 20, 20], surface_average: [20, 20, 20] };
     const later = { position: 30, point: [30, 0, 0] as Vec3, three_points: [20, 20, 20], two_lines: [20, 20, 20], surface_average: [20, 20, 20] };
-    const angles = [{ curveId: c.id, distances: [2, 5, 10], length: 40, stations: [station, later] }];
+    const angles = [{ curveId: c.id, size: 20, empty: null, pcts: [10, 25, 50], distances: [2, 5, 10], length: 40, stations: [station, later] }];
     const lines = edgeAnglesCsv(st, angles, plain).trim().split('\n');
-    expect(lines[0]).toBe('specimen_id,curve_id,curve_type,station,position,distance,method,angle_deg,working_edge');
+    expect(lines[0]).toBe('specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg,working_edge');
     expect(lines[1].endsWith(',E1')).toBe(true);
     expect(lines[lines.length - 1].endsWith(',')).toBe(true);
     const stretch = { region: 'none', layer: 1, distance: 4, three_points: 30, two_lines: 30, layer_face: 30 };
@@ -535,21 +535,21 @@ describe('the working edges as data', () => {
     expect(retouch[0]).toBe('specimen_id,curve_id,station,position,retouch_region,retouch_layer,distance,method,angle_deg,working_edge');
     expect(retouch[1].endsWith(',E1')).toBe(true);
     expect(retouchSegmentsCsv(st, null, plain).trim()).toBe('specimen_id,curve_id,retouch_region,retouch_layer,face,start_position,end_position,length,chord,depth,working_edge');
-    expect(edgeSharpCsv(st, [], plain).trim()).toBe('specimen_id,curve_id,method,distance,threshold_deg,segment,start_position,end_position,length,working_edge');
+    expect(edgeSharpCsv(st, [], plain).trim()).toBe('specimen_id,curve_id,method,distance_pct,distance,threshold_deg,segment,start_position,end_position,length,working_edge');
   });
 
   it('edge_sharp.csv: cut at the boundary; the sharp length of each edge; the whole unchanged', () => {
     const { store, c } = made();
     addWorkingEdge(store, { curveId: c.id, start: [0, 0, 0], end: [15, 0, 0] });
     addWorkingEdge(store, { curveId: c.id, start: [15, 0, 0], end: [40, 0, 0] });
-    store.history.execute({ labelKey: 'x', createdAt: 0, apply: (s) => s._setSharpEdge({ method: 'three_points', distance: 2, threshold: 30 }), revert: () => {} });
+    store.history.execute({ labelKey: 'x', createdAt: 0, apply: (s) => s._setSharpEdge({ method: 'three_points', distance_pct: 10, threshold: 30 }), revert: () => {} });
     const stations = Array.from({ length: 41 }, (_, k) => {
       const v = k >= 10 && k <= 25 ? 20 : 80;
       return { position: k, point: [k, 0, 0] as Vec3, three_points: [v, v, v], two_lines: [v, v, v], surface_average: [v, v, v] };
     });
-    const angles = [{ curveId: c.id, distances: [2, 5, 10], length: 40, stations }];
+    const angles = [{ curveId: c.id, size: 20, empty: null, pcts: [10, 25, 50], distances: [2, 5, 10], length: 40, stations }];
     const lines = edgeSharpCsv(store.state, angles, { excelBom: false }).trim().split('\n').slice(1).map((l) => l.split(','));
-    expect(lines.map((l) => [l[5], l[6], l[7], l[8], l[9]])).toEqual([['1', '10', '15', '5', 'E1'], ['1', '15', '25', '10', 'E2']]);
+    expect(lines.map((l) => [l[6], l[7], l[8], l[9], l[10]])).toEqual([['1', '10', '15', '5', 'E1'], ['1', '15', '25', '10', 'E2']]);
     const details = workingEdgeDetails({ curves: [{ id: c.id, points: c.points, closed: false, stations, sharp: [{ start: 10, end: 25, length: 15 }] }], edges: store.state.workingEdges, unit: 'mm', retouch: null, volume: null });
     expect(details.map((d) => d.row.sharp_length)).toEqual([5, 10]);
     // a core or a general specimen: its measures from the retouch indices stay empty
@@ -574,11 +574,11 @@ describe('the working edges as data', () => {
     const { store, c } = made();
     store.state.specimen.id = 'A';
     addWorkingEdge(store, { curveId: c.id, start: [0, 0, 0], end: [10, 0, 0] });
-    const stations = Array.from({ length: 41 }, (_, k) => ({ position: k, point: [k, 0, 0] as Vec3, three_points: [20, 20, 20], two_lines: [20, 20, 20] }));
-    const curves = [{ curveId: c.id, distances: [2, 5, 10], length: 40, stations }];
+    const stations = Array.from({ length: 41 }, (_, k) => ({ position: k, point: [k, 0, 0] as Vec3, three_points: [20, 20, 20], two_lines: [20, 20, 20], surface_average: [20, 20, 20] }));
+    const curves = [{ curveId: c.id, size: 20, pcts: [10, 25, 50], distances: [2, 5, 10], length: 40, stations }];
     const details = workingEdgeDetails({ curves: [{ id: c.id, points: c.points, closed: false, stations, sharp: null }], edges: store.state.workingEdges, unit: 'mm', retouch: null, volume: null });
     const project = { path: 'a.json', state: store.state as ProjectState, derived: { edgeAngles: { curves }, workingEdges: { edges: details.map((d) => d.row) } }, appVersion: 'x' };
-    const auto = { frame: 'principal' as const, length: 1, width: 1, thickness: 1, surfaceArea: 1, volume: 1, closed: true };
+    const auto = { frame: 'principal' as const, length: 1, width: 1, thickness: 1, surfaceArea: 1, volume: 1, sizeS: 1, closed: true };
     const specimen = batchSpecimen('a.ply', { project, measures: { auto, vertices: null, box: null } }, []);
     const out = batchOutputs([specimen], { excelBom: false }).find((f) => f.suffix === 'working_edges.csv');
     expect(out?.text.trim().split('\n').length).toBe(2);

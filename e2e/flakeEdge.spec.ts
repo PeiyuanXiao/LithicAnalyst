@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { T1, t1Ply, type Vec3 } from './fixtures/meshes';
-import { curveClick, expect, exportFile, loadMesh, nextFrames, openApp, openSection, parseCsv, state, test, toScreen } from './helpers';
+import { addDistances, curveClick, expect, exportFile, loadMesh, nextFrames, openApp, openSection, parseCsv, state, test, toScreen } from './helpers';
 
 const pill = (page: Page, key: string) => page.locator(`#status-${key}`);
 const done = (page: Page, key: string) => expect(pill(page, key)).toHaveAttribute('data-done', 'true');
@@ -139,12 +139,14 @@ test('a closed edge beside a platform outline is measured off the platform, and 
   // the table has no row from the platform
   await page.locator('#app-mode-measure').click();
   await openSection(page, 'edge-angle');
+  await addDistances(page, 'edge', [10]);
   const rows = parseCsv((await exportFile(page, 'edge-angles')).text);
   expect(rows.length).toBeGreaterThan(0);
   expect(new Set(rows.map((r) => r.station)).size).toBe(off.stations.length);
   await page.locator('#app-mode-annotate').click();
 
-  // the outline goes: all round again
+  // the distance and then the outline go: all round again
+  await page.keyboard.press('Control+z');
   await page.keyboard.press('Control+z');
   await expect.poll(async () => (await edgeResult(page))?.stations.length ?? 0).toBeGreaterThan(170);
 });

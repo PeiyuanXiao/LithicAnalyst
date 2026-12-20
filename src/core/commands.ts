@@ -1,4 +1,4 @@
-import type { ConfigCorrections, Curve, FlakeData, ImportRecord, Measurement, Plane, ProjectState, Region, Relation, Scar, Section, Sequence, SpecimenInfo, GmConfig, SharpEdgeRule, WorkingEdge } from './types';
+import type { ConfigCorrections, Curve, FlakeData, ImportRecord, Measurement, Plane, ProjectState, Region, Relation, Scar, Section, Sequence, SpecimenInfo, GmConfig, Sampling, SharpEdgeRule, WorkingEdge } from './types';
 import type { LandmarkData, ProjectStore, SymmetryData } from './store';
 
 /**
@@ -708,6 +708,24 @@ export class SetFlakeCommand implements Command {
     if (!this.mergeKey || next.mergeKey !== this.mergeKey) return false;
     this.after = structuredClone(next.after);
     return true;
+  }
+}
+
+/** Replace the distances the angles are taken at. */
+export class SetSamplingCommand implements Command {
+  readonly createdAt = Date.now();
+  constructor(
+    readonly labelKey: string,
+    private readonly before: Sampling,
+    private readonly after: Sampling,
+  ) {}
+  apply(store: ProjectStore): void {
+    store._setSampling(structuredClone(this.after));
+    store.notify({ kind: 'sampling' });
+  }
+  revert(store: ProjectStore): void {
+    store._setSampling(structuredClone(this.before));
+    store.notify({ kind: 'sampling' });
   }
 }
 

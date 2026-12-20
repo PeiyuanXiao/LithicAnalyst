@@ -1,4 +1,5 @@
-import { EDGE_ANGLE_DISTANCES_MM, EDGE_ANGLE_METHODS } from '../compute/edgeAngle';
+import { EDGE_ANGLE_METHODS } from '../compute/edgeAngle';
+import { parsePct, SAMPLING_MAX_VALUES } from '../compute/sampling';
 import { joinKey, sameAxis } from '../compute/configuration';
 import { isValidShape } from './curveGeometry';
 import { computeDerived, type DerivedResults, type MeshResults } from './derived';
@@ -8,7 +9,7 @@ import { nowIso, uuid } from './ids';
 import { clampFitLength } from '../compute/retouchIndex';
 import { BSA_LEVEL_DEFAULT_MM, bsaSettingsOf, clampBsaLevel } from '../compute/bulb';
 import { GM_TEMPLATE_PARAMETERS } from '../compute/gmTemplate';
-import { DEFAULT_FRAMES, defaultGmConfig, DEFAULT_SHARP_EDGE, GM_CONFIG_VERSION, RETOUCH_AXES, retouchSettingsOf, type BsaSettings, type GmConfig, type ImportRecord, type GmCurveListItem, type GmTemplate, type GmTemplatePoint, type AttributeValue, type ConfigCorrections, type Curve, type CurveCompletion, type DefaultFrame, type FlakeData, type Landmark, type Measurement, type MeasureType, type MeshInfo, type Plane, type PlaneMethod, type ProjectState, type Region, type RegionType, type Relation, type RetouchSettings, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenFrame, type SpecimenInfo, type SymmetryRef, type SymmetrySource, type Vec3, type SharpEdgeRule, type WorkingEdge } from './types';
+import { DEFAULT_FRAMES, defaultGmConfig, defaultSampling, DEFAULT_SHARP_EDGE, SAMPLING_KINDS, GM_CONFIG_VERSION, RETOUCH_AXES, retouchSettingsOf, type BsaSettings, type GmConfig, type ImportRecord, type GmCurveListItem, type GmTemplate, type GmTemplatePoint, type AttributeValue, type ConfigCorrections, type Curve, type CurveCompletion, type DefaultFrame, type FlakeData, type Landmark, type Measurement, type MeasureType, type MeshInfo, type Plane, type PlaneMethod, type ProjectState, type Region, type RegionType, type Relation, type RetouchSettings, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenFrame, type SpecimenInfo, type SymmetryRef, type SymmetrySource, type Vec3, type Sampling, type SharpEdgeRule, type WorkingEdge } from './types';
 import { isFiniteVec, normalize } from './vec';
 
 export const PROJECT_FORMAT = 'lithicanalyst-project';
@@ -32,6 +33,7 @@ export interface ProjectFile {
   symmetry: SymmetryRef[];
   configuration: ConfigCorrections;
   flake: FlakeData;
+  sampling: Sampling;
   sharpEdge: SharpEdgeRule;
   gm: GmConfig;
   workingEdges: WorkingEdge[];
@@ -68,6 +70,7 @@ export function serializeProject(state: Readonly<ProjectState>, appVersion: stri
     symmetry: structuredClone(state.symmetry),
     configuration: structuredClone(state.configuration),
     flake: { ...structuredClone(state.flake), retouch: { ...retouchSettingsOf(state.flake) }, bsa: structuredClone(bsaSettingsOf(state.flake)) },
+    sampling: structuredClone(state.sampling),
     sharpEdge: { ...state.sharpEdge },
     gm: structuredClone(state.gm),
     workingEdges: structuredClone(state.workingEdges),
@@ -183,6 +186,9 @@ export function upgradeDerived(derived: Record<string, unknown>): Record<string,
   if (retouch && 'axis' in retouch) d.retouchIndices = { ...retouch, axis: upgradeTechnical(retouch.axis) };
   const gm = obj(d.gm);
   if (gm && Array.isArray(gm.missing)) d.gm = { ...gm, missing: gm.missing.map(upgradeTechnical) };
+  // (edge angles of before 34j, at distances in mm: not those of any percentage)
+  const edges = obj(d.edgeAngles);
+  if (edges && Array.isArray(edges.curves)) d.edgeAngles = { ...edges, curves: edges.curves.filter((c) => Array.isArray(obj(c)?.pcts)) };
   return d;
 }
 
@@ -343,13 +349,30 @@ function parseRegion(raw: unknown, i: number): Region {
   };
 }
 
-/** The rule for a sharp edge (of a project file, or of a folder's file); what is not understood takes its default. */
+/** The distances of the angles (of a project file, or of a folder's file): percentages only, each once, smallest first; what is not understood takes its default. */
+export function parseSampling(raw: unknown): Sampling {
+  const out = defaultSampling();
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, { values?: unknown; sweep?: unknown } | null | undefined>;
+  for (const kind of SAMPLING_KINDS) {
+    const set = r[kind];
+    const values = Array.isArray(set?.values) ? set.values.map((v) => (typeof v === 'number' ? parsePct(v) : null)).filter((v): v is number => v !== null) : [];
+    const s = (set?.sweep && typeof set.sweep === 'object' ? set.sweep : {}) as Record<string, unknown>;
+    const d = out[kind].sweep;
+    const pct = (v: unknown, fallback: number) => (typeof v === 'number' ? (parsePct(v) ?? fallback) : fallback);
+    out[kind] = {
+      values: [...new Set(values)].sort((a, b) => a - b).slice(0, SAMPLING_MAX_VALUES),
+      sweep: { on: s.on === true, start: pct(s.start, d.start), end: pct(s.end, d.end), step: pct(s.step, d.step) },
+    };
+  }
+  return out;
+}
+
+/** The rule for a sharp edge (of a project file, or of a folder's file); what is not understood takes its default. A rule of before 34j, at a distance in mm, has its distance to be chosen again. */
 export function parseSharpEdge(raw: unknown): SharpEdgeRule {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const distance = r.distance as (typeof EDGE_ANGLE_DISTANCES_MM)[number];
   return {
     method: EDGE_ANGLE_METHODS.find((m) => m === r.method) ?? DEFAULT_SHARP_EDGE.method,
-    distance: EDGE_ANGLE_DISTANCES_MM.includes(distance) ? distance : DEFAULT_SHARP_EDGE.distance,
+    distance_pct: typeof r.distance_pct === 'number' ? parsePct(r.distance_pct) : null,
     threshold: typeof r.threshold === 'number' && Number.isFinite(r.threshold) ? r.threshold : null,
   };
 }
@@ -700,6 +723,7 @@ export function parseProjectFile(input: unknown): ProjectState {
     symmetry: sym.symmetry,
     configuration: { ...parseConfiguration(raw.configuration), biconeRef: sym.biconeRef },
     flake: parseFlake(raw.flake),
+    sampling: parseSampling(raw.sampling),
     sharpEdge: parseSharpEdge(raw.sharpEdge),
     gm: parseGmConfig(raw.gm),
     imports: parseImports(raw.imports, new Set(scars.map((x) => x.id))),

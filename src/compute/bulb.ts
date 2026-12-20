@@ -10,8 +10,6 @@ import { runSync, YIELD_EVERY, type Steps } from './steps';
  * Pure: no DOM, no three.js; long loops yield.
  */
 
-/** Where the bulb angle is taken along the ventral side of the section, from the platform (mm). */
-export const BULB_ANGLE_DISTANCE_MM = 1.0;
 /** The level of the bulb's outline above the reference plane (mm): its default, the range a specimen may set, and its step. */
 export const BSA_LEVEL_DEFAULT_MM = 0.1;
 export const BSA_LEVEL_RANGE_MM = [-1, 1] as const;

@@ -1,7 +1,7 @@
 import { fmtQuantity, quantityUnit, type Quantity } from '../core/format';
 import type { Vec3 } from '../core/types';
 import { onPlane } from './bulb';
-import { angleDeg, EPA_DISTANCES_MM, VI_MEASURES, type BulbConstruction, type FlakeMeasure, type FlakeResult, type IpaConstruction, type MorphConstruction, type ProfileConstruction, type TechConstruction } from './flake';
+import { angleDeg, VI_MEASURES, type BulbConstruction, type EpaMethod, type FlakeAngleKind, type FlakeAngles, type FlakeMeasure, type FlakeResult, type IpaConstruction, type MorphConstruction, type ProfileConstruction, type TechConstruction } from './flake';
 import type { SphereFit } from './sphere';
 import type { SplitParts } from './split';
 
@@ -244,28 +244,37 @@ function chordAndPath(current: 'chord' | 'path', a: Vec3, b: Vec3, path: Vec3[] 
 
 const sectionLine = (p: ProfileConstruction): HintLine => ({ kind: 'line', part: 'section', role: 'other', points: p.section, closed: p.closed });
 
-/** EPA at one of its distances, by three points or by two lines. */
-function epaHint(method: '3pt' | '2ln', i: number, p: ProfileConstruction, value: number): MeasureHint | null {
+/**
+ * EPA or the bulb angle at one of its distances on the section: the platform line, the line to the point there (three points) or the
+ * chord there (two lines), and the angle at the corner, for EPA from the platform line back toward P, for the bulb angle from it on.
+ * Null when the angle is empty.
+ */
+export function flakeAngleHint(kind: FlakeAngleKind, method: EpaMethod, i: number, angles: FlakeAngles, p: ProfileConstruction | null): MeasureHint | null {
+  const set = angles[kind];
+  const value = set[method][i] ?? null;
+  const Q = set.at[i], chord = set.chords[i], { corner } = set;
+  if (value === null || !p?.lineDir || !p.platformLine || !corner) return null;
   const { lineDir, platformLine, E, P } = p;
-  const Q = p.q[i], chord = p.chords[i];
-  if (!lineDir || !platformLine || !Q) return null;
-  const toPlatform: Vec3 = [-lineDir[0], -lineDir[1], -lineDir[2]];
-  const others = p.q.filter((q, k): q is Vec3 => k !== i && !!q);
-  const side = size(sub(Q, E));
-  const radius = Math.min(side, size(sub(platformLine[0], platformLine[1]))) * MEASURE_HINT_PARAMETERS.ARC_SHARE;
-  const out: MeasureHint = [sectionLine(p), { kind: 'dots', part: 'other-distances', role: 'other', points: others }, { kind: 'line', part: 'platform-line', role: 'current', points: platformLine }];
-  if (method === '3pt') {
-    out.push({ kind: 'line', part: 'to-q', role: 'current', points: [E, Q] });
-    out.push(angleArc('arc', 'current', E, toPlatform, unit3(sub(Q, E)), radius, value));
+  const base: Vec3 = kind === 'epa' ? [-lineDir[0], -lineDir[1], -lineDir[2]] : lineDir;
+  const others = set.at.filter((q, k): q is Vec3 => k !== i && !!q);
+  const toward = method === 'three_points' ? Q : chord && chord[1];
+  if (!toward) return null;
+  const side = size(sub(toward, corner));
+  const radius = Math.min(side, size(sub(platformLine[0], platformLine[1]))) * MEASURE_HINT_PARAMETERS.ARC_SHARE * (kind === 'epa' ? 1 : 1.5);
+  const out: MeasureHint = [sectionLine(p)];
+  if (others.length) out.push({ kind: 'dots', part: 'other-distances', role: 'other', points: others });
+  out.push({ kind: 'line', part: 'platform-line', role: 'current', points: platformLine });
+  if (method === 'three_points') {
+    out.push({ kind: 'line', part: 'to-q', role: 'current', points: [corner, toward] });
+    out.push(angleArc('arc', 'current', corner, base, unit3(sub(toward, corner)), radius, value));
   } else {
-    if (!chord) return null;
-    const dir = unit3(sub(chord[1], chord[0]));
-    // the chord where it was taken, and its direction from E, where the angle is shown
-    out.push({ kind: 'line', part: 'chord', role: 'current', points: chord });
-    out.push({ kind: 'line', part: 'chord-direction', role: 'other', points: [E, add(E, dir, side)] });
-    out.push(angleArc('arc', 'current', E, toPlatform, dir, radius, value));
+    const dir = unit3(sub(chord![1], chord![0]));
+    // the chord where it was taken, and its direction from the corner, where the angle is shown
+    out.push({ kind: 'line', part: 'chord', role: 'current', points: chord! });
+    out.push({ kind: 'line', part: 'chord-direction', role: 'other', points: [corner, add(corner, dir, side)] });
+    out.push(angleArc('arc', 'current', corner, base, dir, radius, value));
   }
-  out.push({ kind: 'dots', part: 'points', role: 'current', points: [P, E, Q] });
+  out.push({ kind: 'dots', part: 'points', role: 'current', points: [P, E, ...(Q ? [Q] : [])] });
   return out;
 }
 
@@ -302,27 +311,6 @@ function psiaHint(c: { P: Vec3; ends: [Vec3, Vec3] }, value: number): MeasureHin
     angleArc('arc', 'current', P, unit3(sub(ends[0], P)), unit3(sub(ends[1], P)), radius, value),
     { kind: 'dots', part: 'points', role: 'current', points: [P, ends[0], ends[1]] },
   ];
-}
-
-/** The bulb angle at 1 mm on the section: the platform line, the line to Qv or the chord there, and the angle from the platform line's direction. */
-function bulbAngleHint(method: '3pt' | '2ln', p: ProfileConstruction, value: number): MeasureHint | null {
-  const { lineDir, platformLine, bulbAt: at, bulbQ: Q, bulbChord: chord } = p;
-  if (!lineDir || !platformLine || !Q) return null;
-  const side = size(sub(Q, at));
-  const radius = Math.min(side, size(sub(platformLine[0], platformLine[1]))) * MEASURE_HINT_PARAMETERS.ARC_SHARE * 1.5;
-  const out: MeasureHint = [sectionLine(p), { kind: 'line', part: 'platform-line', role: 'current', points: platformLine }];
-  if (method === '3pt') {
-    out.push({ kind: 'line', part: 'to-q', role: 'current', points: [at, Q] });
-    out.push(angleArc('arc', 'current', at, lineDir, unit3(sub(Q, at)), radius, value));
-  } else {
-    if (!chord) return null;
-    const dir = unit3(sub(chord[1], chord[0]));
-    out.push({ kind: 'line', part: 'chord', role: 'current', points: chord });
-    out.push({ kind: 'line', part: 'chord-direction', role: 'other', points: [at, add(at, dir, side)] });
-    out.push(angleArc('arc', 'current', at, lineDir, dir, radius, value));
-  }
-  out.push({ kind: 'dots', part: 'points', role: 'current', points: [p.P, p.E, Q] });
-  return out;
 }
 
 /**
@@ -366,8 +354,6 @@ function viHint(b: BulbConstruction, i: number, value: number, unit: string): Me
   ];
 }
 
-const EPA_KEY = /^epa_(3pt|2ln)_(\d+)mm$/;
-
 /** The drawing of one of a flake's measures; null when it is empty, or what it was taken from is not known. */
 export function flakeHint(key: FlakeMeasure, r: FlakeResult, unit: string): MeasureHint | null {
   const value = r.measures[key];
@@ -404,9 +390,6 @@ export function flakeHint(key: FlakeMeasure, r: FlakeResult, unit: string): Meas
       return c.ipa ? ipaHint(c.ipa, c.profile, value) : null;
     case 'psia':
       return c.psia ? psiaHint(c.psia, value) : null;
-    case 'bulb_angle_3pt_1mm':
-    case 'bulb_angle_2ln_1mm':
-      return c.profile ? bulbAngleHint(key === 'bulb_angle_3pt_1mm' ? '3pt' : '2ln', c.profile, value) : null;
     case 'bsa':
       return c.bulb ? bsaHint(c.bulb, value) : null;
     case 'vi_0_5mm':
@@ -420,12 +403,6 @@ export function flakeHint(key: FlakeMeasure, r: FlakeResult, unit: string): Meas
             { kind: 'dots', part: 'points', role: 'other', points: [c.popEdges.P] },
           ]
         : null;
-    default: {
-      const e = EPA_KEY.exec(key);
-      if (!e || !c.profile) return null;
-      const i = EPA_DISTANCES_MM.indexOf(Number(e[2]) as (typeof EPA_DISTANCES_MM)[number]);
-      return i >= 0 ? epaHint(e[1] as '3pt' | '2ln', i, c.profile, value) : null;
-    }
   }
 }
 

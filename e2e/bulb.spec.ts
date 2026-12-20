@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { displayPanel, expect, openSection, state, test } from './helpers';
+import { addDistances, displayPanel, expect, openSection, state, test } from './helpers';
 import { t8Bulb } from './fixtures/meshes';
 import { openT8, T8_ENDS } from './t8Setup';
 
@@ -19,11 +19,15 @@ test('the proximal end: its measures in order, as computed, each showing how it 
   const m = (await flake(page))!.measures!;
   // PSIA from the ends placed; the rest in their ranges (coarse mesh: see tests/bulb.test.ts for the exact answers)
   expect(Math.abs(m.psia! - angleAt([0, 0, 0], T8_ENDS[0], T8_ENDS[1]))).toBeLessThan(0.01);
-  expect(m.bulb_angle_3pt_1mm).toBeGreaterThan(110);
-  expect(m.bulb_angle_3pt_1mm).toBeLessThan(140);
-  // the tangent at 1 mm is flatter than the chord from P: the two-line angle is the smaller
-  expect(m.bulb_angle_2ln_1mm).toBeGreaterThan(95);
-  expect(m.bulb_angle_2ln_1mm).toBeLessThan(m.bulb_angle_3pt_1mm!);
+  await addDistances(page, 'epa', [5, 10]);
+  await addDistances(page, 'bulb', [5]);
+  const bulb = (await page.evaluate(() => window.lithicanalyst.flakeAngles()))!.bulb;
+  const [three] = bulb.three_points, [two] = bulb.two_lines;
+  expect(three).toBeGreaterThan(110);
+  expect(three).toBeLessThan(140);
+  // the tangent there is flatter than the chord from P: the two-line angle is the smaller
+  expect(two).toBeGreaterThan(95);
+  expect(two).toBeLessThan(three!);
   expect(m.bsa).toBeGreaterThan(55);
   expect(m.bsa).toBeLessThan(80);
   expect(m.vi_0_5mm!).toBeLessThanOrEqual(m.vi_1_0mm! + 1e-9);
@@ -34,9 +38,9 @@ test('the proximal end: its measures in order, as computed, each showing how it 
   await openSection(page, 'flake');
   // the groups: dimensions, platform, proximal angles, bulb
   await expect(page.locator('#flake-measures .measure-group-title')).toHaveText(['Dimensions', 'Platform', 'Proximal angles (°)', 'Bulb']);
-  const ids = (group: string) => page.locator(`#flake-group-${group} [id^="flake-"]`).evaluateAll((els) => els.map((e) => e.id).filter((id) => !id.endsWith('-unit') && !id.endsWith('-table')));
+  const ids = (group: string) => page.locator(`#flake-group-${group} .num-row [id^="flake-"], #flake-group-${group} td[id^="flake-"]`).evaluateAll((els) => els.map((e) => e.id).filter((id) => !id.endsWith('-unit') && !id.endsWith('-table')));
   expect(await ids('platform')).toEqual(['flake-platform_width_chord', 'flake-platform_width_path', 'flake-platform_depth_chord', 'flake-platform_depth_path', 'flake-platform_area']);
-  expect(await ids('angles')).toEqual(['flake-epa_3pt_1mm', 'flake-epa_3pt_2mm', 'flake-epa_3pt_3mm', 'flake-bulb_angle_3pt_1mm', 'flake-bulb_angle_2ln_1mm', 'flake-ipa', 'flake-psia']);
+  expect(await ids('angles')).toEqual(['flake-epa-three_points-5', 'flake-epa-three_points-10', 'flake-bulb-three_points-5', 'flake-bulb-two_lines-5', 'flake-ipa', 'flake-psia']);
   expect(await ids('bulb')).toEqual(['flake-bsa', 'flake-vi_0_5mm', 'flake-vi_1_0mm', 'flake-vi_1_5mm']);
   await expect(page.locator('#flake-vi-table thead th')).toHaveText(['VI (mm)', '0.5 mm', '1.0 mm', '1.5 mm']);
   // the values as computed (one decimal for angles; the BSA's level in its row's name), no row for the mesh round P
@@ -46,12 +50,12 @@ test('the proximal end: its measures in order, as computed, each showing how it 
   await expect(page.locator('#flake-pop_mesh_edge')).toHaveCount(0);
 
   // each new cell: its drawing on the model
-  for (const k of ['psia', 'bulb_angle_3pt_1mm', 'bulb_angle_2ln_1mm', 'bsa', 'vi_0_5mm', 'vi_1_0mm', 'vi_1_5mm']) {
+  for (const k of ['psia', 'bulb-three_points-5', 'bulb-two_lines-5', 'bsa', 'vi_0_5mm', 'vi_1_0mm', 'vi_1_5mm']) {
     await page.locator(`#flake-${k}`).hover();
-    await expect.poll(async () => (await hint(page)).key, { message: k }).toBe(`flake:${k}`);
+    await expect.poll(async () => (await hint(page)).key, { message: k }).toBe(k.startsWith('bulb-') ? k.replace(/-(\w+)-/, ':$1|') : `flake:${k}`);
     const drawn = (await hint(page)).drawn!;
     expect(drawn.lines, k).toBeGreaterThan(0);
-    if (['psia', 'bulb_angle_3pt_1mm', 'bulb_angle_2ln_1mm', 'bsa'].includes(k)) expect(drawn.arcs, k).toBe(1);
+    if (['psia', 'bulb-three_points-5', 'bulb-two_lines-5', 'bsa'].includes(k)) expect(drawn.arcs, k).toBe(1);
     if (k === 'bsa') expect(drawn.patches).toBe(1);
     if (k.startsWith('vi_')) expect(drawn.dots, k).toBeGreaterThan(0);
   }
@@ -179,7 +183,9 @@ test('without a stated unit (34d): no IPA, and why; nor the BSA and VI, and no v
   const f = await page.evaluate(() => window.lithicanalyst.flake());
   expect(f!.measures!.ipa).toBeNull();
   expect(f!.reasons!.ipa).toBe('no_unit');
-  for (const k of ['bsa', 'vi_1_0mm', 'epa_3pt_1mm'] as const) expect(f!.reasons![k]).toBe('no_unit');
+  for (const k of ['bsa', 'vi_1_0mm'] as const) expect(f!.reasons![k]).toBe('no_unit');
+  await addDistances(page, 'epa', [5]);
+  expect((await page.evaluate(() => window.lithicanalyst.flakeAngles()))!.epa.reasons[0]).toEqual({ three_points: 'no_unit', two_lines: 'no_unit' });
   // PSIA needs no unit
   expect(f!.measures!.psia).not.toBeNull();
   await page.locator('#app-mode-measure').click();

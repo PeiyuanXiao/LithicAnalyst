@@ -101,7 +101,8 @@ describe('automatic measurements', () => {
     const cells = row.split(',');
     expect(cells.slice(0, 2)).toEqual(['open', 'mm']);
     expect(Number(cells[2])).toBeCloseTo(Math.sqrt(12), 3);
-    expect(cells.slice(5)).toEqual(['20', '', 'false', '', '', '', '', '', '', '', '']);
+    expect(head.split(',').slice(5, 9)).toEqual(['surface_area', 'volume', 'size_s', 'closed']);
+    expect(cells.slice(5)).toEqual(['20', '', '', 'false', '', '', '', '', '', '', '', '']);
   });
 });
 

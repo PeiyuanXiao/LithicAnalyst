@@ -1,10 +1,10 @@
 import type { Page } from '@playwright/test';
 import { boxPly, t1Ply, type Vec3 } from './fixtures/meshes';
-import { annotate, drawAxis, drawEdge, drawOutline, placeEnds } from './flakeSetup';
+import { addFlakeDistances, annotate, drawAxis, drawEdge, drawOutline, placeEnds } from './flakeSetup';
 import { curveClick, displayPanel, dragArrow, expect, exportFile, folderPaths, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, specimenPanel, state, test, toScreen } from './helpers';
 
 const FLAKES_HEADER =
-  'specimen_id,unit,frame_source,tech_length,tech_width,tech_thickness,morph_length,morph_width,morph_thickness,morph_tech_angle_deg,platform_width_chord,platform_width_path,platform_depth_chord,platform_depth_path,platform_area,epa_3pt_1mm,epa_3pt_2mm,epa_3pt_3mm,epa_2ln_1mm,epa_2ln_2mm,epa_2ln_3mm,ipa,retouch_axis,retouch_fit_length,removed_volume,erp,erp_filled_share,giur,giur_stations,invasiveness,invasiveness_continuous,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,edge_curvature,edge_curvature_chord,edge_curvature_depth,psia,bulb_angle_3pt_1mm,bulb_angle_2ln_1mm,bsa,bsa_level_mm,bsa_ends_moved,vi_0_5mm,vi_1_0mm,vi_1_5mm,pop_mesh_edge';
+  'specimen_id,unit,frame_source,tech_length,tech_width,tech_thickness,morph_length,morph_width,morph_thickness,morph_tech_angle_deg,platform_width_chord,platform_width_path,platform_depth_chord,platform_depth_path,platform_area,ipa,retouch_axis,retouch_fit_length,removed_volume,erp,erp_filled_share,giur,giur_stations,invasiveness,invasiveness_continuous,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,edge_curvature,edge_curvature_chord,edge_curvature_depth,psia,bsa,bsa_level_mm,bsa_ends_moved,vi_0_5mm,vi_1_0mm,vi_1_5mm,pop_mesh_edge';
 
 const flake = (page: Page) => page.evaluate(() => window.lithicanalyst.flake());
 const measures = async (page: Page) => (await flake(page))?.measures ?? null;
@@ -72,7 +72,12 @@ test('a flake: technological axis, platform outline and ends give the measuremen
   expect(Math.abs(r.platform_depth_chord! - Math.sqrt(104))).toBeLessThan(0.5);
   expect(Math.abs(r.platform_depth_path! - Math.sqrt(104))).toBeLessThan(0.5);
   expect(Math.abs(r.platform_area! - 30 * Math.sqrt(104))).toBeLessThan(6);
-  for (const k of ['epa_3pt_1mm', 'epa_3pt_2mm', 'epa_3pt_3mm', 'epa_2ln_1mm', 'epa_2ln_2mm', 'epa_2ln_3mm'] as const) expect(Math.abs(r[k]! - 69.53)).toBeLessThan(1);
+  // the EPA at the distances added, none of them at first
+  const epa = () => page.evaluate(() => window.lithicanalyst.flakeAngles()!.epa);
+  expect((await epa()).three_points).toEqual([]);
+  await addFlakeDistances(page);
+  await expect.poll(async () => (await epa()).three_points.length).toBe(3);
+  for (const v of [...(await epa()).three_points, ...(await epa()).two_lines]) expect(Math.abs(v! - 69.53)).toBeLessThan(1);
   // (no edge yet, so no ventral face: no IPA)
   expect(r.ipa).toBeNull();
   expect((await page.evaluate(() => window.lithicanalyst.flake()))!.reasons!.ipa).toBe('no_ventral');
@@ -89,7 +94,7 @@ test('a flake: technological axis, platform outline and ends give the measuremen
   const box = (await page.locator('#profile-long').boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.25);
   await expect.poll(async () => (await panel(page)).at).toBeGreaterThan(0.6);
-  for (const id of ['#profile-long-line', '#profile-cross-line', '#profile-p', '#profile-e', '#profile-platform-line', '#profile-scale', '#profile-epa-1']) await expect(page.locator(id)).toBeAttached();
+  for (const id of ['#profile-long-line', '#profile-cross-line', '#profile-p', '#profile-e', '#profile-platform-line', '#profile-scale', '[data-mark="epa"][data-pct="10"]']) await expect(page.locator(id)).toBeAttached();
 
   // the edge gives the ventral face, and IPA: T1's ventral face is flat (no bulb), so the band from 0.25 to 0.75 of the length; on the profile its marks, its line and the angle
   await drawEdge(page);
@@ -262,8 +267,8 @@ test('the type: stays with the project file, the next new model starts with it, 
   expect(file.flake.axis?.matrix?.length).toBe(16);
   await expect.poll(async () => (await page.evaluate(() => window.lithicanalyst.projectJson())).derived.flake?.measures.platform_depth_chord ?? null).not.toBeNull();
   const again = await page.evaluate(() => window.lithicanalyst.projectJson());
-  expect(again.derived.flake?.parameters).toEqual({ STRIP_HALF_WIDTH_RATIO: 0.1, STRIP_NORMAL_OUTLIER_DEG: 60, MIN_AXIS_EDGES: 5, MIN_STRIP_TRIANGLES: 10, FIT_RESAMPLE_COUNT: 200, EPA_DISTANCES_MM: [1, 2, 3], TWO_LINES_LENGTH_MM: 0.5, IPA_BAND_END: 0.75, IPA_BAND_FALLBACK_START: 0.25, IPA_TRIM_SIGMA: 3, IPA_MIN_BAND_SHARE: 0.05, MIN_FIT_POINTS: 2, PLATFORM_REACH_MM: 1, PLATFORM_REACH_EDGES: 5,
-    BULB_ANGLE_DISTANCE_MM: 1, BSA_LEVEL_DEFAULT_MM: 0.1, BSA_LEVEL_RANGE_MM: [-1, 1], BSA_NEAR_POP_MM: 2, BSA_REF_RADIUS_MM: 10, BSA_REF_ITERATIONS: 3, BSA_REF_TRIM_UP: 2, BSA_REF_TRIM: 3, BSA_MIN_PROMINENCE: 3, BSA_OPEN_REACH_MM: 2, VI_WIDTHS_MM: [0.5, 1, 1.5], VI_SAMPLE_MM: 0.02, POP_MESH_RADIUS_MM: 2 });
+  expect(again.derived.flake?.parameters).toEqual({ STRIP_HALF_WIDTH_RATIO: 0.1, STRIP_NORMAL_OUTLIER_DEG: 60, MIN_AXIS_EDGES: 5, MIN_STRIP_TRIANGLES: 10, FIT_RESAMPLE_COUNT: 200, TWO_LINES_LENGTH_MM: 0.5, IPA_BAND_END: 0.75, IPA_BAND_FALLBACK_START: 0.25, IPA_TRIM_SIGMA: 3, IPA_MIN_BAND_SHARE: 0.05, MIN_FIT_POINTS: 2, PLATFORM_REACH_MM: 1, PLATFORM_REACH_EDGES: 5,
+    BSA_LEVEL_DEFAULT_MM: 0.1, BSA_LEVEL_RANGE_MM: [-1, 1], BSA_NEAR_POP_MM: 2, BSA_REF_RADIUS_MM: 10, BSA_REF_ITERATIONS: 3, BSA_REF_TRIM_UP: 2, BSA_REF_TRIM: 3, BSA_MIN_PROMINENCE: 3, BSA_OPEN_REACH_MM: 2, VI_WIDTHS_MM: [0.5, 1, 1.5], VI_SAMPLE_MM: 0.02, POP_MESH_RADIUS_MM: 2 });
 
   // a new model starts as a flake
   await loadMesh(page, { ...t1Ply(), name: 't1b.ply' });
@@ -324,8 +329,8 @@ test('a folder: the list shows and filters the type; the summary has flakes.csv 
   expect(row.frame_source).toBe('technological_axis');
   expect(Number(row.tech_length)).toBeCloseTo(60, 0);
   const manifest = JSON.parse((await folderText(page, (await find('manifest\\.json'))!))!);
-  expect(manifest.parameters.flake).toEqual({ STRIP_HALF_WIDTH_RATIO: 0.1, STRIP_NORMAL_OUTLIER_DEG: 60, MIN_AXIS_EDGES: 5, MIN_STRIP_TRIANGLES: 10, FIT_RESAMPLE_COUNT: 200, EPA_DISTANCES_MM: [1, 2, 3], TWO_LINES_LENGTH_MM: 0.5, IPA_BAND_END: 0.75, IPA_BAND_FALLBACK_START: 0.25, IPA_TRIM_SIGMA: 3, IPA_MIN_BAND_SHARE: 0.05, MIN_FIT_POINTS: 2, PLATFORM_REACH_MM: 1, PLATFORM_REACH_EDGES: 5,
-    BULB_ANGLE_DISTANCE_MM: 1, BSA_LEVEL_DEFAULT_MM: 0.1, BSA_LEVEL_RANGE_MM: [-1, 1], BSA_NEAR_POP_MM: 2, BSA_REF_RADIUS_MM: 10, BSA_REF_ITERATIONS: 3, BSA_REF_TRIM_UP: 2, BSA_REF_TRIM: 3, BSA_MIN_PROMINENCE: 3, BSA_OPEN_REACH_MM: 2, VI_WIDTHS_MM: [0.5, 1, 1.5], VI_SAMPLE_MM: 0.02, POP_MESH_RADIUS_MM: 2 });
+  expect(manifest.parameters.flake).toEqual({ STRIP_HALF_WIDTH_RATIO: 0.1, STRIP_NORMAL_OUTLIER_DEG: 60, MIN_AXIS_EDGES: 5, MIN_STRIP_TRIANGLES: 10, FIT_RESAMPLE_COUNT: 200, TWO_LINES_LENGTH_MM: 0.5, IPA_BAND_END: 0.75, IPA_BAND_FALLBACK_START: 0.25, IPA_TRIM_SIGMA: 3, IPA_MIN_BAND_SHARE: 0.05, MIN_FIT_POINTS: 2, PLATFORM_REACH_MM: 1, PLATFORM_REACH_EDGES: 5,
+    BSA_LEVEL_DEFAULT_MM: 0.1, BSA_LEVEL_RANGE_MM: [-1, 1], BSA_NEAR_POP_MM: 2, BSA_REF_RADIUS_MM: 10, BSA_REF_ITERATIONS: 3, BSA_REF_TRIM_UP: 2, BSA_REF_TRIM: 3, BSA_MIN_PROMINENCE: 3, BSA_OPEN_REACH_MM: 2, VI_WIDTHS_MM: [0.5, 1, 1.5], VI_SAMPLE_MM: 0.02, POP_MESH_RADIUS_MM: 2 });
 });
 
 test('the toolbar: the axis after Select, no tool for the platform ends; the automatic measurements are the flake\'s', async ({ page }) => {

@@ -146,7 +146,7 @@ describe('switching a specimen to generic and back', () => {
 });
 
 describe('what a generic specimen exports', () => {
-  const auto = { frame: 'principal' as const, length: 1, width: 1, thickness: 1, surfaceArea: 1, volume: 1, closed: true };
+  const auto = { frame: 'principal' as const, length: 1, width: 1, thickness: 1, surfaceArea: 1, volume: 1, sizeS: 1, closed: true };
   const specimen = (store: ProjectStore, file: string) => batchSpecimen(file, { project: { path: `${file}.json`, state: store.state as ProjectState, derived: {}, appVersion: 'x' }, measures: { auto, vertices: null, box: { min: [0, 0, 0], max: [1, 1, 1], axes: { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }, source: 'principal' } as never } }, []);
 
   it('leaves the scar attributes of its arrows empty, the columns kept', () => {
