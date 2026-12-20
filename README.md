@@ -94,9 +94,9 @@ Requires Node.js ≥ 20.
 | Dimensions | Length, width and thickness along a flake’s technological axis; morphological length, width and thickness whatever the orientation (largest dimension, then the widths across it), also for cores and generic specimens |
 | Surface area, volume | Of the whole model (volume on closed meshes only) |
 | Platform and bulb | Width and depth (straight and along the surface), area; exterior platform angle (EPA, up to 3 mm from the edge as in Grosman et al., 2022), interior platform angle (IPA) and platform surface interior angle (PSIA; McPherron et al., 2020); bulb angle at 1 mm (Li et al., 2022); bulb surface angle (BSA) and vertical interval (VI) of the bulb (Nagai, 2026) |
-| Edge angles | Of a flake’s edge and a core’s edge, every 1 mm along it and at 2, 5 and 10 mm from it, by three methods: three points, two lines (Schunk et al., 2023) and surface average (Valletta et al., 2020, Artifact3-D); on flakes, means per working edge and the parts of an edge sharper than a threshold |
+| Edge angles | Of a flake’s edge and a core’s edge, every 1 mm along it and at 2, 5 and 10 mm from it, by three methods: three points, two lines (Schunk et al., 2023) and surface average (Valletta et al., 2020, Artifact3-D); means per curve on cores and per working edge on flakes; on flakes, the parts of an edge sharper than a threshold |
 | Volumetric configuration | Cores: faciality, flaking surfaces and their relations, platforms and polarity, on a box or bicone model, drawing on the Logical Analytical System |
-| Symmetry | About a plane the user chooses (a fitted plane, a closed curve or a frame’s mid-plane): volume, area and shape symmetry (0–1; shape as mirror overlap, the flip test in 3D; Hardaker & Dunn, 2005), the two sides’ volumes and areas and, as a supplement, mirror deviation, with a shading by deviation; computed in the background |
+| Symmetry | About a plane the user chooses (a fitted plane, a closed curve or a frame’s mid-plane): volume, area and shape symmetry (shape as mirror overlap, the flip test in 3D; Hardaker & Dunn, 2005), the two sides’ volumes and areas and, as a supplement, mirror deviation |
 | Manual | Distances (straight and along the surface), angles, sections |
 
 #### Retouch (flakes)
@@ -116,7 +116,8 @@ Requires Node.js ≥ 20.
 |:-----------------------------------|:-----------------------------------|
 | Semilandmarks | Along curves; on surfaces, a grid in a flake’s technological frame, or points laid on a template and carried to every specimen by thin-plate spline |
 | Landmark exports | TPS, 3D Slicer `.fcsv` and CSV, with sliding definitions for geomorph and Morpho, and left–right pairs of a flake’s grid semilandmarks for Procrustes asymmetry (Klingenberg et al., 2002) |
-| Figures | Six orthographic views with a scale bar, as PNG or SVG, with a live preview; for one specimen or a folder. Oriented by a specimen frame set from the view, a plane, an arrow, the model file’s axes or the surface normals (Normal Positioning, Grosman et al., 2022), turned about any of its three axes; by the normals the narrower end points up and the more curved face is toward the viewer. `frames.csv` has each specimen’s axes and origin, to bring exported points into its frame |
+| Orientation | A specimen frame from the view, a plane, an arrow, the model file’s axes or the surface normals (Normal Positioning; Grosman et al., 2022); the model’s coordinates are never changed; exported as `frames.csv` |
+| Figures | Six orthographic views with a scale bar, as PNG or SVG, in the specimen frame; for one specimen or a folder |
 | Compare | Agreement between observers on what they annotated: matched arrows, curves, landmarks and technological axes, region overlap, Cohen’s and Fleiss’ κ, ICC of manual measurements |
 | Folders | Every model of a folder, its project files kept alongside, a default frame for new cores and generic specimens, and summary exports |
 | IGES import | Scar vectors drawn in other programs, from IGES line segments; placed on the model by pairs of points (Kabsch, by Horn, 1987) and a trimmed point-to-plane ICP (Chen & Medioni, 1992; Chetverikov et al., 2002), the model never moved |

@@ -820,6 +820,7 @@ export const STRINGS = {
   'dlg.restore.title': { zh: '恢复上次的标注？', en: 'Restore your last session?', it: 'Ripristinare l’ultima sessione?', fr: 'Restaurer la dernière session ?', de: 'Letzte Sitzung wiederherstellen?', es: '¿Restaurar la última sesión?', vi: 'Khôi phục phiên làm việc trước?' },
   'dlg.restore.body': { zh: '{what} · {time}', en: '{what} · {time}', it: '{what} · {time}', fr: '{what} · {time}', de: '{what} · {time}', es: '{what} · {time}', vi: '{what} · {time}' },
   'dlg.restore.yes': { zh: '恢复', en: 'Restore', it: 'Ripristina', fr: 'Restaurer', de: 'Wiederherstellen', es: 'Restaurar', vi: 'Khôi phục' },
+  'dlg.restore.kept': { zh: '打开项目文件', en: 'Open project file' },
   'dlg.restore.no': { zh: '重新开始', en: 'Start fresh', it: 'Ricomincia', fr: 'Recommencer', de: 'Neu beginnen', es: 'Empezar de cero', vi: 'Bắt đầu mới' },
   'dlg.mismatch.title': { zh: '模型不一致', en: 'Model mismatch', it: 'Modello non corrispondente', fr: 'Modèle différent', de: 'Modell passt nicht', es: 'El modelo no coincide', vi: 'Mô hình không khớp' },
   'dlg.mismatch.body': { zh: '项目文件对应的模型：{file}', en: 'This project belongs to {file}.', it: 'Questo progetto appartiene a {file}.', fr: 'Ce projet appartient à {file}.', de: 'Dieses Projekt gehört zu {file}.', es: 'Este proyecto corresponde a {file}.', vi: 'Dự án này thuộc về {file}.' },

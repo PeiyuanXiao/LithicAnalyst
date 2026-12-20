@@ -15,16 +15,26 @@ export function runSync<T>(steps: Steps<T>): T {
 
 const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+let running = 0;
+
+/** How many computations `runSliced` has under way. */
+export const slicedRunning = (): number => running;
+
 /** Run in slices of about `budgetMs`, giving the browser a turn in between. */
 export async function runSliced<T>(steps: Steps<T>, budgetMs = 12): Promise<T> {
-  let start = performance.now();
-  for (;;) {
-    const r = steps.next();
-    if (r.done) return r.value;
-    if (performance.now() - start > budgetMs) {
-      await nextTask();
-      start = performance.now();
+  running++;
+  try {
+    let start = performance.now();
+    for (;;) {
+      const r = steps.next();
+      if (r.done) return r.value;
+      if (performance.now() - start > budgetMs) {
+        await nextTask();
+        start = performance.now();
+      }
     }
+  } finally {
+    running--;
   }
 }
 

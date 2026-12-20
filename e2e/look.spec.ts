@@ -431,13 +431,22 @@ test.describe('with motion', () => {
     await annotate(page);
     await page.locator('#app-mode-measure').click();
     await expect.poll(() => page.evaluate(() => window.lithicanalyst.flake()?.measures?.epa_3pt_2mm ?? null)).not.toBeNull();
+    // (the platform's values come after the EPA, and flash if the list is in sight by then: they are in before looking)
+    const idle = () => page.evaluate(() => window.lithicanalyst.idle());
+    await expect.poll(idle).toBe(true);
     // what annotating changed while the list was out of sight does not flash now
     await expect(page.locator('#flake-measures .is-flash')).toHaveCount(0);
-    // every cell that flashes from now on (a flash lasts 900 ms, and the rows are made anew)
+    // every value that begins to flash from now on (its cell, or the row that holds it): one still at it is not counted again when
+    // another's flash ends
     await page.evaluate(() => {
       const seen = new Set<string>();
       (window as unknown as { flashed: Set<string> }).flashed = seen;
-      new MutationObserver(() => document.querySelectorAll('#flake-measures .is-flash[id]').forEach((e) => seen.add(e.id))).observe(document.querySelector('#flake-measures')!, { subtree: true, childList: true, attributes: true });
+      new MutationObserver((changes) => {
+        for (const c of changes) {
+          const e = c.target as HTMLElement;
+          if (e.classList.contains('is-flash') && !/\bis-flash\b/.test(c.oldValue ?? '')) seen.add(e.id || e.querySelector('[id]')!.id);
+        }
+      }).observe(document.querySelector('#flake-measures')!, { subtree: true, attributeFilter: ['class'], attributeOldValue: true });
     });
     const flashed = () => page.evaluate(() => [...(window as unknown as { flashed: Set<string> }).flashed].sort());
     // no unit: what is taken at so many millimetres goes
@@ -446,12 +455,13 @@ test.describe('with motion', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('#flake-epa_3pt_2mm')).toHaveText('—');
     await expect.poll(flashed).toContain('flake-epa_3pt_2mm');
-    // the values that did not change stay still
+    // the values that did not change stay still, once all that the unit changes is computed
+    await expect.poll(idle).toBe(true);
     expect(await flashed()).not.toContain('flake-tech_length');
     await page.evaluate(() => (window as unknown as { flashed: Set<string> }).flashed.clear());
     await page.keyboard.press('Control+z');
     await expect(page.locator('#flake-epa_3pt_2mm')).not.toHaveText('—');
-    await nextFrames(page, 3);
+    await expect.poll(idle).toBe(true);
     expect(await flashed()).toEqual([]);
   });
 

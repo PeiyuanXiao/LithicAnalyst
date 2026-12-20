@@ -102,6 +102,8 @@ export interface LithicApi {
   nextCurveType(): string | null;
   placePlatformEnd(point: Vec3): void;
   landmarkDiameter(id: string): number | null;
+  /** Nothing is computed in the background or waits to be (see src/ui/app.ts). */
+  idle(): boolean;
   tweening(): boolean;
   unsaved(): boolean;
   folderSavePending(): boolean;

@@ -12,7 +12,7 @@ import { intersectPlaneSteps, type PrincipalAxes, type Polyline } from '../compu
 import { MEASURED_LINE_PARAMETERS, measuredLine, type MeasuredLine } from '../compute/measuredLine';
 import { bandPiecesSteps, mergePieces, retouchSideSteps, type RetouchSide } from '../compute/retouchBand';
 import { computePlane, regionPlaneSteps, type PlaneResult } from '../compute/planes';
-import { runSliced, runSync } from '../compute/steps';
+import { runSliced, runSync, slicedRunning } from '../compute/steps';
 import { SNAP_MODES, type SnapMode } from '../compute/surfacePath';
 import { applyDefaultFrame, wantsDefaultFrame, importScars, addWorkingEdge, deleteWorkingEdge, generateWorkingEdges, otherWorkingEdgeStretch, updateWorkingEdge, addLandmark, completeCurveLoop, withPlatformEnds, withRetouchCurvesKept, deleteTechnologicalAxis, setGmConfig, setRegionRetouchLayer, setRetouchAxis, setRetouchFitLength, setRetouchFlip, setSharpEdge, placePlatformEnd, setSpecimenType, setTechnologicalAxis, setBsaEnds, setBsaLevel, TECHNOLOGICAL_FRAME, useBiconeCurve, deleteSymmetry, deleteLandmark, deleteSemilandmarkSet, addPlane, addRegion, addSequence, deleteCurve, deleteMeasurement, deletePlane, deleteRegion, deleteRelation, deleteScar, deleteSection, deleteSequence, relationBetween, setCurveAttribute, setRegionType, setRelation, setScarAttribute, setScarSequence, updateSpecimen } from '../core/actions';
 import type { AutoMeasurements, GmDerived, MeshResults } from '../core/derived';
@@ -23,7 +23,7 @@ import { backRidges, keyIndex, CURVE_FIELDS, GENERIC_REGION_TYPE, hasEdgeAngles,
 import { parseDefaultFrame, parseGmConfig, parseProjectFile, parseSharpEdge, serializeProject, type ProjectFile } from '../core/schema';
 import { emptyProject, ProjectStore, type Change } from '../core/store';
 import { hasVector, retouchSettingsOf, scarsToCheck, type DefaultFrame, type SpecimenFrame, type RetouchAxisChoice, type Curve, type Measurement, type ProjectState, type RegionType, type Scar, type Section, type GmConfig, type MeshInfo, type SharpEdgeRule, type TechnologicalAxis, type Vec3 } from '../core/types';
-import { autosaveAvailable, autosaveFits, readAutosave, readPref, writeAutosave, writePref } from '../io/autosave';
+import { autosaveAvailable, clearAutosave, readAutosave, readPref, writeAutosave, writePref } from '../io/autosave';
 import { configurationCsv, curveCsv, edgeAnglesCsv, edgeSharpCsv, invasivenessCsv, retouchAnglesCsv, retouchSectionsCsv, retouchSegmentsCsv, flakesCsv, flakingSurfacesCsv, framesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv } from '../io/csv';
 import { buildLoadedMesh, extensionOf, MeshLoadError, readMeshFile, type LoadedMesh } from '../io/loadMesh';
 import { APP_DIR, baseName, DEFAULT_FRAME_FILE, GM_CONFIG_FILE, SHARP_EDGE_FILE, folderPicker, igesFor, freshFolder, legacyProjectPathFor, projectPathFor, specimenIds, timeStamp, workspaceFromFiles, workspaceFromHandle, type DirectoryHandle, type Workspace } from '../io/workspace';
@@ -441,7 +441,6 @@ export class App implements AppApi {
   private agreementBusyFlag = false;
   private agreementStale = true;
   private agreementToken = 0;
-  private agreementTimer = 0;
   /** What the numbers in FaceLabels stand for (the codes, then the observers' own texts). */
   private faceTypes: string[] = [...FACE_TYPES];
   private faceAreas: Float32Array | null = null;
@@ -488,8 +487,9 @@ export class App implements AppApi {
   private heightToken = 0;
   private heightRangeUnits: number | null = null;
   private contourLayer: ContourLayer | null = null;
-  private curvTimer = 0;
   private curvBusy = false;
+  /** Background computations asked for and not begun yet, by what they compute. */
+  private readonly waiting = new Map<string, number>();
   private pendingProject: ProjectState | null = null;
   /**
    * The file the open model's project is saved into: chosen in the save dialog, opened or dropped (File System Access
@@ -506,8 +506,12 @@ export class App implements AppApi {
   private autosaveWarned = false;
   /** The last autosave could not be written (the browser's storage is full). */
   private autosaveFailed = false;
-  /** Edits since the project file was last saved (downloaded): what a read-only folder would lose. */
+  /** Edits since the project file was last written (downloaded; in a read-only folder, kept for the session): what would be lost. */
   private unsaved = false;
+  /** Edits since the project was opened, written or not: results that come in later are written too (opening one writes nothing). */
+  private edited = false;
+  /** The last write of a project into the folder: each waits for the one before, so that the file ends up with the last. */
+  private folderWriting: Promise<void> = Promise.resolve();
   private closeItem: HTMLButtonElement | null = null;
   private occlusionDirty = true;
   private lastOcclusion = 0;
@@ -578,7 +582,6 @@ export class App implements AppApi {
   /** A flake's measurements, and what the profile panel draws from them. */
   private flake: FlakeResult | null = null;
   private flakeToken = 0;
-  private flakeTimer = 0;
   /** The specimen's type and unit as the flake was last measured with. */
   private specimenKey = '';
   /** Where the smaller piece along the platform outline lies, for the outline it was found from. */
@@ -612,7 +615,6 @@ export class App implements AppApi {
   /** Each measured curve's edge angles, and what they were computed from. */
   private edgeResults = new Map<string, { key: string; result: EdgeAngleResult | null }>();
   private edgeToken = 0;
-  private edgeTimer = 0;
   /** The method the edge angles are shown by (chart, means, colours): a preference, never in the file; all are exported. */
   edgeMethod: EdgeAngleMethod = savedMethod('edgeMethod', EDGE_ANGLE_METHODS);
   /** The method a flake's EPA is shown by: a preference too. */
@@ -621,7 +623,6 @@ export class App implements AppApi {
   edgeSeries = 'all';
   edgeColorMode: 'angle' | 'sharp' = 'angle';
   private retouchResults = new Map<string, { key: string; result: RetouchAngleResult | null; sections: Array<StationSection | null>; length: number }>();
-  private retouchTimer = 0;
   private retouchToken = 0;
   /** Counts the partitions made: the retouch layers go by the pieces. */
   private partitionVersion = 0;
@@ -630,7 +631,6 @@ export class App implements AppApi {
   /** A flake's retouch indices, and what they were made from. */
   private retouchIndex: RetouchIndexResult | null = null;
   private retouchIndexKey = '';
-  private retouchIndexTimer = 0;
   private retouchIndexToken = 0;
   /** The plan the segments lie on, kept while its inputs stay. */
   private retouchFrame: { key: string; frame: SegmentFrameResult; outline: SegmentOutline | null } | null = null;
@@ -678,7 +678,6 @@ export class App implements AppApi {
   private gmTreesOf = -1;
   /** A template is being laid. */
   private gmLaying = false;
-  private gmTimer = 0;
   private gmToken = 0;
   private gmLayer: GmLayer | null = null;
   private hintLayer: HintLayer | null = null;
@@ -1852,7 +1851,7 @@ export class App implements AppApi {
     if (['scars', 'sequences', 'reset'].includes(c.kind)) this.updateSequenceBar();
     this.relationChip?.update();
     const wasUnsaved = this.unsaved;
-    this.unsaved = c.kind !== 'reset';
+    this.unsaved = this.edited = c.kind !== 'reset';
     // a read-only folder: the first edit makes something to download
     if (this.unsaved && !wasUnsaved && this.workspace && !this.workspace.writable) this.sidebar.refresh('workspace');
     if (c.kind !== 'reset') {
@@ -2441,12 +2440,11 @@ export class App implements AppApi {
         break;
       case 'curvature':
         // the scale slider can ask for up to 100 passes; wait until it settles
-        clearTimeout(this.curvTimer);
-        this.curvTimer = window.setTimeout(() => {
+        this.computeSoon('curvature', 120, () => {
           if (this.display.shading === 'curvature') void this.updateCurvatureColors();
           // curves snap at the shading scale
           this.refreshCurveTool();
-        }, 120);
+        });
         break;
       case 'arrows':
         this.syncAnnotations();
@@ -3579,10 +3577,19 @@ export class App implements AppApi {
     if (!fr.ok) this.feedback.toast(t(`axis.${fr.reason}`), 'warn', 4000);
   }
 
-  /** Measure the flake again shortly: several changes of one step make one computation. */
+  /** Compute `what` in `ms`; asked for again before that, the wait starts anew (several changes of one step make one computation). */
+  private computeSoon(what: string, ms: number, run: () => unknown): void {
+    clearTimeout(this.waiting.get(what));
+    const timer = window.setTimeout(() => {
+      this.waiting.delete(what);
+      void run();
+    }, ms);
+    this.waiting.set(what, timer);
+  }
+
+  /** Measure the flake again shortly. */
   private scheduleFlake(): void {
-    clearTimeout(this.flakeTimer);
-    this.flakeTimer = window.setTimeout(() => void this.updateFlake(), 30);
+    this.computeSoon('flake', 30, () => this.updateFlake());
   }
 
   /** The flake's platform region: the pieces of surface of its `platform` regions, and their area. */
@@ -3666,11 +3673,7 @@ export class App implements AppApi {
     this.updateProfile();
     this.syncCrossSection();
     this.refreshHint();
-    // the file holds the results too
-    if (this.unsaved) {
-      this.scheduleAutosave();
-      this.scheduleFolderSave();
-    }
+    this.keepResults();
   }
 
   /** The morphological dimensions of a mesh: computed once. */
@@ -3735,8 +3738,7 @@ export class App implements AppApi {
   }
 
   private scheduleGm(): void {
-    clearTimeout(this.gmTimer);
-    this.gmTimer = window.setTimeout(() => void this.updateGm(), 60);
+    this.computeSoon('gm', 60, () => this.updateGm());
   }
 
   /** A flake's points from its annotations and the configuration (in slices); the last request wins. */
@@ -3773,10 +3775,7 @@ export class App implements AppApi {
     this.sidebar.refresh('landmarks');
     this.updateStatus();
     if (this.workspace) this.sidebar.refresh('workspace');
-    if (this.unsaved) {
-      this.scheduleAutosave();
-      this.scheduleFolderSave();
-    }
+    this.keepResults();
   }
 
   /** Where the points by a template go on the open model; a region's tree stays while the pieces do. */
@@ -4030,8 +4029,7 @@ export class App implements AppApi {
   }
 
   private scheduleRetouchAngles(): void {
-    clearTimeout(this.retouchTimer);
-    this.retouchTimer = window.setTimeout(() => void this.updateRetouchAngles(), 60);
+    this.computeSoon('retouchAngles', 60, () => this.updateRetouchAngles());
   }
 
   /** The retouch layers along the curves measured (in slices): only of those whose curve, unit, pieces or layers changed; the last request wins. */
@@ -4071,15 +4069,11 @@ export class App implements AppApi {
     if (!changed) return;
     this.sidebar.refresh('edge');
     this.syncAnnotations();
-    if (this.unsaved) {
-      this.scheduleAutosave();
-      this.scheduleFolderSave();
-    }
+    this.keepResults();
   }
 
   private scheduleRetouchIndices(): void {
-    clearTimeout(this.retouchIndexTimer);
-    this.retouchIndexTimer = window.setTimeout(() => void this.updateRetouchIndices(), 60);
+    this.computeSoon('retouchIndices', 60, () => this.updateRetouchIndices());
   }
 
   /** A flake's retouch indices (in slices), from the stations' sections: the mesh is not cut again; the last request wins. */
@@ -4147,10 +4141,7 @@ export class App implements AppApi {
     if (this.planEdgeId && !this.workingEdgeDetails().some((d) => d.row.id === this.planEdgeId)) this.planEdgeId = null;
     this.updateRetouch();
     this.sidebar.refresh('retouch');
-    if (this.fitPreview === null && this.unsaved) {
-      this.scheduleAutosave();
-      this.scheduleFolderSave();
-    }
+    if (this.fitPreview === null) this.keepResults();
   }
 
   // ------------------------------------------------------------ the retouch mode
@@ -4667,8 +4658,7 @@ export class App implements AppApi {
   }
 
   private scheduleEdgeAngles(): void {
-    clearTimeout(this.edgeTimer);
-    this.edgeTimer = window.setTimeout(() => void this.updateEdgeAngles(), 40);
+    this.computeSoon('edgeAngles', 40, () => this.updateEdgeAngles());
   }
 
   /** The edge angles of the curves measured (in slices): only of those that changed; the last request wins. */
@@ -4694,10 +4684,7 @@ export class App implements AppApi {
     this.syncAnnotations();
     this.updateRetouch();
     this.refreshHint();
-    if (this.unsaved) {
-      this.scheduleAutosave();
-      this.scheduleFolderSave();
-    }
+    this.keepResults();
   }
 
   // ------------------------------------------------------------ working edges
@@ -5595,8 +5582,9 @@ export class App implements AppApi {
     this.folderSaveTimer = window.setTimeout(() => void this.flushFolderSave(), 800);
   }
 
+  /** Write what is waiting to be written into the folder, and wait for a write under way. */
   private async flushFolderSave(): Promise<void> {
-    if (!this.folderSaveTimer) return;
+    if (!this.folderSaveTimer) return this.folderWriting;
     clearTimeout(this.folderSaveTimer);
     this.folderSaveTimer = 0;
     this.keepSessionProject();
@@ -5608,26 +5596,43 @@ export class App implements AppApi {
   }
 
   /** Write the open model's project into the writable folder; `asked`: Save asked for it (now, and it says where). */
-  private async writeFolderProject(file: ProjectFile, text: string, savedAt: number, asked: boolean): Promise<void> {
+  private writeFolderProject(file: ProjectFile, text: string, savedAt: number, asked: boolean): Promise<void> {
     const ws = this.workspace;
-    if (!ws?.writable || this.wsIndex < 0) return;
+    if (!ws?.writable || this.wsIndex < 0) return this.folderWriting;
     // the same contents are not written again a moment later
     if (asked) {
       clearTimeout(this.folderSaveTimer);
       this.folderSaveTimer = 0;
     }
     const path = projectPathFor(ws.meshes[this.wsIndex]);
-    const sha = this.store.state.mesh?.sha256;
-    try {
-      await ws.write(path, text);
-      // the folder's copy is the project file: saved (unless another model opened meanwhile)
-      if (this.store.state.mesh?.sha256 === sha) this.store.history.markSaved(savedAt);
-      this.projectIndex?.add(path, structuredClone(file));
-      this.sidebar.refresh('workspace');
-      if (asked) this.feedback.toast(t('toast.savedFolder', { path }));
-    } catch (e) {
-      this.feedback.toast(t('workspace.saveFailed', { msg: (e as Error).message }), 'error');
-    }
+    const written = this.savedMark(file, savedAt);
+    this.folderWriting = this.folderWriting.then(async () => {
+      try {
+        await ws.write(path, text);
+        // the folder's copy is the project file
+        written();
+        this.projectIndex?.add(path, structuredClone(file));
+        this.sidebar.refresh('workspace');
+        if (asked) this.feedback.toast(t('toast.savedFolder', { path }));
+      } catch (e) {
+        this.feedback.toast(t('workspace.saveFailed', { msg: (e as Error).message }), 'error');
+      }
+    });
+    return this.folderWriting;
+  }
+
+  /**
+   * For the moment the open model's project file (`file`, its state `savedAt`) has been written: the browser's autosave of the
+   * model goes, and the state is saved (unless another model opened meanwhile), nothing being unsaved but the edits made since.
+   */
+  private savedMark(file: ProjectFile, savedAt: number): () => void {
+    const loaded = this.loaded, path = this.modelPath;
+    return () => {
+      if (file.mesh) clearAutosave(file.mesh.sha256, path, file);
+      if (this.loaded !== loaded) return;
+      this.store.history.markSaved(savedAt);
+      if (this.store.history.stateId === savedAt) this.unsaved = false;
+    };
   }
 
   /** A read-only folder: the open model's project is kept in memory for the session (not in the browser's small storage). */
@@ -5640,6 +5645,8 @@ export class App implements AppApi {
     this.sessionProjects.set(path, JSON.stringify(file, null, 2));
     this.projectIndex?.add(projectPathFor(path), structuredClone(file));
     this.undownloaded.add(path);
+    // (in memory is not in a file: the browser's autosave is written all the same, and stays)
+    this.flushAutosave();
     this.unsaved = false;
     this.sidebar.refresh('workspace');
   }
@@ -6395,8 +6402,7 @@ export class App implements AppApi {
   private scheduleAgreement(): void {
     this.agreementStale = true;
     if (this.mode !== 'compare') return;
-    clearTimeout(this.agreementTimer);
-    this.agreementTimer = window.setTimeout(() => void this.updateAgreement(), 200);
+    this.computeSoon('agreement', 200, () => this.updateAgreement());
   }
 
   /** The number of a region type in FaceLabels: the codes, then the observers' own texts as they turn up. */
@@ -7322,9 +7328,10 @@ export class App implements AppApi {
       void this.writeFolderProject(file, text, savedAt, true);
       return;
     }
+    const written = this.savedMark(file, savedAt);
     const bound = !as && this.projectHandle?.sha256 === sha ? this.projectHandle : null;
     if (bound) {
-      void this.writeProjectHandle(bound, askToWrite(bound.handle, bound.granted), text, savedAt);
+      void this.writeProjectHandle(bound, askToWrite(bound.handle, bound.granted), text, written);
       return;
     }
     const pick = saveFilePicker();
@@ -7349,16 +7356,16 @@ export class App implements AppApi {
         return;
       }
       // in a folder the folder's copy stays the project: this was a copy
-      if (!folder && this.store.state.mesh?.sha256 === sha) {
-        this.projectHandle = { handle, sha256: sha, granted: true };
-        this.store.history.markSaved(savedAt);
+      if (!folder) {
+        if (this.store.state.mesh?.sha256 === sha) this.projectHandle = { handle, sha256: sha, granted: true };
+        written();
       }
       this.feedback.toast(t('toast.saved', { name: handle.name }));
     })();
   }
 
   /** Overwrite the file the project came from or was saved to; a failure leaves the changes unsaved (no download instead). */
-  private async writeProjectHandle(bound: NonNullable<App['projectHandle']>, permitted: Promise<boolean>, text: string, savedAt: number): Promise<void> {
+  private async writeProjectHandle(bound: NonNullable<App['projectHandle']>, permitted: Promise<boolean>, text: string, written: () => void): Promise<void> {
     const name = bound.handle.name;
     try {
       if (!(await permitted)) throw new Error(t('toast.notPermitted'));
@@ -7369,7 +7376,7 @@ export class App implements AppApi {
       this.feedback.toast(t('toast.saveFailed', { name, msg: (e as Error).message }), 'error');
       return;
     }
-    if (this.store.state.mesh?.sha256 === bound.sha256) this.store.history.markSaved(savedAt);
+    written();
     this.feedback.toast(t('toast.saved', { name }));
   }
 
@@ -7385,7 +7392,9 @@ export class App implements AppApi {
       // a read-only folder: this model's edits are downloaded now
       this.keepSessionProject();
       this.undownloaded.delete(this.currentFile());
-      this.unsaved = false;
+      // (whether a download went through cannot be known: the browser's autosave stays)
+      this.flushAutosave();
+      if (this.store.history.stateId === savedAt) this.unsaved = false;
       this.sidebar.refresh('workspace');
     });
   }
@@ -7747,8 +7756,8 @@ export class App implements AppApi {
    * Close the model: finish the tool's work and the pending saves, let go of the
    * model and its layers, the undo history, the selection and the observers
    * compared with it, leave the folder, and go back to the start page. Asks first only
-   * when edits would be lost: a read-only folder with edits not downloaded, or
-   * an autosave that failed. With no model, only the last of that.
+   * when edits would be lost: a read-only folder with edits not downloaded, or edits that
+   * are in no project file when the autosave failed too. With no model, only the last of that.
    */
   async closeModel(): Promise<void> {
     if (this.batch) return;
@@ -7765,7 +7774,7 @@ export class App implements AppApi {
     await this.flushFolderSave();
     this.flushAutosave();
     const readOnly = !!this.workspace && !this.workspace.writable;
-    const reason = this.autosaveFailed ? 'dlg.closeModel.autosaveFailed' : readOnly && this.lossOnLeaving() ? 'dlg.closeModel.notDownloaded' : null;
+    const reason = this.autosaveFailed && this.unsaved ? 'dlg.closeModel.autosaveFailed' : readOnly && this.lossOnLeaving() ? 'dlg.closeModel.notDownloaded' : null;
     if (reason && !(await this.feedback.confirm(t('dlg.closeModel.title'), t(reason), t('dlg.closeModel.yes'), t('dlg.cancel')))) return;
     this.setTool('select');
     this.releaseMesh();
@@ -7855,38 +7864,36 @@ export class App implements AppApi {
     }
     // the first project file made on this very model (an old one next to it may belong to another)
     const kept = opts.project?.find((p) => p.mesh?.sha256 === loaded.info.sha256) ?? null;
-    if (opts.quiet) {
-      if (kept) this.applyProject(kept, null);
-      return;
-    }
-    const found = readAutosave(loaded.info.sha256);
-    const entry = found && autosaveFits(found, this.modelPath, this.workspace?.meshes ?? []) ? found : null;
-    // the project next to the model wins, unless the browser holds later edits of it
-    const later = (entry?.file as { modifiedAt?: string } | undefined)?.modifiedAt ?? '';
-    if (kept && !(later > kept.modifiedAt)) {
+    const saved = opts.quiet ? null : await this.autosaveToRestore(loaded, kept);
+    if (saved) {
+      this.applyProject(saved, null);
+      this.feedback.toast(t('toast.restored', { what: countsText(saved) }));
+    } else if (kept) {
+      // whatever became of the autosave: an empty project here would be written over the file with the next edit
       this.applyProject(kept, null);
-      return;
     }
-    if (!entry) return;
+  }
+
+  /** The model's autosave, if it has later edits than the project file kept with the model (`kept`) and the user wants them back. */
+  private async autosaveToRestore(loaded: LoadedMesh, kept: ProjectState | null): Promise<ProjectState | null> {
+    const entry = readAutosave(loaded.info.sha256, this.modelPath, this.workspace?.meshes ?? []);
+    if (!entry) return null;
+    if (kept && !(((entry.file as { modifiedAt?: string }).modifiedAt ?? '') > kept.modifiedAt)) return null;
     let saved: ProjectState;
     try {
       saved = parseProjectFile(entry.file);
     } catch (e) {
       this.feedback.toast(t('error.project', { msg: (e as Error).message }), 'error');
-      return;
+      return null;
     }
-    if (!saved.scars.length && !saved.curves.length && !saved.measurements.length && !saved.flake.axis) return;
-    const when = new Date(entry.savedAt).toLocaleString(dateLocale());
-    const what = countsText(saved);
+    if (!saved.scars.length && !saved.curves.length && !saved.measurements.length && !saved.flake.axis) return null;
     const ok = await this.feedback.confirm(
       t('dlg.restore.title'),
-      t('dlg.restore.body', { what, time: when }),
+      t('dlg.restore.body', { what: countsText(saved), time: new Date(entry.savedAt).toLocaleString(dateLocale()) }),
       t('dlg.restore.yes'),
-      t('dlg.restore.no'),
+      t(kept ? 'dlg.restore.kept' : 'dlg.restore.no'),
     );
-    if (!ok) return;
-    this.applyProject(saved, null);
-    this.feedback.toast(t('toast.restored', { what }));
+    return ok ? saved : null;
   }
 
   /** `handle`: the file's (File System Access API), where it came from the open dialog or a drop; Save then writes it again. */
@@ -7931,6 +7938,13 @@ export class App implements AppApi {
 
   // ------------------------------------------------------------ autosave
 
+  /** Results came in: the project file holds them too. */
+  private keepResults(): void {
+    if (!this.edited) return;
+    this.scheduleAutosave();
+    this.scheduleFolderSave();
+  }
+
   private scheduleAutosave(): void {
     if (!this.autosaveOk) return;
     clearTimeout(this.autosaveTimer);
@@ -7947,11 +7961,12 @@ export class App implements AppApi {
   private writeAutosaveNow(): void {
     this.autosaveTimer = 0;
     const st = this.store.state;
-    if (!st.mesh) return;
+    // what its project file has needs no copy here
+    if (!st.mesh || !this.unsaved) return;
     const ok = writeAutosave(st.mesh.sha256, serializeProject(st, __APP_VERSION__, this.meshResults()), this.modelPath);
     this.autosaveFailed = !ok;
-    // the browser's storage is small; say so once instead of failing silently
-    if (!ok && !this.autosaveWarned) {
+    // the browser's storage is small; say so once instead of failing silently (a writable folder has the project file instead)
+    if (!ok && !this.autosaveWarned && !(this.workspace?.writable && this.modelPath !== null)) {
       this.autosaveWarned = true;
       this.feedback.toast(t('toast.autosaveFull'), 'warn', 6000);
     }
@@ -8661,6 +8676,13 @@ export class App implements AppApi {
       nextCurveType: () => this.nextCurveType,
       /** A landmark's diameter on the screen as drawn, in CSS pixels. */
       landmarkDiameter: (id: string) => this.landmarkLayer?.screenDiameter(id) ?? null,
+      /**
+       * Nothing is computed in the background or waits to be: no result is still to come for what was done so far (the mesh's and
+       * a flake's measures, the regions and planes, symmetry, edge and retouch angles and indices, the GM points, curvature and
+       * height colours, the comparison, a folder's batch). Saving and the figure's preview are not computations: see
+       * `folderSavePending`, `figurePreview`.
+       */
+      idle: () => !this.waiting.size && !slicedRunning() && !this.symmetry.busy && !this.curvBusy && !this.agreementBusyFlag && !this.batch,
       /** Whether anything in the view is still coming in. */
       tweening: () => this.viewer?.tweening ?? false,
       unsaved: () => this.store.history.dirty,

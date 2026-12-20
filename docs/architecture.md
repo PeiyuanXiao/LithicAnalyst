@@ -950,8 +950,8 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   "Saving the project"); when a model opens,
   its project is the first of: this session's copy (read-only folder), the new place, the old
   place next to the model — the first made on this very model (checksum). The browser's autosave
-  still wins when it holds later edits; it notes the model's place in the folder (`App.modelPath`), so that one of
-  another model there with the same bytes is not offered (`autosaveFits`). In a read-only folder the edited projects are kept in
+  still wins when it holds later edits; it is kept by the model's place in the folder (`App.modelPath`), so that one of
+  another model there with the same bytes is not offered (see "The browser's autosave"). In a read-only folder the edited projects are kept in
   memory (`App.sessionProjects`) and downloaded as one ZIP of `LithicAnalyst/projects/…`; until
   then, leaving the page or the folder asks first (`beforeunload`, `App.lossOnLeaving`).
 * `io/projectIndex.ts`: the folder's project files by checksum, each file read once, the first
@@ -1132,7 +1132,7 @@ sections on the views (see "Figures"). The label ("X1", …) can be changed in t
 pointer event ─▶ ToolController ─▶ active Tool ─▶ core/actions ─▶ Command ─▶ ProjectStore
                                                                               │
              ArrowLayer.sync ◀── App.onStoreChange ◀── store.subscribe ◀──────┘
-             Sidebar.refresh  ◀─┘          └─▶ autosave (localStorage, keyed by mesh SHA-256)
+             Sidebar.refresh  ◀─┘          └─▶ autosave (localStorage, by mesh SHA-256 and folder path)
 ```
 
 ## Opening and closing a model
@@ -1147,7 +1147,7 @@ pointer event ─▶ ToolController ─▶ active Tool ─▶ core/actions ─�
   curvature, layers, partition, regions, borders, cuts, observers); `installMesh` calls it before
   a new model, `App.closeModel` (File ▸ Close) to end with none: it cancels the tool, finishes the
   pending saves, asks only when edits would be lost (`unsaved` in a read-only folder — edits since
-  the project file was last downloaded —, or `autosaveFailed`), then releases the model, clears the
+  the project file was last downloaded —, or `autosaveFailed` with edits in no file), then releases the model, clears the
   view (`Viewer.clearMesh`), leaves the folder and resets the store (which clears the history); the start page shows again.
 
 ## Saving the project
@@ -1173,8 +1173,35 @@ Harris matrix) are downloads as before (`io/saveFile.ts`).
   awaited, or the browser refuses them. Closing the dialog does nothing; a write that fails or is not
   allowed says so and leaves the changes unsaved (Save as is the way out): it never falls back to a
   download, which would make another copy.
-* What is written is the state when Save was pressed (`history.stateId`); `markSaved` clears the dot
-  on the button when the write has gone through, unless another model is open by then.
+* What is written is the state when Save was pressed (`history.stateId`); `App.savedMark` runs when the
+  write has gone through: it drops the model's autosave, and unless another model is open by then
+  clears the dot on the button (`markSaved`) and, with no edit made since, `unsaved`.
+* Writes into the folder follow each other (`folderWriting`), so an earlier state never lands after a
+  later one, and `flushFolderSave` waits for one under way before a model is closed or another opened.
+
+### The browser's autosave
+
+`io/autosave.ts` keeps the edits that are in no project file yet, so a crash loses little. It is
+small (about 5 MB in all) and only a convenience: the project file is the durable copy.
+
+* **Keys** (`localStorage`): `lithicanalyst:autosave:<sha256>` for a model opened on its own,
+  `lithicanalyst:autosave:<sha256>:<path in the folder>` for a folder's, so models with the same bytes
+  each keep theirs. Earlier versions wrote the first for a folder's models too: it is still read when
+  there is none by path and it can be this model's (`autosaveFits`).
+* **Written** 600 ms after the last change, and at once on leaving the page or the model
+  (`flushAutosave`), while there are edits in no project file (`unsaved`). Derived results that come in
+  later are written too (`keepResults`), once the project has been edited since it was opened (`edited`).
+* **Offered** when the model opens, if it has later changes than the project file kept with the model
+  (`autosaveToRestore`). Declined, empty or unreadable, that project file opens instead
+  (`afterMeshLoaded`): an empty project in its place would be written over it with the next edit.
+* **Removed** (`clearAutosave`) once the project is written: to a writable folder, or to the file chosen
+  or opened. One with changes later than what was written (`modifiedAt`) stays. It also stays after a
+  download, since the browser does not say whether the file was kept, and in a read-only folder.
+* **Full** (`QuotaExceededError`): other models' autosaves make room, the oldest `savedAt` first, one at a
+  time until it fits. Only `lithicanalyst:autosave:` keys are removed, never preferences or the theme.
+* **Warnings**, only when there is still no room (`autosaveFailed`): while working, one toast a session,
+  not in a writable folder, where the project file has the edits 800 ms after the last one; on closing a model, the question that its
+  edits will be lost, only while `unsaved`.
 
 ## Performance notes
 
@@ -1254,6 +1281,11 @@ by hand). Pushes to `main` only run the tests (`ci.yml`).
   SwiftShader when there is no GPU). Test models are generated by `e2e/fixtures/meshes.ts`; the
   tests read the project state and map model coordinates to screen positions through
   `window.lithicanalyst` (end of `ui/app.ts`). Add methods there when a new feature needs them.
+  `idle()` is true when nothing is computed in the background or waits to be: the debounced computations
+  (`App.computeSoon`: flake measures, edge and retouch angles, retouch indices, GM points, the comparison, curvature), everything run in slices (`slicedRunning`,
+  `compute/steps.ts`: regions, planes, measures, paths …), the symmetry's and the curvature's workers and the comparison, and a folder's batch.
+  Saving and the figure's preview have their own (`folderSavePending`, `figurePreview`). A test that says nothing
+  changes, flashes or opens polls it first: a result still on its way would otherwise come in later and be taken for the fault.
   Software rendering spreads each browser over all the cores, so more workers only compete:
   `playwright.config.ts` fixes 2 locally and 1 on CI (the measurements are in a comment there). Tests
   wait for a state (`expect.poll`, an element appearing), never a fixed time.
