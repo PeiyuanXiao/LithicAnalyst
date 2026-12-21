@@ -34,8 +34,11 @@ test.beforeEach(async ({ page }) => {
 
 test('the edge of the bicone: results and edge_angles.csv; the curve drawn by its angles; off, they are gone', async ({ page }) => {
   const id = await drawEdge(page);
-  // a flake's edge is measured by default
-  await expect(page.locator('#curve-edge-angle')).toBeChecked();
+  // a flake's edge is measured by default, and nothing in the annotate mode asks
+  await openSection(page, 'curves');
+  await expect(page.locator('#curve-inspector')).toBeVisible();
+  await expect(page.locator('#curve-inspector input[type="checkbox"]')).toHaveCount(0);
+  await expect(page.locator('#curve-inspector')).not.toContainText(/edge angle/i);
   await expect.poll(async () => (await angles(page, id))?.stations.length ?? 0).toBeGreaterThan(150);
   const r = (await angles(page, id))!;
   expect(r.pcts).toEqual(PCTS);
@@ -83,19 +86,29 @@ test('the edge of the bicone: results and edge_angles.csv; the curve drawn by it
   expect(rows.at(-1)).toMatchObject({ distance_pct: '40', method: 'surface_average' });
   expect(Math.abs(Number(rows[0].angle_deg) - ANGLE)).toBeLessThan(2);
 
-  // switched off: no results, no section, nothing exported
-  await page.locator('#app-mode-annotate').click();
-  await openSection(page, 'curves');
-  await page.locator('#curve-edge-angle').uncheck();
+  // switched off: no results, nothing exported; the card stays, with the curve's stations blank
+  const box = page.locator(`#edge-measure-${id}`), row = page.locator('#edge-angle-list .arrow-row');
+  await expect(box).toBeChecked();
+  await expect(row).toContainText(/\d+\s*stations/);
+  await box.uncheck();
+  await expect(row).not.toContainText(/stations|—/);
   await expect.poll(() => angles(page, id)).toBeNull();
   expect((await page.evaluate(() => window.lithicanalyst.exportEdgeAnglesCsvText())).trim()).toBe(HEADER);
-  await page.locator('#app-mode-measure').click();
-  await expect(page.locator('#sec-edge-angle')).toBeHidden();
+  await expect(page.locator('#sec-edge-angle')).toBeVisible();
+  await expect(page.locator('#sampling-edge')).toBeVisible();
+  await expect(page.locator('#edge-results')).toBeHidden();
   await expect(page.locator('#edge-legend')).toBeHidden();
   // and back, one undo step at a time
-  await page.locator('#app-mode-annotate').click();
-  await page.locator('#curve-edge-angle').check();
+  await box.check();
   await expect.poll(async () => (await angles(page, id))?.stations.length ?? 0).toBeGreaterThan(150);
+  await expect(page.locator('#edge-results')).toBeAttached();
+  await expect(page.locator('#edge-mean-table')).toBeVisible();
+  await page.locator('#btn-undo').click();
+  await expect(box).not.toBeChecked();
+  await page.locator('#btn-undo').click();
+  await expect(box).toBeChecked();
+  await page.locator('#btn-redo').click();
+  await expect(box).not.toBeChecked();
 });
 
 test('without a stated unit nothing is measured, and it says so', async ({ page }) => {
@@ -103,12 +116,13 @@ test('without a stated unit nothing is measured, and it says so', async ({ page 
   await expect.poll(async () => (await angles(page, id))?.stations.length ?? 0).toBeGreaterThan(150);
   await setUnit(page, '');
   await expect.poll(() => angles(page, id)).toBeNull();
-  await openSection(page, 'curves');
-  await expect(page.locator('#curve-edge-no-unit')).toBeVisible();
   await page.locator('#app-mode-measure').click();
-  await expect(page.locator('#edge-no-unit')).toBeVisible();
+  // once, beside the card's title
+  await expect(page.locator('#sec-edge-angle > .panel-head #edge-no-unit')).toHaveText('Unit not stated');
+  await expect(page.locator('#sec-edge-angle').getByText('Unit not stated')).toHaveCount(1);
   // stated again: measured again
   await setUnit(page, 'mm');
+  await expect(page.locator('#edge-no-unit')).toBeHidden();
   await expect.poll(async () => (await angles(page, id))?.stations.length ?? 0).toBeGreaterThan(150);
 });
 
@@ -118,5 +132,7 @@ test('the results and their parameters go into the project file', async ({ page 
   const file = await page.evaluate(() => window.lithicanalyst.projectJson());
   expect(file.sampling.edge).toEqual({ values: PCTS, sweep: { on: false, start: 2, end: 30, step: 2 } });
   expect(file.derived.edgeAngles?.curves[0]).toMatchObject({ pcts: PCTS, empty: null });
-  expect(file.derived.edgeAngles?.parameters).toEqual({ SMOOTH_WINDOW_MM: 5, EDGE_ANGLE_STEP_MM: 1, TWO_LINES_LENGTH_MM: 0.5, SURFACE_SLAB_MM: 1, LINE_REACH_EDGES: 3 });
+  expect(file.derived.edgeAngles?.parameters).toEqual({ SMOOTH_WINDOW_MM: 5, EDGE_ANGLE_STEP_MM: 1, TWO_LINES_LENGTH_MM: 0.5, SURFACE_SLAB_MM: 1, SLAB_MIN_EDGES: 2, LINE_REACH_EDGES: 3, slab_mm: expect.any(Number) });
+  // (the bicone's triangles are coarse: a slab of two mean edges)
+  expect(file.derived.edgeAngles!.parameters.slab_mm).toBeGreaterThan(1);
 });

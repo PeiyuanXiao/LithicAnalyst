@@ -326,10 +326,15 @@ test('small fixes: the technological axis is one row; a region type with one reg
   await expect.poll(() => page.locator('#region-totals .num-row').count()).toBeGreaterThanOrEqual(0);
   for (const [type, n] of types) if (n === 1) await expect(page.locator(`#region-total-${type}`), type).toHaveCount(0);
 
-  // the edge angles' list: "{n} stations"
+  // the edge angles' list: every curve, "{n} stations" for the edge, which is measured; nothing for the others
   await page.locator('#app-mode-measure').click();
   await openSection(page, 'edge-angle');
-  const item = page.locator('#edge-angle-list .arrow-row').first();
-  await expect(item.locator('.unit')).toHaveText('stations');
-  await expect(item.locator('.arrow-len')).toHaveText(/^\d+$/);
+  await expect(page.locator('#edge-angle-list .arrow-row')).toHaveCount(st.curves.length);
+  for (const c of st.curves) {
+    const item = page.locator(`#edge-angle-list .arrow-row[data-id="${c.id}"]`), measured = c.attributes.type === 'edge';
+    await expect(item.locator('input')).toBeChecked({ checked: measured });
+    await expect(item.locator('.unit')).toHaveText(measured ? 'stations' : '');
+    await expect(item.locator('.arrow-len')).toHaveText(measured ? /^\d+$/ : '');
+  }
+  expect(st.curves.some((c) => c.attributes.type === 'edge')).toBe(true);
 });

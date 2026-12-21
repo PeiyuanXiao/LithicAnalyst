@@ -71,6 +71,7 @@ describe('sharp stretches', () => {
       empty: null,
       pcts: [10, 25, 50],
       distances: [2, 5, 10],
+      slab_mm: 1,
       length: 9,
       stations: positions(10).map((p) => ({ position: p, point: [p, 0, 0] as Vec3, three_points: [20, 40, 60], two_lines: [25, 45, 65], surface_average: [22, 42, 62] })),
     };
@@ -88,7 +89,7 @@ describe('sharp stretches', () => {
     expect(sharpRuleLack({ ...rule, distance_pct: null }, [10])).toBe('no_distance');
     // it was deleted: no sharp edge, though the threshold stands
     expect(sharpRuleLack(rule, [5])).toBe('distance_gone');
-    const result: EdgeAngleResult = { size: 20, empty: null, pcts: [5], distances: [1], length: 9, stations: positions(10).map((p) => ({ position: p, point: [p, 0, 0] as Vec3, three_points: [20], two_lines: [20], surface_average: [20] })) };
+    const result: EdgeAngleResult = { size: 20, empty: null, pcts: [5], distances: [1], slab_mm: 1, length: 9, stations: positions(10).map((p) => ({ position: p, point: [p, 0, 0] as Vec3, three_points: [20], two_lines: [20], surface_average: [20] })) };
     expect(sharpOfCurve(result, false, rule, 'mm')).toBeNull();
   });
 });
@@ -172,7 +173,7 @@ describe('the rule in the project', () => {
     setSpecimenType(s, 'flake');
     setCurveAttribute(s, c.id, 'type', 'edge');
     const stations = positions(41).map((p) => ({ position: p, point: [p, 0, 0] as Vec3, three_points: [p >= 10 && p <= 20 ? 30 : 80, 50, 60], two_lines: [80, 50, 60], surface_average: [80, 50, 60] }));
-    const curves = [{ curveId: c.id, size: 20, empty: null, pcts: [10, 25, 50], distances: [2, 5, 10], length: 40, stations }];
+    const curves = [{ curveId: c.id, size: 20, empty: null, pcts: [10, 25, 50], distances: [2, 5, 10], slab_mm: 1, length: 40, stations }];
     for (const v of [10, 25, 50]) addSamplingValue(s, 'edge', v);
     setSharpEdge(s, { distance_pct: 10 });
     const header = 'specimen_id,curve_id,method,distance_pct,distance,threshold_deg,segment,start_position,end_position,length,working_edge';

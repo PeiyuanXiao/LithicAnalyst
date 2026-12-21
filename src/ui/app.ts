@@ -19,7 +19,7 @@ import type { AutoMeasurements, GmDerived, MeshResults } from '../core/derived';
 import { flipFrame, frameAxes, frameFromView, frameMatrix, frameWithVertical, modelFileFrame, rotateFrameAbout, turnedSource, type FrameAxis } from '../core/frame';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { annotationStatus, type StatusKey } from '../core/annotationStatus';
-import { backRidges, keyIndex, CURVE_FIELDS, GENERIC_REGION_TYPE, hasEdgeAngles, hasWorkingEdges, isBoundaryCurve, isCustomValue, isUpperRegion, keyedOptions, layerCurves, measuresEdgeAngle, numberKeyField, PLATFORM_OUTLINE, REGION_FIELDS, RETOUCH_LAYERS, SCAR_FIELDS, shiftNumberKeyField, SPECIMEN_TYPES, type ConfigFace, type FieldDef, type SpecimenType } from '../core/fields';
+import { backRidges, keyIndex, CURVE_FIELDS, GENERIC_REGION_TYPE, isBoundaryCurve, isCustomValue, isUpperRegion, keyedOptions, layerCurves, measuresEdgeAngle, numberKeyField, PLATFORM_OUTLINE, REGION_FIELDS, RETOUCH_LAYERS, SCAR_FIELDS, shiftNumberKeyField, SPECIMEN_TYPES, takesWorkingEdges, type ConfigFace, type FieldDef, type SpecimenType } from '../core/fields';
 import { parseDefaultFrame, parseGmConfig, parseProjectFile, parseSampling, parseSharpEdge, serializeProject, type ProjectFile } from '../core/schema';
 import { emptyProject, ProjectStore, type Change } from '../core/store';
 import { hasVector, retouchSettingsOf, scarsToCheck, type DefaultFrame, type SpecimenFrame, SAMPLING_KINDS, type RetouchAxisChoice, type Curve, type Measurement, type ProjectState, type RegionType, type Sampling, type SamplingKind, type Scar, type Section, type GmConfig, type MeshInfo, type SharpEdgeRule, type TechnologicalAxis, type Vec3 } from '../core/types';
@@ -308,8 +308,12 @@ const SECTION_PAST = 1.15;
 /** The band from the edge to a distance, in so many rows of triangles. */
 const COVERAGE_ROWS = 10;
 
-/** The files the sweeps go to, of those that will have rows. */
-const sweepFiles = (rows: { edge: number; flake: number }): string[] => [...(rows.edge ? ['edge_angle_sweep.csv'] : []), ...(rows.flake ? ['flake_angle_sweep.csv'] : [])];
+/** The sweeps' files, and which of their rows (`expectedSweepRows`) go to each. */
+const SWEEP_FILES = [
+  { key: 'edge', label: 'export.edgeAngleSweep', file: 'edge_angle_sweep.csv' },
+  { key: 'flake', label: 'export.flakeAngleSweep', file: 'flake_angle_sweep.csv' },
+] as const;
+type SweepKey = (typeof SWEEP_FILES)[number]['key'];
 
 /** The profile panel's pages. */
 const PROFILE_PAGES = ['section', 'bulb', 'edge'] as const;
@@ -388,9 +392,10 @@ interface Exportable {
   name: string;
   available: boolean;
   chosen: boolean;
-  text: () => string;
+  /** Its text; a promise when it is worked out for the export. */
+  text: () => string | Promise<string>;
+  /** How many rows are expected, said beside it. */
   rows?: number;
-  files?: () => Promise<Array<{ name: string; text: string }>>;
 }
 
 export class App implements AppApi {
@@ -1649,7 +1654,7 @@ export class App implements AppApi {
         h('span', { class: 'status-mark-box', 'aria-hidden': 'true' }, svgFrom(STATUS_MARK), h('span', { class: 'status-glyph' }, item.done ? '✓' : '○')),
         h('span', {}, t(`status.${item.key}`)),
       );
-      tips.attach(pill, () => ({ label: item.flagged ? t('gm.flagged', { n: item.flagged }) : t(item.notApart ? 'status.why.faces.open' : item.notMeeting ? 'status.why.edge.open' : item.key === 'unit' && !this.isFlake() ? (hasEdgeAngles(st.specimen.type) ? 'status.why.unit.core' : 'status.why.unit.plain') : `status.why.${item.key}`) }), 'above');
+      tips.attach(pill, () => ({ label: item.flagged ? t('gm.flagged', { n: item.flagged }) : t(item.notApart ? 'status.why.faces.open' : item.notMeeting ? 'status.why.edge.open' : item.key === 'unit' && !this.isFlake() ? 'status.why.unit.core' : `status.why.${item.key}`) }), 'above');
       el.append(pill);
     }
     this.fitStatus();
@@ -3783,8 +3788,9 @@ export class App implements AppApi {
     return this.edgeResults.get(curveId)?.result ?? null;
   }
 
-  coarseMesh(): number | null {
-    return this.measureBase ? coarseMeshMm(this.measureBase.meanEdge, this.store.state.specimen.unit) : null;
+  coarseMesh(pct: number): number | null {
+    const base = this.measureBase, d = distanceAt(this.specimenSizeS(), pct);
+    return base && d !== null && tooCoarseFor(d, base.meanEdge) ? coarseMeshMm(base.meanEdge, this.store.state.specimen.unit) : null;
   }
 
   /**
@@ -4059,8 +4065,8 @@ export class App implements AppApi {
   /** The curve's sharp stretches under the rule (null without a threshold, or without angles). */
   sharpOf(curveId: string): SharpResult | null {
     const c = this.store.curve(curveId), r = this.edgeAngleResult(curveId);
-    // a flake's: a core's edge angles have no sharp edge
-    return c && r && hasWorkingEdges(this.store.state.specimen.type) ? sharpOfCurve(r, this.lineOf(c).closed, this.store.state.sharpEdge, this.store.state.specimen.unit) : null;
+    // a flake's edge's: any other curve measured has its angles alone
+    return c && r && takesWorkingEdges(c, this.store.state.specimen.type) ? sharpOfCurve(r, this.lineOf(c).closed, this.store.state.sharpEdge, this.store.state.specimen.unit) : null;
   }
 
   /** A threshold from the angles themselves: of this model, or, in a folder, of every model. */
@@ -4069,15 +4075,15 @@ export class App implements AppApi {
     const rule = st.sharpEdge;
     // (without one of the distances there are, nothing to judge by)
     if (['no_distance', 'distance_gone'].includes(sharpRuleLack(rule, st.sampling.edge.values) ?? '')) return;
-    const live = this.edgeAngleCurves();
+    const edgesOf = <T extends { curveId: string }>(curves: readonly T[], s: ProjectState): T[] => curves.filter((r) => s.curves.some((c) => c.id === r.curveId && takesWorkingEdges(c, s.specimen.type)));
+    const live = edgesOf(this.edgeAngleCurves(), st);
     const values = live.flatMap((r) => ruleValues(r, rule));
     if (this.workspace && this.projectIndex) {
       await this.projectIndex.ready();
       for (const p of this.projectIndex.all()) {
-        // (a core's edge angles have no sharp edge)
-        if ((p.sha256 && p.sha256 === st.mesh?.sha256) || !hasWorkingEdges(p.state.specimen.type)) continue;
-        const curves = (p.derived.edgeAngles as { curves?: EdgeAngleResult[] } | null | undefined)?.curves ?? [];
-        for (const r of curves) values.push(...ruleValues(r, rule));
+        if (p.sha256 && p.sha256 === st.mesh?.sha256) continue;
+        const curves = (p.derived.edgeAngles as { curves?: Array<EdgeAngleResult & { curveId: string }> } | null | undefined)?.curves ?? [];
+        for (const r of edgesOf(curves, p.state)) values.push(...ruleValues(r, rule));
       }
     }
     const threshold = suggestThreshold(values.filter((v): v is number => v !== null));
@@ -4124,9 +4130,6 @@ export class App implements AppApi {
     return !!this.measureBase && this.specimenSizeS() === null;
   }
 
-  samplingShared(): boolean {
-    return !!this.workspace;
-  }
 
   /** The distance shown of a kind: the one picked, or (it is gone) the nearest to it; null without any. */
   samplingPick(kind: SamplingKind): number | null {
@@ -4172,7 +4175,7 @@ export class App implements AppApi {
     const base = this.measureBase, d = distanceAt(this.specimenSizeS(), pct);
     if (!base || d === null) return { distance: null, coarse: false, beyond: 0 };
     const coarse = tooCoarseFor(d, base.meanEdge);
-    if (kind === 'edge') return { distance: d, coarse, beyond: this.coverageCurves().reduce((n, c) => n + (c.sections.reach >= d ? stationsBeyond(c.sections, d) : 0), 0) };
+    if (kind === 'edge') return { distance: d, coarse, beyond: this.measuredSections().reduce((n, c) => n + (c.sections.reach >= d ? stationsBeyond(c.sections, d) : 0), 0) };
     const set = this.flakeAnglesAt({ epa: kind === 'epa' ? [pct] : [], bulb: kind === 'bulb' ? [pct] : [] })?.[kind];
     return { distance: d, coarse, beyond: set?.reasons[0]?.three_points === 'section_ends' ? 1 : 0 };
   }
@@ -4222,8 +4225,8 @@ export class App implements AppApi {
     }
   }
 
-  /** The curves whose distances are drawn: the one selected when it is measured, else all that are measured and not hidden. */
-  private coverageCurves(): Array<{ id: string; sections: EdgeSections }> {
+  /** The curves measured and not hidden, by their sections: the one selected when it is among them, else all. */
+  private measuredSections(): Array<{ id: string; sections: EdgeSections }> {
     const st = this.store.state;
     const all = st.curves.flatMap((c) => {
       const sections = measuresEdgeAngle(c, st.specimen.type) && !this.isHidden(c.id) ? this.edgeResults.get(c.id)?.sections : null;
@@ -4231,6 +4234,13 @@ export class App implements AppApi {
     });
     const picked = all.filter((c) => c.id === this.selection.id);
     return picked.length ? picked : all;
+  }
+
+  /** The curve measured whose angles the card shows and whose distances are drawn: the one selected; the only one there is needs no choosing. */
+  edgeCurveShown(): string | null {
+    const st = this.store.state;
+    const curves = st.curves.filter((c) => measuresEdgeAngle(c, st.specimen.type));
+    return (curves.find((c) => c.id === this.selection.id) ?? (curves.length === 1 ? curves[0] : null))?.id ?? null;
   }
 
   /** A kind's distances with how each is drawn, the one on top last. */
@@ -4267,18 +4277,14 @@ export class App implements AppApi {
   }
 
   private edgeCoverageItems(): CoverageItem[] {
-    const size = this.specimenSizeS();
-    const curves = this.coverageCurves();
-    if (size === null || !curves.length) return [];
+    const size = this.specimenSizeS(), id = this.edgeCurveShown();
+    const sections = id && !this.isHidden(id) ? this.edgeResults.get(id)?.sections : null;
+    if (size === null || !sections) return [];
+    const { closed, reach } = sections;
     return this.samplingRoles('edge').map(({ role, pct }) => {
       const d = distanceAt(size, pct)!;
-      const of = curves.flatMap((c) => (c.sections.reach >= d ? [{ closed: c.sections.closed, ...edgeCoverage(c.sections, d, role === 'selected' || role === 'typed' ? COVERAGE_ROWS : 0) }] : []));
-      return {
-        role,
-        pct,
-        lines: of.flatMap((c) => c.lines.map((points) => ({ points, closed: c.closed }))),
-        strips: of.flatMap((c) => (c.strips ?? []).map((rows) => ({ rows, closed: c.closed }))),
-      };
+      const { lines, strips } = reach >= d ? edgeCoverage(sections, d, role === 'selected' || role === 'typed' ? COVERAGE_ROWS : 0) : { lines: [], strips: null };
+      return { role, pct, lines: lines.map((points) => ({ points, closed })), strips: (strips ?? []).map((rows) => ({ rows, closed })) };
     });
   }
 
@@ -4303,7 +4309,7 @@ export class App implements AppApi {
     this.computeSoon('retouchAngles', 60, () => this.updateRetouchAngles());
   }
 
-  /** The retouch layers along the curves measured (in slices): only of those whose curve, unit, pieces or layers changed; the last request wins. */
+  /** The retouch layers along the flake's edge (in slices): only of those whose curve, unit, pieces or layers changed; the last request wins. */
   private async updateRetouchAngles(): Promise<void> {
     const token = ++this.retouchToken;
     const base = this.measureBase, loaded = this.loaded, part = this.partition;
@@ -4315,8 +4321,8 @@ export class App implements AppApi {
       if (r.type === 'retouch' && c >= 0 && !pieces.has(c)) pieces.set(c, { region: r.id, layer: r.retouchLayer ?? 1 });
     });
     const piecesKey = JSON.stringify([this.partitionVersion, [...pieces]]);
-    // retouch layers are a flake's: a core's edge angles have none, whatever regions its file kept
-    const curves = this.isFlake() ? st.curves.filter((c) => measuresEdgeAngle(c, st.specimen.type)) : [];
+    // retouch layers are taken along a flake's edge: any other curve measured has none, whatever regions the file kept
+    const curves = st.curves.filter((c) => takesWorkingEdges(c, st.specimen.type));
     let changed = false;
     for (const id of [...this.retouchResults.keys()]) {
       if (curves.some((c) => c.id === id)) continue;
@@ -4368,12 +4374,12 @@ export class App implements AppApi {
       const code = faceCodeOf(r.type);
       if (code && u >= 0 && !faceOfPiece.has(u)) faceOfPiece.set(u, code);
     });
-    const measured = st.curves.filter((c) => measuresEdgeAngle(c, st.specimen.type));
+    const measured = st.curves.filter((c) => takesWorkingEdges(c, st.specimen.type));
     const settings = retouchSettingsOf(st.flake);
     const matrix = st.flake.axis?.matrix ?? null;
     const facesKey = JSON.stringify([up.key, [...faceOfPiece]]);
     const frameKey = JSON.stringify([settings.axis, settings.flip, matrix, st.specimen.frame?.matrix ?? null, facesKey]);
-    const fitKey = JSON.stringify([frameKey, st.specimen.unit, this.partitionVersion, [...pieces], measured.map((c) => [c.id, c.attributes.type, c.closed, this.retouchResults.get(c.id)?.key ?? null]), base.volume]);
+    const fitKey = JSON.stringify([frameKey, st.specimen.unit, this.partitionVersion, [...pieces], measured.map((c) => [c.id, c.closed, this.retouchResults.get(c.id)?.key ?? null]), base.volume]);
     const fitLength = this.fitPreview ?? settings.fitLength;
     const key = `${fitKey}|${fitLength}`;
     if (key === this.retouchIndexKey) return;
@@ -4397,7 +4403,7 @@ export class App implements AppApi {
     }
     const curves: RetouchCurve[] = measured.map((c) => {
       const r = this.retouchResults.get(c.id);
-      return { curveId: c.id, edge: c.attributes.type === 'edge', closed: this.lineOf(c).closed, length: r?.length ?? 0, stations: r?.result?.stations ?? [], sections: r?.sections ?? [] };
+      return { curveId: c.id, closed: this.lineOf(c).closed, length: r?.length ?? 0, stations: r?.result?.stations ?? [], sections: r?.sections ?? [] };
     });
     const input: RetouchIndexInput = { positions, index, offset: loaded.offset, faceOf, pieceOfFace: part.region, pieces, curves, unit: st.specimen.unit, meanEdge: base.meanEdge, volume: base.volume, fitLength, frame: this.retouchFrame.frame, outline: this.retouchFrame.outline };
     const result = await runSliced(retouchIndexSteps(input));
@@ -4421,10 +4427,10 @@ export class App implements AppApi {
     return this.retouchIndex;
   }
 
-  /** The curves measured that have stations. */
+  /** The flake's edges measured that have stations. */
   private retouchCurves(): Curve[] {
     const st = this.store.state;
-    return st.curves.filter((c) => measuresEdgeAngle(c, st.specimen.type) && (this.edgeResults.get(c.id)?.result?.stations.length ?? 0) > 0);
+    return st.curves.filter((c) => takesWorkingEdges(c, st.specimen.type) && (this.edgeResults.get(c.id)?.result?.stations.length ?? 0) > 0);
   }
 
   /** Where the station goes by itself: the largest missing area of a curve (where Morales et al. took the section), else its middle. */
@@ -5008,10 +5014,9 @@ export class App implements AppApi {
   workingEdgeDetails(): WorkingEdgeDetail[] {
     if (this.edgeDetails) return this.edgeDetails;
     const st = this.store.state;
-    // a flake's working edges; a core has its curves measured as wholes (rows of working_edges.csv), and its working edges stay in the file unused
-    if (!hasEdgeAngles(st.specimen.type)) return (this.edgeDetails = []);
+    // a flake's working edges, on its edge; a core or a generic specimen has its curves measured as wholes (rows of working_edges.csv), and its working edges stay in the file unused
     const flake = this.isFlake();
-    const curves = st.curves.filter((c) => measuresEdgeAngle(c, st.specimen.type)).map((c) => ({ id: c.id, ...this.lineOf(c), stations: this.edgeResults.get(c.id)?.result?.stations ?? [], sharp: this.sharpOf(c.id)?.segments ?? null }));
+    const curves = st.curves.filter((c) => (flake ? takesWorkingEdges : measuresEdgeAngle)(c, st.specimen.type)).map((c) => ({ id: c.id, ...this.lineOf(c), stations: this.edgeResults.get(c.id)?.result?.stations ?? [], sharp: this.sharpOf(c.id)?.segments ?? null }));
     this.edgeDetails = workingEdgeDetails({ curves, edges: flake ? st.workingEdges : [], unit: st.specimen.unit, retouch: flake ? this.retouchIndex : null, volume: this.measureBase?.volume ?? null });
     return this.edgeDetails;
   }
@@ -5019,7 +5024,7 @@ export class App implements AppApi {
   workingEdgesOn(curveId: string): Array<{ id: string; label: string; from: number; to: number; color: string }> {
     const st = this.store.state;
     const c = this.store.curve(curveId);
-    const own = hasWorkingEdges(st.specimen.type) ? st.workingEdges.filter((e) => e.curveId === curveId) : [];
+    const own = c && takesWorkingEdges(c, st.specimen.type) ? st.workingEdges.filter((e) => e.curveId === curveId) : [];
     if (!c || !own.length) return [];
     return placedEdges(edgeAxis(this.lineOf(c), st.specimen.unit), own).map((p) => ({ id: p.edge.id, label: p.edge.label, from: p.range.from, to: p.range.to, color: workingEdgeColor(p.edge.label) }));
   }
@@ -5027,7 +5032,7 @@ export class App implements AppApi {
   workingEdgeAt(curveId: string, position: number): string {
     const st = this.store.state;
     const c = this.store.curve(curveId);
-    const own = hasWorkingEdges(st.specimen.type) ? st.workingEdges.filter((e) => e.curveId === curveId) : [];
+    const own = c && takesWorkingEdges(c, st.specimen.type) ? st.workingEdges.filter((e) => e.curveId === curveId) : [];
     if (!c || !own.length) return '';
     const axis = edgeAxis(this.lineOf(c), st.specimen.unit);
     const placed = placedEdges(axis, own);
@@ -5040,17 +5045,13 @@ export class App implements AppApi {
     this.feedback.toast(text, 'warn');
   }
 
-  private measuredIds(): Set<string> {
-    const st = this.store.state;
-    return new Set(st.curves.filter((c) => measuresEdgeAngle(c, st.specimen.type)).map((c) => c.id));
-  }
-
-  /** The curve measured under the cursor and the point on it; near an end of a working edge, that very point, so that the two can share it. */
+  /** The flake's edge under the cursor and the point on it; near an end of a working edge, that very point, so that the two can share it. */
   private edgePlaceAt(x: number, y: number, curveId: string | null): EdgePlace | null {
     const curves = this.curves, viewer = this.viewer;
     if (!curves || !viewer) return null;
-    const ids = this.measuredIds();
-    const near = curves.pickAmong(curveId ? new Set([...ids].filter((id) => id === curveId)) : ids, x, y, EDGE_PICK_PX);
+    const st = this.store.state;
+    const ids = st.curves.filter((c) => takesWorkingEdges(c, st.specimen.type) && (!curveId || c.id === curveId)).map((c) => c.id);
+    const near = curves.pickAmong(new Set(ids), x, y, EDGE_PICK_PX);
     if (!near) return null;
     const c = this.store.curve(near.id)!;
     for (const e of this.store.state.workingEdges) {
@@ -6235,7 +6236,7 @@ export class App implements AppApi {
   }
 
   /** Summary export (whole folder): the tables of every model, merged by kind, in a new export folder. */
-  private async exportFolder(bom: boolean, sweep: boolean): Promise<void> {
+  private async exportFolder(bom: boolean, sweeps: ReadonlySet<SweepKey>): Promise<void> {
     const ws = this.workspace;
     if (!ws || this.batch) return;
     await this.flushFolderSave();
@@ -6271,8 +6272,10 @@ export class App implements AppApi {
       const sharp = this.folderSharp;
       const judged = sharp ? specimens.map((s) => ({ ...s, state: { ...s.state, sharpEdge: sharp } })) : specimens;
       // the folder's distances, on every model
-      await this.anglesOfFolder(judged, this.folderSampling, sweep, measurer, batch, failures);
+      await this.anglesOfFolder(judged, this.folderSampling, sweeps, measurer, batch, failures);
       if (batch.cancelled) return;
+      // (one entry a specimen, in their order)
+      listed.forEach((x, i) => (x.surface_slab_mm = judged[i].edgeAngles[0]?.slab_mm ?? null));
       for (const f of batchOutputs(judged, { excelBom: bom })) await sink.put(f.suffix, f.text);
       // the same points on every flake (each model's first project file)
       await this.gmOfFolder(judged.filter(isPrimary), this.folderGm ?? this.store.state.gm, measurer);
@@ -6280,7 +6283,7 @@ export class App implements AppApi {
       for (const f of gm.files) await sink.put(f.suffix, f.text);
       if (failures.length) await sink.put('failures.csv', failuresCsv(failures, bom));
       const config = this.folderGm ?? this.store.state.gm;
-      const where = await sink.finish({ ...this.manifestBase('folder', 'tables', { excelBom: bom, sweep, worker: measurer.inWorker }), specimens: listed, failures, gmSkipped: gm.skipped, gmIncomplete: gm.incomplete, gm: gmManifest(config, judged.some((s) => s.gm?.method === 'template')) });
+      const where = await sink.finish({ ...this.manifestBase('folder', 'tables', { excelBom: bom, sweeps: [...sweeps], worker: measurer.inWorker }), specimens: listed, failures, gmSkipped: gm.skipped, gmIncomplete: gm.incomplete, gm: gmManifest(config, judged.some((s) => s.gm?.method === 'template')) });
       this.batchToast(specimens.filter(isPrimary).length, failures, where);
     } catch (e) {
       this.feedback.toast((e as Error).message, 'error');
@@ -6294,19 +6297,20 @@ export class App implements AppApi {
    * The angles of a summary at the folder's distances (without any kept there, each project's own): what is stored stands when it is of these distances; the rest, and every sweep, is
    * measured in the batch worker (one model after the other, counted on in the progress). One that fails keeps its other tables.
    */
-  private async anglesOfFolder(specimens: BatchSpecimen[], sampling: Sampling | null, sweep: boolean, measurer: MeshMeasurer, batch: NonNullable<App['batch']>, failures: BatchFailure[]): Promise<void> {
+  private async anglesOfFolder(specimens: BatchSpecimen[], sampling: Sampling | null, sweeps: ReadonlySet<SweepKey>, measurer: MeshMeasurer, batch: NonNullable<App['batch']>, failures: BatchFailure[]): Promise<void> {
     const ws = this.workspace!;
     const same = (a: readonly number[] | undefined, b: readonly number[]) => !!a && a.length === b.length && a.every((v, i) => v === b[i]);
     const todo: BatchSpecimen[] = [];
     for (const s of specimens) {
       const asked: Sampling = structuredClone(sampling ?? s.state.sampling);
-      if (!sweep) for (const kind of SAMPLING_KINDS) asked[kind].sweep.on = false;
+      for (const kind of SAMPLING_KINDS) if (!sweeps.has(kind === 'edge' ? 'edge' : 'flake')) asked[kind].sweep.on = false;
       const type = s.state.specimen.type;
       s.state = { ...s.state, sampling: asked };
-      const edges = hasEdgeAngles(type) && s.state.curves.some((c) => measuresEdgeAngle(c, type));
+      const edges = s.state.curves.some((c) => measuresEdgeAngle(c, type));
       const flake = type === 'flake' && !!s.state.flake.axis;
       const { edge, epa, bulb } = asked;
-      const edgeStands = !edges || (s.edgeAngles.length > 0 && s.edgeAngles.every((r) => same(r.pcts, edge.values)));
+      // (those stored before the surface average's slab went by the mesh do not say it, and are measured again)
+      const edgeStands = !edges || (s.edgeAngles.length > 0 && s.edgeAngles.every((r) => same(r.pcts, edge.values) && r.slab_mm > 0));
       const flakeStands = !flake || (!epa.values.length && !bulb.values.length) || (same(s.flakeAngles?.epa.pcts, epa.values) && same(s.flakeAngles?.bulb.pcts, bulb.values));
       if (flake && !epa.values.length && !bulb.values.length) s.flakeAngles = null;
       const swept = (edges && sweepValues(edge.sweep).length > 0) || (flake && (sweepValues(epa.sweep).length > 0 || sweepValues(bulb.sweep).length > 0));
@@ -6577,10 +6581,10 @@ export class App implements AppApi {
         csv('working-edges', t('export.workingEdges'), 'working_edges.csv', this.workingEdgeDetails().length > 0, () => workingEdgesCsv(st, this.workingEdgeDetails().map((d) => d.row), this.edgeAngleCurves(), opts)),
       ];
     if (this.mode === 'measure') {
-      const means = csv('edge-angle-means', t(edgeAngleKey('export.edgeAngleMeans', st.specimen.type)), 'edge_angle_means.csv', st.sampling.edge.values.length > 0 && this.edgeAngleCurves().length > 0, () => edgeAngleMeansCsv(st, this.workingEdgeDetails().map((d) => d.row), this.edgeAngleCurves(), opts));
+      const means = csv('edge-angle-means', t(edgeAngleKey('export.edgeAngleMeans', st.specimen.type)), 'edge_angle_means.csv', st.sampling.edge.values.length > 0 && this.edgeAngleCurves().length > 0, () => edgeAngleMeansCsv(st, this.edgeAngleCurves(), opts));
       const angles = this.flakeAngles();
       return [
-        // a flake's files; a core has edge angles alone
+        // a flake's files; a core and a generic specimen have edge angles alone
         ...(this.isFlake()
           ? [
               csv('flakes', t('export.flakes'), 'flakes.csv', !!this.flake, () => flakesCsv(st, this.flake?.measures ?? null, opts, this.retouchIndex?.indices ?? null)),
@@ -6594,13 +6598,11 @@ export class App implements AppApi {
               csv('edge-sharp', t('export.edgeSharp'), 'edge_sharp.csv', sharpRuleLack(st.sharpEdge, st.sampling.edge.values) === null && this.edgeAngleCurves().length > 0, () => edgeSharpCsv(st, this.edgeAngleCurves(), opts)),
               csv('working-edges', t('export.workingEdges'), 'working_edges.csv', this.workingEdgeDetails().length > 0, () => workingEdgesCsv(st, this.workingEdgeDetails().map((d) => d.row), this.edgeAngleCurves(), opts)),
             ]
-          : hasEdgeAngles(st.specimen.type)
-            ? [
-                csv('edge-angles', t(edgeAngleKey('export.edgeAngles', st.specimen.type)), 'edge_angles.csv', st.sampling.edge.values.length > 0 && this.edgeAngleCurves().length > 0, () => edgeAnglesCsv(st, this.edgeAngleCurves(), opts)),
-                means,
-              ]
-            : []),
-        ...this.sweepExportable(stem, opts),
+          : [
+              csv('edge-angles', t(edgeAngleKey('export.edgeAngles', st.specimen.type)), 'edge_angles.csv', st.sampling.edge.values.length > 0 && this.edgeAngleCurves().length > 0, () => edgeAnglesCsv(st, this.edgeAngleCurves(), opts)),
+              means,
+            ]),
+        ...this.sweepExportables(stem, opts),
         csv('measurements', t('export.measurements'), 'measurements.csv', !!this.auto, () => measurementsCsv(st, this.auto, opts, this.regions?.totals ?? null, this.nodule, this.currentFile())),
         frames,
         csv('manual', t('export.manualMeasurements'), 'manual_measurements.csv', st.measurements.length > 0, () => manualMeasurementsCsv(st, opts)),
@@ -6620,19 +6622,15 @@ export class App implements AppApi {
     return [];
   }
 
-  /** The sweeps' item of the dialog, when one is on and there is something to take it on: its files are worked out when they are exported, on the sections there are (cut again when they end too soon). */
-  private sweepExportable(stem: string, opts: { excelBom: boolean }): Exportable[] {
+  /** The sweeps' items of the dialog, each when its sweep is on and there is something to take it on: worked out when they are exported, on the sections there are (cut again when they end too soon). */
+  private sweepExportables(stem: string, opts: { excelBom: boolean }): Exportable[] {
     const st = this.store.state;
     const rows = expectedSweepRows(st, this.edgeAngleCurves());
-    if (!rows.edge && !rows.flake) return [];
-    const files = async () => {
-      const out: Array<{ name: string; text: string }> = [];
-      if (rows.edge) out.push({ name: `${stem}_edge_angle_sweep.csv`, text: edgeAngleSweepCsv(st, await this.edgeSweep(), opts) });
-      if (rows.flake) out.push({ name: `${stem}_flake_angle_sweep.csv`, text: flakeAnglesCsv(st, this.flakeAnglesAt({ epa: sweepValues(st.sampling.epa.sweep), bulb: sweepValues(st.sampling.bulb.sweep) }), opts) });
-      return out;
+    const text = {
+      edge: async () => edgeAngleSweepCsv(st, await this.edgeSweep(), opts),
+      flake: () => flakeAnglesCsv(st, this.flakeAnglesAt({ epa: sweepValues(st.sampling.epa.sweep), bulb: sweepValues(st.sampling.bulb.sweep) }), opts),
     };
-    const names = sweepFiles(rows);
-    return [{ key: 'sweep', label: t('export.sweep'), name: names.length === 1 ? `${stem}_${names[0]}` : names.join(' · '), available: true, chosen: true, text: () => '', rows: rows.edge + rows.flake, files }];
+    return SWEEP_FILES.filter((s) => rows[s.key] > 0).map((s) => ({ key: `${s.key}-angle-sweep`, label: t(s.label), name: `${stem}_${s.file}`, available: true, chosen: true, text: text[s.key], rows: rows[s.key] }));
   }
 
   /** The edge angles of the sweep (in slices, with how far it is over the view): nothing of it is kept. */
@@ -6643,7 +6641,7 @@ export class App implements AppApi {
     const out: Array<EdgeAngleResult & { curveId: string }> = [];
     try {
       for (const [i, c] of curves.entries()) {
-        this.feedback.busy(`${t('export.sweep')} ${i + 1} / ${curves.length}`, this.viewportEl);
+        this.feedback.busy(`${t('sampling.sweep')} ${i + 1} / ${curves.length}`, this.viewportEl);
         const input = this.edgeInput(c);
         if (!input) break;
         const known = this.edgeResults.get(c.id)?.sections;
@@ -6683,10 +6681,13 @@ export class App implements AppApi {
       ...files.map((f, i) => h('label', { class: `ctl-check export-item${f.available ? '' : ' is-empty'}`, for: boxes[i].id }, boxes[i], h('span', {}, f.label), f.rows === undefined ? null : h('span', { class: 'mono export-rows', id: `export-rows-${f.key}` }, t('export.rows', { n: fmtCount(f.rows) })), h('span', { class: 'mono export-name' }, f.name))),
     );
     // the whole folder: its tables, and (when a sweep is on) the sweeps'
-    const sweeps = ws ? this.folderSweepRows() : { edge: 0, flake: 0 };
-    const folderRows = sweeps.edge + sweeps.flake;
-    const folderSweep = h('input', { type: 'checkbox', id: 'export-sweep-folder', checked: true }) as HTMLInputElement;
-    const folderList = h('div', { class: 'export-files', id: 'export-folder-files', hidden: true }, folderRows ? h('label', { class: 'ctl-check export-item', for: folderSweep.id }, folderSweep, h('span', {}, t('export.sweep')), h('span', { class: 'mono export-rows', id: 'export-rows-folder' }, t('export.rows', { n: fmtCount(folderRows) })), h('span', { class: 'mono export-name' }, sweepFiles(sweeps).join(' · '))) : null);
+    const expected = ws ? this.folderSweepRows() : { edge: 0, flake: 0 };
+    const sweeps = SWEEP_FILES.filter((s) => expected[s.key] > 0).map((s) => ({ ...s, box: h('input', { type: 'checkbox', id: `export-folder-${s.key}-angle-sweep`, checked: true }) as HTMLInputElement }));
+    const folderList = h(
+      'div',
+      { class: 'export-files', id: 'export-folder-files', hidden: true },
+      ...sweeps.map((s) => h('label', { class: 'ctl-check export-item', for: s.box.id }, s.box, h('span', {}, t(s.label)), h('span', { class: 'mono export-rows', id: `export-rows-folder-${s.key}-angle-sweep` }, t('export.rows', { n: fmtCount(expected[s.key]) })), h('span', { class: 'mono export-name' }, s.file))),
+    );
     let scope: 'specimen' | 'folder' = 'specimen';
     const scopes = ws
       ? segmented('export-scope', t('export.scope'), [
@@ -6695,7 +6696,7 @@ export class App implements AppApi {
         ], scope, (v) => {
           scope = v as typeof scope;
           list.hidden = scope === 'folder';
-          folderList.hidden = scope !== 'folder' || !folderRows;
+          folderList.hidden = scope !== 'folder' || !sweeps.length;
           // nothing to pick for the whole folder: the button just exports
           const run = list.closest('.modal')?.querySelector('[data-choice="export"]');
           if (run) run.textContent = t(scope === 'folder' ? 'export.runAll' : 'export.run');
@@ -6720,14 +6721,14 @@ export class App implements AppApi {
         if (choice !== 'export') return;
         if (bom.checked !== this.display.excelBom) this.setDisplay((d) => (d.excelBom = bom.checked), 'other');
         if (scope === 'folder') {
-          await this.exportFolder(bom.checked, folderRows > 0 && folderSweep.checked);
+          await this.exportFolder(bom.checked, new Set(sweeps.filter((s) => s.box.checked).map((s) => s.key)));
           return;
         }
         const picked = new Set(files.filter((f, i) => f.available && boxes[i].checked).map((f) => f.key));
         const items = this.exportables(bom.checked).filter((f) => f.available && picked.has(f.key));
         if (!items.length) return;
         const chosen: Array<{ name: string; text: string }> = [];
-        for (const f of items) chosen.push(...(f.files ? await f.files() : [{ name: f.name, text: f.text() }]));
+        for (const f of items) chosen.push({ name: f.name, text: await f.text() });
         if (ws) {
           // into the folder's exports, never over an earlier export
           const sink = await this.exportSink('exports');
@@ -6735,7 +6736,7 @@ export class App implements AppApi {
           const st = this.store.state;
           const where = await sink.finish({
             ...this.manifestBase('specimen', 'tables', { excelBom: bom.checked, files: items.map((f) => f.key), ...(this.mode === 'compare' ? { agreement: this.agreementParameters() } : {}) }),
-            specimens: [{ id: st.specimen.id, file: this.currentFile(), sha256: st.mesh?.sha256 ?? null, project: ws.has(projectPathFor(this.currentFile())) ? projectPathFor(this.currentFile()) : null, annotator: st.specimen.annotator, size_s: this.specimenSizeS() }],
+            specimens: [{ id: st.specimen.id, file: this.currentFile(), sha256: st.mesh?.sha256 ?? null, project: ws.has(projectPathFor(this.currentFile())) ? projectPathFor(this.currentFile()) : null, annotator: st.specimen.annotator, size_s: this.specimenSizeS(), surface_slab_mm: this.edgeAngleCurves()[0]?.slab_mm ?? null }],
             failures: [],
           });
           if (where) this.feedback.toast(t('batch.written', { path: where }), 'info', 5000);
@@ -9084,7 +9085,7 @@ export class App implements AppApi {
       /** What the edge-angle colours show (null: none), and the two ends of their scale. */
       edgeColors: () => (this.edgeColorKey ? { key: this.edgeColorKey, min: this.edgeLegend?.querySelector('#edge-legend-min')?.textContent ?? null, max: this.edgeLegend?.querySelector('#edge-legend-max')?.textContent ?? null } : null),
       exportEdgeAnglesCsvText: () => edgeAnglesCsv(this.store.state, this.edgeAngleCurves(), { excelBom: false }),
-      exportEdgeAngleMeansCsvText: () => edgeAngleMeansCsv(this.store.state, this.workingEdgeDetails().map((d) => d.row), this.edgeAngleCurves(), { excelBom: false }),
+      exportEdgeAngleMeansCsvText: () => edgeAngleMeansCsv(this.store.state, this.edgeAngleCurves(), { excelBom: false }),
       flakeAngles: () => this.flakeAngles(),
       exportFlakeAnglesCsvText: () => flakeAnglesCsv(this.store.state, this.flakeAngles(), { excelBom: false }),
       /** The sampling distances: S, which of each kind is shown and which is being typed. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coarseMeshMm, edgeAngleMeans, edgeAngles, edgeSectionsSteps, SURFACE_SLAB_MM, surfaceAverageAt, surfaceAverageStation, type EdgeAngleResult } from '../src/compute/edgeAngle';
+import { coarseMeshMm, edgeAngleMeans, edgeAngles, edgeSectionsSteps, SLAB_MIN_EDGES, SURFACE_SLAB_MM, surfaceAverageAt, surfaceAverageStation, surfaceSlabMm, type EdgeAngleResult } from '../src/compute/edgeAngle';
 import { buildEdges } from '../src/compute/meshGeometry';
 import { runSync } from '../src/compute/steps';
 import type { Vec3 } from '../src/core/types';
@@ -142,21 +142,60 @@ describe('the surface average (Valletta et al. 2020, by station)', () => {
   });
 });
 
+describe('the slab of the surface average', () => {
+  const by = (m: Mesh, x: number, y: number, z: number): Mesh => mapped(m, (p) => [p[0] * x, p[1] * y, p[2] * z]);
+  /** Every station again, with a slab of this many mm. */
+  const inSlab = (m: Mesh, slab: number): Array<Array<number | null>> => {
+    const input = { positions: m.positions, index: m.index, points: edgeLine(), closed: false, unit: 'mm', meanEdge: meanEdge(m) };
+    return runSync(edgeSectionsSteps(input, 10))!.stations.map((s) => surfaceAverageAt(input, s.edge!, s.normal!, [2, 5, 10], slab).angles);
+  };
+
+  it('is 1 mm, or two mean edges of the mesh where that is more', () => {
+    expect([SURFACE_SLAB_MM, SLAB_MIN_EDGES]).toEqual([1, 2]);
+    expect([0.1, 0.5, 0.75, 1.5].map(surfaceSlabMm)).toEqual([1, 1, 1.5, 3]);
+  });
+
+  it('a mean edge up to 0.5 mm: 1 mm, and the angles of a slab of 1 mm to the last digit', () => {
+    const fine = by(wedge(60, 16, 25), 0.4, 1, 1);
+    expect(meanEdge(fine)).toBeLessThanOrEqual(0.5);
+    const r = run(fine, edgeLine(), false)!;
+    expect(r.slab_mm).toBe(1);
+    expect(r.stations.map((s) => s.surface_average)).toEqual(inSlab(fine, 1));
+  });
+
+  it('a mean edge of 1.5 mm: 3 mm, and no station empty that a slab of 1 mm leaves empty', () => {
+    // rows wider along the edge than across it, so that a slab of 1 mm falls between the centres of some
+    const wide = by(wedge(60, 20, 15, 0.75), 1.8, 1, 1), k = 1.5 / meanEdge(wide);
+    const mesh = by(wide, k, k, k);
+    expect(meanEdge(mesh)).toBeCloseTo(1.5, 5);
+    const r = run(mesh, edgeLine(), false)!;
+    expect(r.slab_mm).toBeCloseTo(3, 5);
+    expect(inSlab(mesh, SURFACE_SLAB_MM).some((a) => a[0] === null)).toBe(true);
+    expect(r.stations.length).toBeGreaterThanOrEqual(16);
+    for (const s of r.stations) for (const a of s.surface_average) expect(Math.abs(a! - 60)).toBeLessThanOrEqual(0.05);
+    // the station again, by itself: the same slab
+    const input = { positions: mesh.positions, index: mesh.index, points: edgeLine(), closed: false, unit: 'mm', meanEdge: meanEdge(mesh) };
+    const normal = runSync(edgeSectionsSteps(input, 10))!.stations[8].normal;
+    expect(surfaceAverageStation(input, normal, r.stations[8].point!, 5)!.angles[0]).toBeCloseTo(r.stations[8].surface_average[1]!, 6);
+  });
+});
+
 describe('a mesh too coarse for the surface average', () => {
-  it('is one whose mean edge is the slab or longer, in mm whatever the unit', () => {
-    expect(coarseMeshMm(0.99, 'mm')).toBeNull();
-    expect(coarseMeshMm(SURFACE_SLAB_MM, 'mm')).toBe(SURFACE_SLAB_MM);
+  it('is one whose slab was made thicker, in mm whatever the unit', () => {
+    expect(coarseMeshMm(0.5, 'mm')).toBeNull();
+    expect(coarseMeshMm(0.51, 'mm')).toBe(0.51);
     expect(coarseMeshMm(0.25, 'cm')).toBeCloseTo(2.5, 9);
     expect(coarseMeshMm(0.0004, 'm')).toBeNull();
     // without a unit nothing is measured
     expect(coarseMeshMm(5, '')).toBeNull();
   });
 
-  it('leaves stations with a side empty at a small distance, which a fine mesh does not', () => {
+  it('leaves stations with a side empty at a small distance even in the thicker slab, which a fine mesh does not', () => {
     // (its centres lie a third of a row off the edge: none within 2 mm of it, some within 10 mm)
     const coarse = wedge(60, 24, 15, 12);
     const r = run(coarse, edgeLine(), false)!;
     expect(coarseMeshMm(meanEdge(coarse), 'mm')).not.toBeNull();
+    expect(r.slab_mm).toBeCloseTo(2 * meanEdge(coarse), 9);
     const inner = r.stations.filter((s) => s.point);
     expect(inner.length).toBeGreaterThan(10);
     expect(inner.some((s) => s.surface_average[0] === null)).toBe(true);

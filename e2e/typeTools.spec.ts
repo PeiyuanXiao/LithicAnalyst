@@ -68,7 +68,6 @@ test('a core: its edge angles, and no working edges or sharp edge anywhere; its 
   await openSection(page, 'curves');
   await page.evaluate(() => window.lithicanalyst.selectForTest('ring'));
   await expect(page.locator('#curve-field-type-core_edge')).toHaveAttribute('aria-checked', 'true');
-  await expect(page.locator('#curve-edge-angle')).toBeChecked();
   await expect(page.locator('#sec-working-edges')).toBeHidden();
 
   await page.locator('#app-mode-measure').click();
@@ -77,10 +76,14 @@ test('a core: its edge angles, and no working edges or sharp edge anywhere; its 
   await expect(page.locator('#edge-color-sharp')).toBeHidden();
   // the curve runs along the flat sides: a surface average has no second side there, and says so
   await openSection(page, 'edge-angle');
-  await addDistances(page, 'edge', [10]);
+  await expect(page.locator('#edge-measure-ring')).toBeChecked();
+  // (within 2 mm, less than three edges of this mesh, that may be the mesh's fault; within 2.4 mm it is not)
+  await addDistances(page, 'edge', [10, 12]);
   await page.locator('#edge-method-surface_average').click();
-  await page.locator('#edge-mean-surface_average-10').hover();
+  await page.locator('#edge-mean-surface_average-12').hover();
   await expect(page.locator('.tip')).toContainText('One side has no triangles within this distance');
+  await page.locator('#edge-mean-surface_average-10').hover();
+  await expect(page.locator('.tip')).toContainText('Mesh too coarse: mean edge length 0.69 mm');
   await expect(page.locator('#sec-symmetry')).toBeVisible();
   await page.locator('#symmetry-add').click();
   await page.locator('#symmetry-add-curve-ring').click();
@@ -100,11 +103,11 @@ test('a flake: symmetry too; its edge angles and working edges stay', async ({ p
   await expect(page.locator('#mode-working-edge')).toBeVisible();
   expect(await helpText(page)).toContain('Working edge');
   await page.evaluate(() => window.lithicanalyst.selectForTest('ring'));
-  await openSection(page, 'curves');
-  await expect(page.locator('#curve-edge-angle')).toBeChecked();
   await page.locator('#app-mode-measure').click();
   await expect(page.locator('#sec-symmetry')).toBeVisible();
   await expect(page.locator('#sec-edge-angle')).toBeVisible();
+  await openSection(page, 'edge-angle');
+  await expect(page.locator('#edge-measure-ring')).toBeChecked();
   // the upper and lower volumes are in symmetry.csv now
   const row = await page.evaluate(() => window.lithicanalyst.exportMeasurementsCsvText());
   const [head] = row.trim().split('\n').map((l) => l.split(','));
@@ -113,11 +116,19 @@ test('a flake: symmetry too; its edge angles and working edges stay', async ({ p
   for (const key of ['edge-angles', 'edge-angle-means', 'edge-sharp', 'working-edges', 'flakes', 'flake-angles', 'measurements']) expect(keys).toContain(key);
 });
 
-test('a generic specimen: none of them; sections, fitted planes and symmetry stay', async ({ page }) => {
+test('a generic specimen: edge angles of the curves ticked, no working edges; sections, fitted planes and symmetry', async ({ page }) => {
   await openRing(page, 'generic');
   await expect(page.locator('#mode-working-edge')).toBeHidden();
   await page.locator('#app-mode-measure').click();
-  await expect(page.locator('#sec-edge-angle')).toBeHidden();
+  await openSection(page, 'edge-angle');
+  await expect(page.locator('#edge-measure-ring')).not.toBeChecked();
+  await expect(page.locator('#edge-results')).toBeHidden();
+  await page.locator('#edge-measure-ring').check();
+  await expect.poll(() => page.evaluate(() => window.lithicanalyst.edgeAngles('ring')?.stations.length ?? 0)).toBeGreaterThan(50);
+  await expect(page.locator('#sharp-box')).toBeHidden();
+  const keys = await offered(page);
+  for (const key of ['edge-angles', 'edge-angle-means']) expect(keys).toContain(key);
+  for (const key of ['retouch-angles', 'edge-sharp', 'flakes', 'flake-angles', 'working-edges']) expect(keys).not.toContain(key);
   await expect(page.locator('#sec-planes')).toBeVisible();
   await page.locator('#plane-add').click();
   await expect.poll(async () => (await state(page)).planes.length).toBe(1);
@@ -156,12 +167,17 @@ test('a file with what its type no longer has: kept when written again, shown on
   await expect.poll(() => symmetryA(page)).not.toBeNull();
   expect(await kept()).toEqual(want);
 
-  // as a flake: its edge angles and its working edge, as they were
+  // as a flake: its edge angles as they were; a core's edge has no working edges, and as a flake's edge its own is back
   await setType(page, 'flake');
   await expect(page.locator('#sec-edge-angle')).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.lithicanalyst.edgeAngles('ring')?.stations.length ?? 0)).toBeGreaterThan(50);
-  await expect.poll(() => page.evaluate(() => window.lithicanalyst.workingEdges().rows.map((r) => r.label))).toEqual(['E1']);
+  const labels = () => page.evaluate(() => window.lithicanalyst.workingEdges().rows.map((r) => r.label));
+  expect(await labels()).toEqual([]);
   await page.locator('#app-mode-annotate').click();
+  await page.evaluate(() => window.lithicanalyst.selectForTest('ring'));
+  await page.keyboard.press('2');
+  await expect.poll(async () => (await state(page)).curves[0].attributes.type).toBe('edge');
+  await expect.poll(labels).toEqual(['E1']);
   await expect(page.locator('#sec-working-edges')).toBeVisible();
   await expect(page.locator('#working-edge-list li')).toContainText('kept');
   expect(await kept()).toEqual(want);
@@ -192,10 +208,10 @@ test('a core\'s edge angles go by their own name in either language, never EPA; 
     }
     await page.locator('#app-mode-annotate').click();
     await openSection(page, 'curves');
-    await expect(page.locator('label[for="curve-edge-angle"]')).toHaveText(box);
     expect(await texts()).not.toMatch(/EPA|刃角/);
     await page.locator('#app-mode-measure').click();
     await openSection(page, 'edge-angle');
+    await expect(page.locator('#edge-measure-ring')).toHaveAttribute('aria-label', `${box} C1`);
     await expect(page.locator('#sec-edge-angle .panel-title')).toHaveText(title);
     await expect(page.locator('#edge-mean-table')).toBeVisible();
     await expect(page.locator('#edge-chart')).toHaveAttribute('aria-label', title);

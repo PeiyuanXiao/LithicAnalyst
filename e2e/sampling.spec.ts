@@ -50,6 +50,10 @@ test('nothing to begin with; typing shows where it would be taken, Enter takes i
   // the box and the specimen's size, and no results
   await expect(input(page)).toBeVisible();
   await expect(page.locator('#sampling-edge-size')).toHaveText('S 23.0 mm');
+  // the folder at the right end of the title row, and what it says
+  await expect(page.locator('#sampling-edge .sampling-head > :last-child')).toHaveId('sampling-edge-shared');
+  await page.locator('#sampling-edge-shared').hover();
+  await expect(page.locator('.tip')).toHaveText('Shared in the folder');
   await expect(chips(page)).toHaveCount(0);
   await expect(page.locator('#edge-results')).toBeHidden();
   await expect(page.locator('#edge-chart')).toBeHidden();
@@ -61,7 +65,8 @@ test('nothing to begin with; typing shows where it would be taken, Enter takes i
   await input(page).fill('20');
   await expect(page.locator('#sampling-edge-length')).toHaveText(/^20 % = 4\.6\d mm$/);
   await expect.poll(() => coverage(page)).toMatchObject([{ role: 'typed', pct: 20 }]);
-  expect((await coverage(page))[0].lines).toBeGreaterThan(0);
+  // (the sections are cut again, as far as it needs)
+  await expect.poll(async () => (await coverage(page))[0].lines).toBeGreaterThan(0);
   await nextFrames(page, 3);
   await page.screenshot({ path: `${SHOTS}/typed.png` });
   expect((await angles(page))?.pcts ?? []).toEqual([]);
@@ -240,7 +245,7 @@ test('a sweep: how many values, none over fifty; only in the export, with its ro
   await expect(page.locator('#sampling-edge .sampling-sweep-range')).toHaveClass(/is-over/);
   await page.locator('#btn-export').click();
   await expect(page.locator('#export-file-edge-angles')).toBeVisible();
-  await expect(page.locator('#export-rows-sweep')).toHaveCount(0);
+  await expect(page.locator('#export-rows-edge-angle-sweep')).toHaveCount(0);
   await page.keyboard.press('Escape');
   // ends before it starts: none
   await field('step', '5');
@@ -254,11 +259,13 @@ test('a sweep: how many values, none over fifty; only in the export, with its ro
   const { stations } = (await angles(page))!;
   const expected = stations.length * 5 * 3;
   await page.locator('#btn-export').click();
-  await expect(page.locator('#export-rows-sweep')).toHaveText(`${expected.toLocaleString('en-US')} rows`);
+  await expect(page.locator('#export-rows-edge-angle-sweep')).toHaveText(`${expected.toLocaleString('en-US')} rows`);
+  await expect(page.locator('label[for="export-file-edge-angle-sweep"]')).toContainText('Edge angle sweep CSV');
+  await expect(page.locator('#export-file-flake-angle-sweep')).toHaveCount(0);
   await page.locator('.modal').screenshot({ path: `${SHOTS}/export-dialog.png` });
   await page.keyboard.press('Escape');
   await expect(page.locator('.modal')).toHaveCount(0);
-  const out = await exportFile(page, 'sweep');
+  const out = await exportFile(page, 'edge-angle-sweep');
   expect(out.name).toBe('t4_edge_angle_sweep.csv');
   expect(out.text.split('\n')[0]).toBe('specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg');
   const rows = parseCsv(out.text);
@@ -305,7 +312,12 @@ test('a flake\'s EPA and bulb angle: each its own distances, its points on the s
   for (const k of ['epa', 'bulb']) {
     await expect(input(page, k)).toBeVisible();
     await expect(page.locator(`#flake-${k}-table`)).toHaveCount(0);
+    await expect(page.locator(`#sampling-${k} .sampling-head > :last-child`)).toHaveId(`sampling-${k}-shared`);
+    await expect(page.locator(`#sampling-${k}-shared`)).toBeVisible();
   }
+  // S once, in the group's title row
+  await expect(page.locator('#flake-group-angles .sampling-size')).toHaveCount(1);
+  await expect(page.locator('#flake-group-angles .measure-angles-head #flake-angles-size')).toHaveText('S 20.8 mm');
   // typed: on the section at once
   await input(page, 'epa').scrollIntoViewIfNeeded();
   await input(page, 'epa').fill('10');
@@ -333,7 +345,13 @@ test('a flake\'s EPA and bulb angle: each its own distances, its points on the s
   // its sweep
   await page.locator('#sampling-epa-sweep').check();
   await expect(page.locator('#sampling-epa-sweep-count')).toHaveText('15 values');
-  const sweep = await exportFile(page, 'sweep');
+  await page.locator('#btn-export').click();
+  await expect(page.locator('label[for="export-file-flake-angle-sweep"]')).toContainText('EPA and bulb angle sweep CSV');
+  await expect(page.locator('#export-rows-flake-angle-sweep')).toHaveText('30 rows');
+  await expect(page.locator('#export-file-edge-angle-sweep')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.modal')).toHaveCount(0);
+  const sweep = await exportFile(page, 'flake-angle-sweep');
   expect(sweep.name).toBe('t1_flake_angle_sweep.csv');
   expect(sweep.text.split('\n')[0]).toBe(HEAD);
   expect(parseCsv(sweep.text)).toHaveLength(15 * 2);
@@ -381,9 +399,12 @@ test('a folder shares the distances: in its own file, for every model; one shape
 
   await page.locator('#btn-export').click();
   await page.locator('#export-scope-folder').click();
-  await expect(page.locator('#export-sweep-folder')).toBeChecked();
-  await expect(page.locator('#export-rows-folder')).toHaveText(/^[\d,]+ rows$/);
-  const said = Number((await page.locator('#export-rows-folder').textContent())!.replace(/\D/g, ''));
+  await expect(page.locator('#export-folder-edge-angle-sweep')).toBeChecked();
+  await expect(page.locator('label[for="export-folder-edge-angle-sweep"]')).toContainText('Edge angle sweep CSV');
+  await expect(page.locator('#export-folder-flake-angle-sweep')).toHaveCount(0);
+  const counted = page.locator('#export-rows-folder-edge-angle-sweep');
+  await expect(counted).toHaveText(/^[\d,]+ rows$/);
+  const said = Number((await counted.textContent())!.replace(/\D/g, ''));
   await page.locator('.modal').screenshot({ path: `${SHOTS}/export-folder.png` });
   await page.locator('.modal [data-choice="export"]').click();
   const find = async (name: string) => (await folderPaths(page)).filter((p) => p.startsWith('LithicAnalyst/exports/') && p.endsWith(`/${name}`)).at(-1) ?? null;
@@ -402,6 +423,8 @@ test('a folder shares the distances: in its own file, for every model; one shape
   expect(sizes['b-large'] / sizes['a-small']).toBeCloseTo(10, 3);
   const manifest = JSON.parse((await folderText(page, (await find('manifest.json'))!))!);
   expect(manifest.specimens.map((s: { size_s: number }) => s.size_s)).toEqual([sizes['a-small'], sizes['b-large']].map((v) => expect.closeTo(v, 3)));
+  for (const s of manifest.specimens as Array<{ surface_slab_mm: number }>) expect(s.surface_slab_mm).toBeGreaterThanOrEqual(1);
+  expect(manifest.options.sweeps).toEqual(['edge']);
   expect(manifest.parameters.sampling).toMatchObject({ settings: { edge: { values: [10, 20], sweep: { on: true, start: 2, end: 10, step: 2 } }, epa: { values: [] }, bulb: { values: [] } } });
   expect(pageErrors).toEqual([]);
 });

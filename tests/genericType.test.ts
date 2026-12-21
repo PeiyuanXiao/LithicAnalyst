@@ -71,9 +71,10 @@ describe('the generic type of specimen', () => {
     expect(planeMethodsOf('flake')).toEqual(['curves', 'region']);
   });
 
-  it('measures no edge angles, whatever a curve says: they are a flake\'s and a core\'s', () => {
-    for (const type of ['edge', 'core_edge', 'suture']) expect(measuresEdgeAngle({ attributes: { type } }, 'generic')).toBe(false);
-    expect(measuresEdgeAngle({ edgeAngle: true, attributes: { type: 'suture' } }, 'generic')).toBe(false);
+  it('measures the edge angles of the curves asked for and of no other, whatever their type says', () => {
+    for (const type of ['edge', 'core_edge', 'suture', '']) expect(measuresEdgeAngle({ attributes: { type } }, 'generic')).toBe(false);
+    for (const type of ['edge', 'suture', '']) expect(measuresEdgeAngle({ edgeAngle: true, attributes: { type } }, 'generic')).toBe(true);
+    expect(measuresEdgeAngle({ edgeAngle: false, attributes: { type: 'suture' } }, 'generic')).toBe(false);
     // a core: its edge by default, any other curve when asked for
     expect(measuresEdgeAngle({ attributes: { type: 'core_edge' } }, 'core')).toBe(true);
     for (const type of ['edge', 'suture']) expect(measuresEdgeAngle({ attributes: { type } }, 'core')).toBe(false);

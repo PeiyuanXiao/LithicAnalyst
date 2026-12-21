@@ -7,14 +7,34 @@ import { clear, h, icon, ICONS } from './dom';
 import { t } from './i18n';
 import { tip } from './tooltip';
 
+/** The specimen's size, "S 22.8 mm", as a card says it once over its sampling distances. */
+export class SizeText {
+  readonly el: HTMLElement;
+
+  constructor(
+    private readonly api: AppApi,
+    id: string,
+  ) {
+    this.el = h('span', { class: 'mono sampling-size', id });
+    tip(this.el, t('sampling.size'));
+    this.refresh();
+  }
+
+  refresh(): void {
+    const S = this.api.specimenSizeS(), { unit } = this.api.store.state.specimen;
+    const u = quantityUnit('length', unit);
+    const text = `S ${fmtSampling(S, unit, 1)}${u && S !== null ? ` ${u}` : ''}`;
+    if (this.el.textContent !== text) this.el.textContent = text;
+  }
+}
+
 /**
- * The sampling distances of one kind of angle (the edge angles, EPA, the bulb angle): the specimen's size, the distances there are as chips, a box
- * for another, what the one typed or shown comes to, and the sweep. Kept while its card is drawn anew, so that typing is not interrupted.
+ * The sampling distances of one kind of angle (the edge angles, EPA, the bulb angle): the distances there are as chips, a box for another,
+ * what the one typed or shown comes to, and the sweep. Kept while its card is drawn anew, so that typing is not interrupted.
  */
 export class SamplingBlock {
   readonly el: HTMLElement;
-  private readonly size: HTMLElement;
-  private readonly shared: HTMLElement;
+  private readonly size: SizeText | null;
   private readonly chips: HTMLElement;
   private readonly entry: HTMLElement;
   private readonly input: HTMLInputElement;
@@ -25,7 +45,7 @@ export class SamplingBlock {
   private readonly count: HTMLElement;
   private readonly sweepWarn: HTMLElement;
 
-  /** `name`: whose distances, where a card has more than one block. */
+  /** `name`: whose distances, where a card has more than one block; the specimen's size is then the card's to say. */
   constructor(
     private readonly api: AppApi,
     private readonly kind: SamplingKind,
@@ -33,10 +53,9 @@ export class SamplingBlock {
   ) {
     const id = `sampling-${kind}`;
     const title = name ? `${name} · ${t('sampling.title')}` : t('sampling.title');
-    this.size = h('span', { class: 'mono sampling-size', id: `${id}-size` });
-    tip(this.size, t('sampling.size'));
-    this.shared = h('span', { class: 'sampling-shared', id: `${id}-shared`, role: 'img', 'aria-label': t('sampling.shared') }, icon(ICONS.folder));
-    tip(this.shared, t('sampling.shared'));
+    this.size = name ? null : new SizeText(api, `${id}-size`);
+    const shared = h('span', { class: 'sampling-shared', id: `${id}-shared`, role: 'img', 'aria-label': t('sampling.shared') }, icon(ICONS.folder));
+    tip(shared, t('sampling.shared'));
     this.chips = h('span', { class: 'sampling-chips', id: `${id}-chips` });
     const typed = api.samplingTypedNow(kind);
     this.input = h('input', { class: 'ctl-input mono', type: 'text', inputmode: 'decimal', autocomplete: 'off', id: `${id}-input`, 'aria-label': title, value: typed === null ? '' : String(typed) }) as HTMLInputElement;
@@ -69,7 +88,7 @@ export class SamplingBlock {
     this.el = h(
       'div',
       { class: 'sampling', id, 'data-kind': kind },
-      h('div', { class: 'sampling-head' }, h('span', { class: 'ctl-label' }, title), this.size, this.shared),
+      h('div', { class: 'sampling-head' }, h('span', { class: 'ctl-label' }, title), this.size?.el ?? null, shared),
       h('div', { class: 'sampling-row' }, this.chips, this.entry),
       this.info,
       h('div', { class: 'sampling-sweep' }, h('label', { class: 'ctl-check', for: `${id}-sweep` }, this.sweepOn, h('span', {}, t('sampling.sweep'))), this.sweepRow),
@@ -133,11 +152,7 @@ export class SamplingBlock {
     const { api, kind } = this;
     const st = api.store.state;
     const { values, sweep } = st.sampling[kind];
-    const S = api.specimenSizeS();
-    const u = quantityUnit('length', st.specimen.unit);
-    const size = `S ${fmtSampling(S, st.specimen.unit, 1)}${u && S !== null ? ` ${u}` : ''}`;
-    if (this.size.textContent !== size) this.size.textContent = size;
-    this.shared.hidden = !api.samplingShared();
+    this.size?.refresh();
     const typed = api.samplingTypedNow(kind);
     const shown = typed === null ? api.samplingPick(kind) : null;
     // let go from elsewhere (another mode or model)

@@ -2907,6 +2907,11 @@ input[type="checkbox"]:disabled {
   margin: 0;
 }
 
+/* the curves whose edge angles are measured: a box before each */
+.num-list.has-boxes {
+  grid-template-columns: auto auto auto minmax(0, 1fr) max-content max-content;
+}
+
 /* lists whose rows have an eye (hidden for the session): one more column */
 .num-list.has-eyes {
   grid-template-columns: auto auto minmax(0, 1fr) max-content max-content auto;
@@ -5118,10 +5123,22 @@ input[type="checkbox"]:disabled {
   gap: 8px;
 }
 
+/* the specimen's size and that the folder shares the distances: at the right end */
+.sampling-head > .ctl-label {
+  margin-right: auto;
+}
+
 .sampling-size {
-  margin-left: auto;
   font-size: 11px;
   color: var(--ink-2);
+}
+
+/* a group's title with the specimen's size at its right end */
+.measure-angles-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .sampling-shared {

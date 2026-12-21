@@ -76,10 +76,14 @@ test('retouch layers: the curves and regions, each layer\'s angles, retouch_angl
   // a core: the angles of its edge, and none of the layers
   await expect.poll(() => page.evaluate((id) => window.lithicanalyst.edgeAngles(id)?.stations.length ?? 0, edge)).toBeGreaterThan(150);
   expect(await angles(page, edge)).toBeNull();
-  // the edge, in the measure mode, once it is a flake: the layers too, and what a core had shows there
+  // as a flake, what a core had still has its angles; the layers go along a flake's edge alone, so once it is one
   await page.keyboard.press('v');
   await setType(page, 'flake');
+  await expect.poll(() => page.evaluate((id) => window.lithicanalyst.edgeAngles(id)?.stations.length ?? 0, edge)).toBeGreaterThan(150);
+  expect(await angles(page, edge)).toBeNull();
   await page.evaluate((id) => window.lithicanalyst.selectForTest(id), edge);
+  await page.keyboard.press('2');
+  await expect.poll(async () => (await state(page)).curves[0].attributes.type).toBe('edge');
   await page.locator('#app-mode-measure').click();
   await openSection(page, 'edge-angle');
   await expect.poll(async () => (await angles(page, edge))?.stations.filter((s) => s.stretches.length === 2).length ?? 0).toBeGreaterThan(150);
@@ -120,10 +124,6 @@ test('retouch layers: the curves and regions, each layer\'s angles, retouch_angl
   expect(file.derived.retouchAngles?.curves[0].curveId).toBe(edge);
 
   // the layers are the retouch mode's, and that mode a flake's: all the lines, a layer; the method of the layers' own faces
-  await page.locator('#app-mode-annotate').click();
-  await page.evaluate((id) => window.lithicanalyst.selectForTest(id), edge);
-  await page.keyboard.press('2');
-  await expect.poll(async () => (await state(page)).curves[0].attributes.type).toBe('edge');
   await page.locator('#app-mode-retouch').click();
   await openSection(page, 'retouch-angles');
   const layers = page.locator('#retouch-chart .edge-chart-line');

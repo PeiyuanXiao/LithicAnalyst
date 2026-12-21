@@ -13,7 +13,7 @@ import type { WorkingEdgesDerived, WorkingEdgeRow } from '../compute/workingEdge
 import { gmLandPairs, gmMissingInputs, type GmMissing } from '../compute/gm';
 import type { gmManifest } from '../compute/gmTemplate';
 import type { AutoMeasurements, EdgeAngleCurve, FlakeDerived, GmDerived, MeshResults, RetouchAngleCurve } from '../core/derived';
-import { hasEdgeAngles, hasWorkingEdges } from '../core/fields';
+import { hasWorkingEdges } from '../core/fields';
 import { measurementValue } from '../core/measurements';
 import { hasVector, type ProjectState, type Vec3 } from '../core/types';
 import { configurationCsv, csvCell, curveCsv, edgeAngleMeansCsv, edgeAnglesCsv, edgeAngleSweepCsv, edgeSharpCsv, flakeAnglesCsv, invasivenessCsv, retouchAnglesCsv, retouchSectionsCsv, retouchSegmentsCsv, flakesCsv, flakingSurfacesCsv, fmt, framesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv, type CsvOptions } from './csv';
@@ -148,12 +148,18 @@ const storedFlakeAngles = (derived: Record<string, unknown>): FlakeAngles | null
   return a && Array.isArray(a.epa?.pcts) && Array.isArray(a.bulb?.pcts) ? a : null;
 };
 
+/** The curves' edge angles as stored in a project file (none stored: empty). `slab_mm` is missing from those stored before the slab went by the mesh. */
+const storedEdgeAngles = (derived: Record<string, unknown>): EdgeAngleCurve[] => {
+  const d = derived.edgeAngles as { parameters?: { slab_mm?: number }; curves?: EdgeAngleCurve[] } | null | undefined;
+  return Array.isArray(d?.curves) ? d.curves.map((c) => ({ ...c, slab_mm: d.parameters?.slab_mm as number })) : [];
+};
+
 /**
  * What a project file stored of its model's results, as `computeDerived` takes them: to write the project again without opening the
  * model (an import of the folder's IGES files changes only scars, which none of these depend on; what does is computed anew).
  */
 export function storedMeshResults(derived: Record<string, unknown>): MeshResults {
-  const d = derived as Record<string, unknown> & { regions?: unknown; flake?: { measures?: unknown; geometry?: unknown; angles?: unknown } | null; edgeAngles?: { curves?: unknown } | null; retouchAngles?: { curves?: unknown } | null; workingEdges?: { edges?: unknown } | null };
+  const d = derived as Record<string, unknown> & { regions?: unknown; flake?: { measures?: unknown; geometry?: unknown; angles?: unknown } | null; retouchAngles?: { curves?: unknown } | null; workingEdges?: { edges?: unknown } | null };
   const fits = new Map<string, { centroid: Vec3; normal: Vec3; count: number }>();
   for (const p of Array.isArray(d.planes) ? (d.planes as PlaneResult[]) : []) {
     const fit = storedRegionFit(d.planes, p.id);
@@ -169,7 +175,7 @@ export function storedMeshResults(derived: Record<string, unknown>): MeshResults
     flake: d.flake?.measures && d.flake.geometry ? ({ measures: d.flake.measures, geometry: d.flake.geometry } as FlakeResult) : null,
     flakeAngles: storedFlakeAngles(d),
     regionFits: fits,
-    edgeAngles: Array.isArray(d.edgeAngles?.curves) ? (d.edgeAngles!.curves as EdgeAngleCurve[]) : null,
+    edgeAngles: storedEdgeAngles(d),
     retouchAngles: Array.isArray(d.retouchAngles?.curves) ? (d.retouchAngles!.curves as RetouchAngleCurve[]) : null,
     retouchIndices: (d.retouchIndices as RetouchIndices | undefined) ?? null,
     gm: (d.gm as MeshResults['gm']) ?? null,
@@ -228,7 +234,6 @@ function specimenOf(file: string, project: BatchProject, measures: ModelMeasures
   const { state, derived } = project;
   // what a file stored under another type is not exported under this one
   const symmetry = storedSymmetry(derived, state);
-  const edges = hasEdgeAngles(state.specimen.type);
   return {
     file,
     state,
@@ -241,11 +246,11 @@ function specimenOf(file: string, project: BatchProject, measures: ModelMeasures
     symmetry,
     flake: state.specimen.type === 'flake' ? ((derived.flake as FlakeDerived | null | undefined)?.measures ?? null) : null,
     flakeAngles: state.specimen.type === 'flake' ? storedFlakeAngles(derived) : null,
-    edgeAngles: edges ? ((derived.edgeAngles as { curves?: EdgeAngleCurve[] } | null | undefined)?.curves ?? []) : [],
+    edgeAngles: storedEdgeAngles(derived),
     retouchAngles: state.specimen.type === 'flake' ? ((derived.retouchAngles as { curves?: RetouchAngleCurve[] } | null | undefined)?.curves ?? []) : [],
     retouchIndices: state.specimen.type === 'flake' ? ((derived.retouchIndices as RetouchIndices | null | undefined) ?? null) : null,
-    // a core's: one row per curve measured, its whole length (working edges are a flake's)
-    workingEdges: edges ? ((derived.workingEdges as WorkingEdgesDerived | null | undefined)?.edges ?? []).filter((e) => hasWorkingEdges(state.specimen.type) || !e.label) : [],
+    // a core's or a generic specimen's: one row per curve measured, its whole length (working edges are a flake's)
+    workingEdges: ((derived.workingEdges as WorkingEdgesDerived | null | undefined)?.edges ?? []).filter((e) => hasWorkingEdges(state.specimen.type) || !e.label),
     gm: (derived.gm as GmDerived | null | undefined) ?? null,
   };
 }
@@ -312,7 +317,7 @@ export interface Manifest {
   options: Record<string, unknown>;
   /** The named parameters of the angle and flake measurements. */
   parameters?: Record<string, unknown>;
-  specimens: Array<{ id: string; file: string; sha256: string | null; project: string | null; annotator: string; size_s: number | null }>;
+  specimens: Array<{ id: string; file: string; sha256: string | null; project: string | null; annotator: string; size_s: number | null; surface_slab_mm?: number | null }>;
   /** Models sharing a file name, whose IDs were made from their paths. */
   duplicateNames: Array<{ name: string; files: string[] }>;
   failures: BatchFailure[];
@@ -429,7 +434,7 @@ export function batchOutputs(specimens: readonly BatchSpecimen[], opts: CsvOptio
     ['symmetry.csv', (s) => symmetryCsv(s.state, s.symmetry, plain)],
     ['regions.csv', (s) => regionsCsv(s.state, s.regions, plain)],
     ['edge_angles.csv', (s) => edgeAnglesCsv(s.state, s.edgeAngles, plain)],
-    ['edge_angle_means.csv', (s) => edgeAngleMeansCsv(s.state, s.workingEdges ?? [], s.edgeAngles, plain)],
+    ['edge_angle_means.csv', (s) => edgeAngleMeansCsv(s.state, s.edgeAngles, plain)],
     ['edge_angle_sweep.csv', (s) => edgeAngleSweepCsv(s.state, s.sweep?.edge ?? [], plain)],
     ['flake_angles.csv', (s) => flakeAnglesCsv(s.state, s.flakeAngles ?? null, plain)],
     ['flake_angle_sweep.csv', (s) => flakeAnglesCsv(s.state, s.sweep?.flake ?? null, plain)],

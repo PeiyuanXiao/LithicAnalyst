@@ -578,11 +578,9 @@ function giurAt(dorsal: Side, ventral: Side): { t: number; T: number; H: Vec3; C
 
 // ---------------------------------------------------------------- all together
 
-/** A curve measured: its stations and their sections, from the retouch layers (none: no stations). */
+/** A flake's edge: its stations and their sections, from the retouch layers (none: no stations). */
 export interface RetouchCurve {
   curveId: string;
-  /** Of type `edge`: only these count for the perimeter and the curvature. */
-  edge: boolean;
   closed: boolean;
   /** Of the reference curve. */
   length: number;
@@ -843,7 +841,6 @@ export function* retouchIndexSteps(input: RetouchIndexInput): Steps<RetouchIndex
   const local = (p: Vec3): Vec3 => sub(p, o);
   const { rows, details, dorsalWay, retouched, filled, removed, knownFaces, giurSum, giurCount } = yield* stationPass(input, frame, outline, fitLength);
 
-  const edges = curves.map((c, i) => ({ c, i })).filter((x) => x.c.edge);
   const reasons: RetouchIndexResult['reasons'] = {};
   /** These values are empty, for this reason. */
   const empty = (reason: RetouchEmptyReason, keys: readonly RetouchSummaryKey[]) => {
@@ -906,10 +903,10 @@ export function* retouchIndexSteps(input: RetouchIndexInput): Steps<RetouchIndex
     // the perimeter
     const PERIMETER = ['retouch_perimeter', 'retouch_perimeter_dorsal', 'retouch_perimeter_ventral'] as const;
     if (mm === null) empty('no_unit', PERIMETER);
-    else if (!edges.length || !edges.some((x) => x.c.stations.length)) empty('no_edge', PERIMETER);
+    else if (!curves.some((c) => c.stations.length)) empty('no_edge', PERIMETER);
     else {
       let total = 0, all = 0, dorsal = 0, ventral = 0, told = false, anyRetouch = false;
-      for (const { c, i } of edges) {
+      for (const [i, c] of curves.entries()) {
         for (let k = 0; k < c.stations.length; k++) {
           const weight = weightOf(c, k, step);
           total += weight;
@@ -936,7 +933,7 @@ export function* retouchIndexSteps(input: RetouchIndexInput): Steps<RetouchIndex
     if (mm === null) empty('no_unit', CURVATURE);
     else {
       let best: { c: RetouchCurve; first: number; count: number; weight: number } | null = null;
-      for (const { c } of edges) {
+      for (const c of curves) {
         const n = c.stations.length;
         const raw = c.stations.map((s) => s.stretches.length > 0);
         for (const [first, count] of runsOf(withGapsFilled(raw, c.closed, EDGE_ANGLE_STEP_MM, RETOUCH_MERGE_GAP_MM), c.closed)) {

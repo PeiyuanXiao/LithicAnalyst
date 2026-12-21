@@ -251,7 +251,7 @@ describe('the same flake and the same retouch, however the edge is drawn', () =>
     // measured along the line, as the app does
     const line = measuredLine({ ...raw, points: raw.points as Vec3[], attributes: { type: 'edge' } }, { specimen: { type: 'flake', unit: 'mm' }, curves: [{ points: OUTLINE, closed: true, attributes: { type: 'platform_outline' } }] });
     const sec = retouchSections({ positions: pos, index: idx, points: line.points, closed: line.closed, unit: 'mm', meanEdge: t.meanEdge, pieceOfFace: lower.region, pieces })!;
-    const curves: RetouchCurve[] = [{ curveId: 'C1', edge: true, closed: line.closed, length: sec.length, stations: sec.result.stations, sections: sec.sections }];
+    const curves: RetouchCurve[] = [{ curveId: 'C1', closed: line.closed, length: sec.length, stations: sec.result.stations, sections: sec.sections }];
     const frame = segmentFrame({ positions: pos, index: idx, faceOf, settings: defaultRetouchSettings(), matrix: null, morph: morphDimensions(pos), specimenFrame: null });
     return { line, sec, result: retouchIndices({ positions: pos, index: idx, faceOf, pieceOfFace: lower.region, pieces, curves, unit: 'mm', meanEdge: t.meanEdge, volume, fitLength: null, frame }) };
   };

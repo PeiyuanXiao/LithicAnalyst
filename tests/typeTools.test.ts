@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { autoMeasurements, frameMeasures, surfaceMeasures } from '../src/compute/measure';
 import { edgeLabels } from '../src/compute/workingEdge';
 import { annotationStatus } from '../src/core/annotationStatus';
-import { addWorkingEdge, setSpecimenType } from '../src/core/actions';
+import { addWorkingEdge, setCurveAttribute, setSpecimenType } from '../src/core/actions';
 import { hasEdgeAngles, hasWorkingEdges, measuresEdgeAngle, SPECIMEN_TYPES, type SpecimenType } from '../src/core/fields';
 import { parseProjectFile, serializeProject } from '../src/core/schema';
 import { emptyProject, ProjectStore } from '../src/core/store';
@@ -18,7 +18,7 @@ function oldFile(type: SpecimenType): ReturnType<typeof serializeProject> {
   const st: ProjectState = {
     ...emptyProject(),
     curves: [
-      { id: 'rim', label: 'C1', anchors: RIM, points: RIM, anchorIndex: [0, 1, 2, 3], closed: true, edgeAngle: true, attributes: { type: 'core_edge', note: '' }, createdAt: T, modifiedAt: T },
+      { id: 'rim', label: 'C1', anchors: RIM, points: RIM, anchorIndex: [0, 1, 2, 3], closed: true, edgeAngle: true, attributes: { type: type === 'flake' ? 'edge' : 'core_edge', note: '' }, createdAt: T, modifiedAt: T },
       { id: 'other', label: 'C2', anchors: RIM, points: RIM, anchorIndex: [0, 1, 2, 3], closed: true, attributes: { type: type === 'flake' ? 'edge' : 'core_edge', note: '' }, createdAt: T, modifiedAt: T },
     ],
     workingEdges: [{ id: 'e1', label: 'E1', name: 'left', curveId: 'rim', start: RIM[0], end: RIM[2], note: '', createdAt: T, modifiedAt: T }],
@@ -57,8 +57,8 @@ const cell = (csv: string, column: string): string => {
 };
 
 describe('what each type of specimen has', () => {
-  it('edge angles a flake and a core, working edges a flake alone', () => {
-    expect(SPECIMEN_TYPES.filter(hasEdgeAngles).sort()).toEqual(['core', 'flake']);
+  it('edge angles all of them, working edges a flake alone', () => {
+    expect(SPECIMEN_TYPES.filter(hasEdgeAngles)).toEqual([...SPECIMEN_TYPES]);
     expect(SPECIMEN_TYPES.filter(hasWorkingEdges)).toEqual(['flake']);
   });
 
@@ -86,7 +86,8 @@ describe('what each type of specimen has', () => {
     expect(measured()).toEqual(['rim', 'other']);
     setSpecimenType(store, 'generic');
     expect(data()).toBe(start);
-    expect(measured()).toEqual([]);
+    // (the curve the user asked for; none by its type)
+    expect(measured()).toEqual(['rim']);
     setSpecimenType(store, 'flake');
     expect(data()).toBe(start);
     // the curve the user asked for, and a core's edge, measured by default
@@ -97,7 +98,11 @@ describe('what each type of specimen has', () => {
     // no working edge on a core, and no sharp edge, whatever its file keeps from a flake
     expect(edgeLabels(store.state)('rim', 0)).toBe('');
     expect(addWorkingEdge(store, { curveId: 'other', start: RIM[0], end: RIM[2] }).refused).toEqual({ reason: 'not_measured' });
+    // nor on a flake while the curve is a core's edge: a working edge is a stretch of a flake's own
     setSpecimenType(store, 'flake');
+    expect(edgeLabels(store.state)('rim', 0)).toBe('');
+    expect(addWorkingEdge(store, { curveId: 'other', start: RIM[0], end: RIM[2] }).refused).toEqual({ reason: 'not_measured' });
+    setCurveAttribute(store, 'rim', 'type', 'edge');
     expect(edgeLabels(store.state)('rim', 0)).toBe('E1');
   });
 
@@ -142,10 +147,14 @@ describe('the summary export by type', () => {
     ]);
   });
 
-  it('a generic specimen: the same columns, its split as S1, and no such file', () => {
+  it('a generic specimen: the same columns, its split as S1, the edge angles of the curve asked for, and nothing else of an edge', () => {
     const out = exported('generic');
     const names = out.map((f) => f.suffix);
-    for (const name of ['edge_angles.csv', 'edge_angle_means.csv', 'flake_angles.csv', 'retouch_angles.csv', 'edge_sharp.csv', 'working_edges.csv']) expect(names).not.toContain(name);
+    for (const name of ['edge_angles.csv', 'edge_angle_means.csv']) expect(names).toContain(name);
+    for (const name of ['flake_angles.csv', 'retouch_angles.csv', 'edge_sharp.csv', 'working_edges.csv']) expect(names).not.toContain(name);
+    const angles = out.find((f) => f.suffix === 'edge_angles.csv')!.text;
+    expect([cell(angles, 'curve_id'), cell(angles, 'method'), cell(angles, 'angle_deg'), cell(angles, 'working_edge')]).toEqual(['C1', 'three_points', '30', '']);
+    expect(cell(out.find((f) => f.suffix === 'edge_angle_means.csv')!.text, 'mean_deg')).toBe('30');
     const core = exported('core').find((f) => f.suffix === 'measurements.csv')!.text;
     const m = out.find((f) => f.suffix === 'measurements.csv')!.text;
     expect(m.split('\n')[0]).toBe(core.split('\n')[0]);

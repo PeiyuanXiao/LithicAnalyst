@@ -263,8 +263,8 @@ export interface AppApi {
   facesOpen(): boolean;
   /** A curve's edge angles (null: not measured, or not yet). */
   edgeAngleResult(curveId: string): import('../compute/edgeAngle').EdgeAngleResult | null;
-  /** The mesh's mean edge length in mm when it is too coarse for the surface average (null: it is not). */
-  coarseMesh(): number | null;
+  /** The mesh's mean edge length in mm when it is too coarse for the surface average at a distance, in % of S (null: it is not). */
+  coarseMesh(pct: number): number | null;
   /** The method the chart and the colours show. */
   readonly edgeMethod: import('../compute/edgeAngle').EdgeAngleMethod;
   /** A curve's mean edge angles over all its stations (`edge` null) or a working edge's (by label), and the stations in scope. */
@@ -292,8 +292,8 @@ export interface AppApi {
   specimenSizeS(): number | null;
   /** The mesh is measured and not closed: it has no size. */
   meshOpen(): boolean;
-  /** The sampling distances are the open folder's. */
-  samplingShared(): boolean;
+  /** The curve measured whose angles the card of the edge angles shows and whose distances are drawn: the one selected, or the only one there is (null: neither). */
+  edgeCurveShown(): string | null;
   /** The distance of a kind that is shown (%; null: there is none). */
   samplingPick(kind: SamplingKind): number | null;
   pickSampling(kind: SamplingKind, pct: number): void;

@@ -41,7 +41,7 @@ import { autoRetouchCurves } from '../compute/retouchBand';
 import { parsePct, SAMPLING_MAX_VALUES } from '../compute/sampling';
 import { IGES_IMPORT } from '../compute/igesAlign';
 import { edgeAxis, refusalOf, retouchRunEdges, type WorkingEdgeRefusal } from '../compute/workingEdge';
-import { backRidges, curveFieldByKey, defaultAttributes, defaultCurveAttributes, fieldByKey, hasWorkingEdges, measuresEdgeAngle, PLATFORM_OUTLINE, withAttribute, type BiconeRole, type BiconeSide, type ConfigFace, type ConfigModel, type ConfigRole, type Polarity, type SpecimenType } from './fields';
+import { backRidges, curveFieldByKey, defaultAttributes, defaultCurveAttributes, fieldByKey, PLATFORM_OUTLINE, takesWorkingEdges, withAttribute, type BiconeRole, type BiconeSide, type ConfigFace, type ConfigModel, type ConfigRole, type Polarity, type SpecimenType } from './fields';
 import { curveLabelForNumber, labelForNumber, nowIso, uuid } from './ids';
 import { landmarkData, symmetryData, type LandmarkData, type ProjectStore, type SymmetryData } from './store';
 import { retouchSettingsOf, type BsaSettings, type RetouchAxisChoice, type RetouchSettings } from './types';
@@ -406,11 +406,11 @@ export type WorkingEdgeOutcome = { edge: WorkingEdge; refused: null } | { edge: 
 function refusal(store: ProjectStore, curveId: string, start: Vec3, end: Vec3, except: string | null): WorkingEdgeRefusal | null {
   const st = store.state;
   const c = store.curve(curveId);
-  if (!c || !hasWorkingEdges(st.specimen.type) || !measuresEdgeAngle(c, st.specimen.type)) return { reason: 'not_measured' };
+  if (!c || !takesWorkingEdges(c, st.specimen.type)) return { reason: 'not_measured' };
   return refusalOf(edgeAxis(measuredLine(c, st), st.specimen.unit), start, end, st.workingEdges.filter((e) => e.curveId === curveId && e.id !== except));
 }
 
-/** A new working edge on a curve whose edge angles are measured; not where it is too short or overlaps another. */
+/** A new working edge on a flake's edge whose angles are measured; not where it is too short or overlaps another. */
 export function addWorkingEdge(store: ProjectStore, input: { curveId: string; start: Vec3; end: Vec3; name?: string }): WorkingEdgeOutcome {
   const refused = refusal(store, input.curveId, input.start, input.end, null);
   if (refused) return { edge: null, refused };
@@ -460,13 +460,12 @@ export function deleteWorkingEdge(store: ProjectStore, id: string): void {
 /** A working edge on each retouched stretch of the curves measured that have none, in one step; those with any stay as they are. Their number. */
 export function generateWorkingEdges(store: ProjectStore, curves: ReadonlyArray<{ curveId: string; stations: readonly RetouchStation[] }>): number {
   const st = store.state;
-  if (!hasWorkingEdges(st.specimen.type)) return 0;
   const edges = [...st.workingEdges];
   let n = st.nextWorkingEdgeNumber;
   const t = nowIso();
   for (const { curveId, stations } of curves) {
     const c = store.curve(curveId);
-    if (!c || !measuresEdgeAngle(c, st.specimen.type) || st.workingEdges.some((e) => e.curveId === curveId)) continue;
+    if (!c || !takesWorkingEdges(c, st.specimen.type) || st.workingEdges.some((e) => e.curveId === curveId)) continue;
     const line = measuredLine(c, st);
     const axis = edgeAxis(line, st.specimen.unit);
     for (const r of retouchRunEdges(line, stations, st.specimen.unit)) {

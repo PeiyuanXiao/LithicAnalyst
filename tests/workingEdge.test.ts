@@ -46,7 +46,7 @@ const shape = (points: Vec3[], closed: boolean) => ({ anchors: [points[0], point
 function measure(m: Mesh, edge: Vec3[], closed: boolean, faceOf: ArrayLike<number>, pieceOf: ArrayLike<number>, pieces: ReadonlyMap<number, RetouchPiece>, edges: readonly WorkingEdge[], matrix: readonly number[] | null, sharp: EdgeCurve['sharp'] = null): { result: RetouchIndexResult; details: WorkingEdgeDetail[]; stations: EdgeCurve['stations'] } {
   const meanEdge = meanEdgeOf(m);
   const sec = pieces.size ? retouchSections({ positions: m.positions, index: m.index, points: edge, closed, unit: 'mm', meanEdge, pieceOfFace: pieceOf, pieces }) : null;
-  const curves: RetouchCurve[] = [{ curveId: 'C1', edge: true, closed, length: sec?.length ?? 0, stations: sec?.result.stations ?? [], sections: sec?.sections ?? [] }];
+  const curves: RetouchCurve[] = [{ curveId: 'C1', closed, length: sec?.length ?? 0, stations: sec?.result.stations ?? [], sections: sec?.sections ?? [] }];
   const frame = segmentFrame({ positions: m.positions, index: m.index, faceOf, settings: defaultRetouchSettings(), matrix, morph: matrix ? null : morphDimensions(m.positions), specimenFrame: null });
   const volume = Math.abs(signedVolume(m.positions, m.index));
   const result = retouchIndices({ positions: m.positions, index: m.index, faceOf, pieceOfFace: pieceOf, pieces, curves, unit: 'mm', meanEdge, volume, fitLength: null, frame });
@@ -258,7 +258,7 @@ describe('working edges on the stepped tool', () => {
     const store = new ProjectStore(emptyProject());
     store.state.specimen.type = 'flake';
     const { edge } = tool();
-    const c = addCurve(store, { ...shape(edge, true), attributes: { type: 'core_edge' } });
+    const c = addCurve(store, { ...shape(edge, true), attributes: { type: 'edge' } });
     const a = addWorkingEdge(store, { curveId: c.id, start: rim(0), end: rim(180) });
     const b = addWorkingEdge(store, { curveId: c.id, start: rim(180), end: rim(360) });
     expect(a.refused).toBeNull();
@@ -286,7 +286,7 @@ describe('working edges on the stepped tool', () => {
     const sec = retouchSections({ positions: m.positions, index: m.index, points: edge, closed: true, unit: 'mm', meanEdge: meanEdgeOf(m), pieceOfFace: pieceOf, pieces: new Map([[1, { region: 'R1', layer: 1 }]]) })!;
     const store = new ProjectStore(emptyProject());
     store.state.specimen.type = 'flake';
-    const c = addCurve(store, { ...shape(edge, true), attributes: { type: 'core_edge' } });
+    const c = addCurve(store, { ...shape(edge, true), attributes: { type: 'edge' } });
     expect(generateWorkingEdges(store, [{ curveId: c.id, stations: sec.result.stations }])).toBe(1);
     const made = store.state.workingEdges[0];
     const axis = edgeAxis(c, 'mm');
@@ -525,7 +525,7 @@ describe('the working edges as data', () => {
     const plain = { excelBom: false };
     const station = { position: 3, point: [3, 0, 0] as Vec3, three_points: [20, 20, 20], two_lines: [20, 20, 20], surface_average: [20, 20, 20] };
     const later = { position: 30, point: [30, 0, 0] as Vec3, three_points: [20, 20, 20], two_lines: [20, 20, 20], surface_average: [20, 20, 20] };
-    const angles = [{ curveId: c.id, size: 20, empty: null, pcts: [10, 25, 50], distances: [2, 5, 10], length: 40, stations: [station, later] }];
+    const angles = [{ curveId: c.id, size: 20, empty: null, pcts: [10, 25, 50], distances: [2, 5, 10], slab_mm: 1, length: 40, stations: [station, later] }];
     const lines = edgeAnglesCsv(st, angles, plain).trim().split('\n');
     expect(lines[0]).toBe('specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg,working_edge');
     expect(lines[1].endsWith(',E1')).toBe(true);
@@ -547,7 +547,7 @@ describe('the working edges as data', () => {
       const v = k >= 10 && k <= 25 ? 20 : 80;
       return { position: k, point: [k, 0, 0] as Vec3, three_points: [v, v, v], two_lines: [v, v, v], surface_average: [v, v, v] };
     });
-    const angles = [{ curveId: c.id, size: 20, empty: null, pcts: [10, 25, 50], distances: [2, 5, 10], length: 40, stations }];
+    const angles = [{ curveId: c.id, size: 20, empty: null, pcts: [10, 25, 50], distances: [2, 5, 10], slab_mm: 1, length: 40, stations }];
     const lines = edgeSharpCsv(store.state, angles, { excelBom: false }).trim().split('\n').slice(1).map((l) => l.split(','));
     expect(lines.map((l) => [l[6], l[7], l[8], l[9], l[10]])).toEqual([['1', '10', '15', '5', 'E1'], ['1', '15', '25', '10', 'E2']]);
     const details = workingEdgeDetails({ curves: [{ id: c.id, points: c.points, closed: false, stations, sharp: [{ start: 10, end: 25, length: 15 }] }], edges: store.state.workingEdges, unit: 'mm', retouch: null, volume: null });
@@ -575,7 +575,7 @@ describe('the working edges as data', () => {
     store.state.specimen.id = 'A';
     addWorkingEdge(store, { curveId: c.id, start: [0, 0, 0], end: [10, 0, 0] });
     const stations = Array.from({ length: 41 }, (_, k) => ({ position: k, point: [k, 0, 0] as Vec3, three_points: [20, 20, 20], two_lines: [20, 20, 20], surface_average: [20, 20, 20] }));
-    const curves = [{ curveId: c.id, size: 20, pcts: [10, 25, 50], distances: [2, 5, 10], length: 40, stations }];
+    const curves = [{ curveId: c.id, size: 20, pcts: [10, 25, 50], distances: [2, 5, 10], slab_mm: 1, length: 40, stations }];
     const details = workingEdgeDetails({ curves: [{ id: c.id, points: c.points, closed: false, stations, sharp: null }], edges: store.state.workingEdges, unit: 'mm', retouch: null, volume: null });
     const project = { path: 'a.json', state: store.state as ProjectState, derived: { edgeAngles: { curves }, workingEdges: { edges: details.map((d) => d.row) } }, appVersion: 'x' };
     const auto = { frame: 'principal' as const, length: 1, width: 1, thickness: 1, surfaceArea: 1, volume: 1, sizeS: 1, closed: true };

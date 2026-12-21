@@ -60,7 +60,7 @@ function run(
   const meanEdge = meanEdgeOf(m);
   const unit = opts.unit ?? 'mm';
   const sec = pieces.size ? retouchSections({ positions: m.positions, index: m.index, points: edge, closed, unit, meanEdge, pieceOfFace: pieceOf, pieces }) : null;
-  const curves: RetouchCurve[] = [{ curveId: 'C1', edge: true, closed, length: sec?.length ?? 0, stations: sec?.result.stations ?? [], sections: sec?.sections ?? [] }];
+  const curves: RetouchCurve[] = [{ curveId: 'C1', closed, length: sec?.length ?? 0, stations: sec?.result.stations ?? [], sections: sec?.sections ?? [] }];
   const matrix = opts.matrix === undefined ? null : opts.matrix;
   const settings = { ...defaultRetouchSettings(), ...opts.settings };
   const frame = segmentFrame({ positions: m.positions, index: m.index, faceOf, settings, matrix, morph: matrix ? null : morphDimensions(m.positions), specimenFrame: opts.specimenFrame ?? null });
@@ -274,13 +274,12 @@ describe('T7, the retouch prism', () => {
     expect(off.indices.retouch_perimeter).toBe(0);
     expect(off.indices.invasiveness).toBeGreaterThan(0);
     // no edge
-    const sec = retouchSections({ positions: m.positions, index: m.index, points: prismEdge(), closed: false, unit: 'mm', meanEdge: meanEdgeOf(m), pieceOfFace: pieceOf, pieces })!;
     const frame = segmentFrame({ positions: m.positions, index: m.index, faceOf, settings: defaultRetouchSettings(), matrix: identity, morph: null, specimenFrame: null });
-    const notEdge = retouchIndices({ positions: m.positions, index: m.index, faceOf, pieceOfFace: pieceOf, pieces, curves: [{ curveId: 'C1', edge: false, closed: false, length: sec.length, stations: sec.result.stations, sections: sec.sections }], unit: 'mm', meanEdge: meanEdgeOf(m), volume: 1, fitLength: null, frame });
+    const notEdge = retouchIndices({ positions: m.positions, index: m.index, faceOf, pieceOfFace: pieceOf, pieces, curves: [], unit: 'mm', meanEdge: meanEdgeOf(m), volume: 1, fitLength: null, frame });
     expect(notEdge.reasons.retouch_perimeter).toBe('no_edge');
-    expect(notEdge.reasons.edge_curvature).toBe('no_retouch_on_edge');
-    // it still counts for the volume removed
-    near(notEdge.indices.removed_volume, 277.13);
+    for (const k of ['removed_volume', 'erp', 'giur', 'edge_curvature'] as const) expect(notEdge.reasons[k]).toBe('no_retouch_on_edge');
+    // the regions still give how far they reach
+    expect(notEdge.indices.invasiveness).toBeGreaterThan(0);
   });
 
   it('no retouch region at all: not retouched', () => {

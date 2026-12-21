@@ -75,7 +75,7 @@ describe('edge_angle_means.csv: the means are those of edge_angles.csv grouped b
     expect(edgesCsv.length).toBe(Math.max(1, edges.length));
     // (the means have a file of their own)
     expect(Object.keys(edgesCsv[0]).some((k) => k.startsWith('edge_angle'))).toBe(false);
-    const means = table(edgeAngleMeansCsv(store.state, rows, curves, { excelBom: false }));
+    const means = table(edgeAngleMeansCsv(store.state, curves, { excelBom: false }));
     expect(means.length).toBe(edgesCsv.length * EDGE_ANGLE_METHODS.length * 3);
     let compared = 0;
     const methods = new Set<string>();

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { boxPly, boxPoint } from './fixtures/meshes';
-import { curveClick, displayPanel, dragArrow, expect, loadMesh, nextFrames, openApp, specimenPanel, state, test, toScreen, viewFromTop } from './helpers';
+import { curveClick, displayPanel, dragArrow, expect, loadMesh, nextFrames, openApp, openSection, specimenPanel, state, test, toScreen, viewFromTop } from './helpers';
 
 async function openGeneric(page: Page): Promise<void> {
   await openApp(page, 'generic');
@@ -64,11 +64,12 @@ test('a generic specimen has none of the tools, panels and sections of a core or
   expect(await page.evaluate(() => window.lithicanalyst.configPanelShown())).toBe(false);
   expect(await page.evaluate(() => window.lithicanalyst.harrisShown())).toBe(false);
 
-  // the measure mode: dimensions, area and volume; no flake's, no nodule, no edge angles; symmetry as every type
+  // the measure mode: dimensions, area and volume; no flake's, no nodule; edge angles and symmetry as every type
   await page.locator('#app-mode-measure').click();
   await expect(page.locator('#sec-measure-auto')).toBeVisible();
   await expect(page.locator('#auto-length')).not.toHaveText('—');
-  for (const id of ['flake', 'nodule', 'edge-angle']) await expect(page.locator(`#sec-${id}`)).toBeHidden();
+  for (const id of ['flake', 'nodule']) await expect(page.locator(`#sec-${id}`)).toBeHidden();
+  await expect(page.locator('#sec-edge-angle .panel-head')).toContainText('No curves');
   await expect(page.locator('#sec-symmetry')).toBeVisible();
   // planes by all the vertices, curves or regions
   await expect(page.locator('#sec-planes')).toBeVisible();
@@ -113,10 +114,11 @@ test('curves and regions take the user\'s own text alone: key 1, and what was ty
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await state(page)).curves[1].attributes.type).toBe('rim');
 
-  // no edge angles to ask for
-  await expect(page.locator('#curve-edge-angle')).toBeHidden();
+  // both in the list of the edge angles, by the user's own words, and neither ticked
   await page.locator('#app-mode-measure').click();
-  await expect(page.locator('#sec-edge-angle')).toBeHidden();
+  await openSection(page, 'edge-angle');
+  await expect(page.locator('#edge-angle-list .arrow-meta')).toHaveText(['suture', 'rim']);
+  for (const c of (await state(page)).curves) await expect(page.locator(`#edge-measure-${c.id}`)).not.toBeChecked();
 });
 
 test('every curve cuts the one layer of regions; a region is no scar, and has the user\'s own text', async ({ page }) => {
@@ -181,8 +183,8 @@ test('the export dialog has no file of the other types', async ({ page }) => {
   for (const key of ['scar-vectors', 'curves', 'regions', 'landmarks-csv', 'landmarks-tps']) expect(annotate).toContain(key);
   await page.locator('#app-mode-measure').click();
   const measure = await offered();
-  for (const key of ['flakes', 'retouch-sections', 'retouch-segments', 'invasiveness', 'retouch-angles', 'edge-sharp', 'edge-angles', 'working-edges']) expect(measure).not.toContain(key);
-  for (const key of ['measurements', 'manual', 'planes']) expect(measure).toContain(key);
+  for (const key of ['flakes', 'retouch-sections', 'retouch-segments', 'invasiveness', 'retouch-angles', 'edge-sharp', 'flake-angles', 'working-edges']) expect(measure).not.toContain(key);
+  for (const key of ['edge-angles', 'edge-angle-means', 'measurements', 'manual', 'planes']) expect(measure).toContain(key);
 });
 
 test('from another type and back: nothing is lost, and a preset type on a curve is shown but not offered', async ({ page }) => {

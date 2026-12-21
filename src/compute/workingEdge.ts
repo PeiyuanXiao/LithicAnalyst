@@ -1,6 +1,6 @@
 import { mmPerUnit } from '../core/format';
 import type { Curve, Vec3, WorkingEdge } from '../core/types';
-import { hasWorkingEdges, type SpecimenType } from '../core/fields';
+import { takesWorkingEdges, type SpecimenType } from '../core/fields';
 import { EDGE_ANGLE_STEP_MM, referenceOf } from './edgeAngle';
 import { measuredLine } from './measuredLine';
 import { arcLengths, nearestArc, pointAtArc } from './landmarks';
@@ -249,13 +249,12 @@ export function edgeLabeller(curve: CurveLine, edges: readonly WorkingEdge[], un
 /** The state's labels by curve and station position (the curves whose edges are asked for are kept once made). */
 export function edgeLabels(state: { curves: readonly Curve[]; workingEdges: readonly WorkingEdge[]; specimen: { unit: string; type: SpecimenType } }): (curveId: string, position: number) => string {
   const made = new Map<string, (position: number) => string>();
-  // (a core's edge angles go by no working edge, whatever its file kept from a flake)
-  if (!hasWorkingEdges(state.specimen.type)) return () => '';
   return (curveId, position) => {
     let f = made.get(curveId);
     if (!f) {
       const c = state.curves.find((x) => x.id === curveId);
-      f = c ? edgeLabeller(measuredLine(c, state), state.workingEdges.filter((e) => e.curveId === curveId), state.specimen.unit) : () => '';
+      // (only a flake's edge has working edges, whatever another curve or type kept in the file)
+      f = c && takesWorkingEdges(c, state.specimen.type) ? edgeLabeller(measuredLine(c, state), state.workingEdges.filter((e) => e.curveId === curveId), state.specimen.unit) : () => '';
       made.set(curveId, f);
     }
     return f(position);
@@ -363,7 +362,7 @@ export interface WorkingEdgeInput {
   volume: number | null;
 }
 
-/** Every working edge of the curves measured, and the whole of each curve that has none. */
+/** Every working edge of these curves, and the whole of each curve that has none. */
 export function workingEdgeDetails(input: WorkingEdgeInput): WorkingEdgeDetail[] {
   const { curves, edges, unit, retouch, volume } = input;
   const mm = mmPerUnit(unit);

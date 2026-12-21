@@ -6,8 +6,8 @@ import { expectedSweepRows, projectAnglesSteps, type ProjectAngles } from '../sr
 import { allPcts, parsePct, SAMPLING_MAX_VALUES, specimenSize, SWEEP_MAX_VALUES, sweepCount, sweepValues, tooCoarseFor } from '../src/compute/sampling';
 import { runSync } from '../src/compute/steps';
 import { technologicalFrame } from '../src/compute/technologicalFrame';
-import { workingEdgeDetails } from '../src/compute/workingEdge';
-import { addCurve, addSamplingValue, addWorkingEdge, removeSamplingValue, setSamplingSweep, setSharpEdge } from '../src/core/actions';
+import { edgeLabels } from '../src/compute/workingEdge';
+import { addCurve, addSamplingValue, addWorkingEdge, removeSamplingValue, setCurveAttribute, setCurveEdgeAngle, setSamplingSweep, setSharpEdge } from '../src/core/actions';
 import { fmtPct } from '../src/core/format';
 import { parseProjectFile, parseSampling, serializeProject } from '../src/core/schema';
 import { emptyProject, ProjectStore } from '../src/core/store';
@@ -209,6 +209,64 @@ describe('the settings as data', () => {
   });
 });
 
+describe('which curves are measured', () => {
+  /** A bicone as a specimen of this type, its rim drawn three times over, as curves of these types. */
+  function specimen(type: 'core' | 'flake' | 'generic', types: string[]): { store: ProjectStore; mesh: { positions: Float32Array; index: Uint32Array; offset: Vec3 } } {
+    const m = core(), points = rimOf(m);
+    const store = new ProjectStore(emptyProject());
+    Object.assign(store.state.specimen, { id: 'K1', type, unit: 'mm' });
+    for (const t of types) addCurve(store, { anchors: [points[0], points[32], points[64]], points, anchorIndex: [0, 32, 64], closed: true, attributes: { type: t } });
+    addSamplingValue(store, 'edge', 10);
+    return { store, mesh: { positions: m.positions, index: m.index, offset: [0, 0, 0] } };
+  }
+
+  it('by themselves a core\'s edge, a flake\'s edge, and none of a generic specimen; a box ticked and cleared, undone and redone', () => {
+    const types = ['core_edge', 'edge', 'scar_boundary'];
+    for (const [type, own] of [['core', ['C1']], ['flake', ['C1', 'C2']], ['generic', []]] as const) {
+      const { store, mesh } = specimen(type, types);
+      const measured = () => runSync(projectAnglesSteps(store.state, mesh)).values.edge.map((r) => store.curve(r.curveId)!.label);
+      expect(measured()).toEqual(own);
+      const [first, , third] = store.state.curves;
+      setCurveEdgeAngle(store, third.id, true);
+      expect(measured()).toEqual([...own, 'C3']);
+      store.history.undo();
+      expect(measured()).toEqual(own);
+      store.history.redo();
+      expect(measured()).toEqual([...own, 'C3']);
+      setCurveEdgeAngle(store, third.id, false);
+      setCurveEdgeAngle(store, first.id, false);
+      expect(measured()).toEqual(own.filter((l) => l !== 'C1'));
+      store.history.undo();
+      expect(measured()).toEqual(own);
+      store.history.undo();
+      expect(measured()).toEqual([...own, 'C3']);
+    }
+  });
+
+  it('a generic specimen: angles as a core\'s and their rows in the tables, no working edge and no sharp edge', () => {
+    const { store, mesh } = specimen('generic', ['my rim']);
+    const c = store.state.curves[0];
+    setCurveEdgeAngle(store, c.id, true);
+    setSamplingSweep(store, 'edge', { on: true, start: 5, end: 15, step: 5 });
+    setSharpEdge(store, { distance_pct: 10, threshold: 60 });
+    const got = runSync(projectAnglesSteps(store.state, mesh));
+    const asCore = specimen('core', ['core_edge']);
+    expect(got.values.edge[0].stations).toEqual(runSync(projectAnglesSteps(asCore.store.state, asCore.mesh)).values.edge[0].stations);
+    expect(got.values.flake).toBeNull();
+    const n = got.values.edge[0].stations.length;
+    expect(n).toBeGreaterThan(150);
+    const rows = table(edgeAnglesCsv(store.state, got.values.edge, plain));
+    expect(rows).toHaveLength(3 * n);
+    expect(rows.every((r) => r.curve_type === 'my rim' && r.working_edge === '' && r.angle_deg !== '')).toBe(true);
+    expect(table(edgeAngleMeansCsv(store.state, got.values.edge, plain)).map((r) => [r.curve_id, r.working_edge, r.method])).toEqual(EDGE_ANGLE_METHODS.map((m) => ['C1', '', m]));
+    expect(table(edgeAngleSweepCsv(store.state, got.sweep.edge, plain))).toHaveLength(3 * 3 * n);
+    expect(expectedSweepRows(store.state, got.values.edge)).toEqual({ edge: 3 * 3 * n, flake: 0 });
+    expect(addWorkingEdge(store, { curveId: c.id, start: c.points[0], end: c.points[24] }).refused).toEqual({ reason: 'not_measured' });
+    expect(edgeLabels(store.state)(c.id, 3)).toBe('');
+    expect(table(edgeSharpCsv(store.state, got.values.edge, plain))).toEqual([]);
+  });
+});
+
 describe('the tables', () => {
   /** A core with its edge all round, measured at the values added and at a sweep that has them among its own. */
   function measured(): { store: ProjectStore; angles: ProjectAngles; size: number } {
@@ -251,8 +309,7 @@ describe('the tables', () => {
       const k = [r.specimen_id, r.method, r.distance_pct].join();
       groups.set(k, [...(groups.get(k) ?? []), Number(r.angle_deg)]);
     }
-    const whole = workingEdgeDetails({ curves: [{ id: st.curves[0].id, points: st.curves[0].points, closed: true, stations: angles.values.edge[0].stations, sharp: null }], edges: [], unit: 'mm', retouch: null, volume: null });
-    const text = edgeAngleMeansCsv(st, whole.map((d) => d.row), angles.values.edge, plain);
+    const text = edgeAngleMeansCsv(st, angles.values.edge, plain);
     expect(headOf(text)).toBe('specimen_id,curve_id,working_edge,method,distance_pct,distance,mean_deg');
     const means = table(text);
     expect(means).toHaveLength(2 * 3);
@@ -280,7 +337,7 @@ describe('the tables', () => {
   it('edge_sharp.csv: judged at a percentage; its value deleted, nothing is judged until another is chosen', () => {
     const flake = new ProjectStore(structuredClone(st));
     flake.state.specimen.type = 'flake';
-    flake.state.curves[0].edgeAngle = true;
+    flake.state.curves[0].attributes.type = 'edge';
     setSharpEdge(flake, { distance_pct: 10, threshold: 60 });
     const text = () => edgeSharpCsv(flake.state, angles.values.edge, plain);
     expect(headOf(text())).toBe('specimen_id,curve_id,method,distance_pct,distance,threshold_deg,segment,start_position,end_position,length,working_edge');
@@ -299,11 +356,15 @@ describe('the tables', () => {
   it('the means of a flake\'s working edges, and of the curve\'s stations on none', () => {
     const flake = new ProjectStore(structuredClone(st));
     flake.state.specimen.type = 'flake';
-    flake.state.curves[0].edgeAngle = true;
+    flake.state.curves[0].attributes.type = 'edge';
     const c = flake.state.curves[0];
     addWorkingEdge(flake, { curveId: c.id, start: c.points[0], end: c.points[24] });
-    const rows = workingEdgeDetails({ curves: [{ id: c.id, points: c.points, closed: true, stations: angles.values.edge[0].stations, sharp: null }], edges: flake.state.workingEdges, unit: 'mm', retouch: null, volume: null }).map((d) => d.row);
-    const means = table(edgeAngleMeansCsv(flake.state, rows, angles.values.edge, plain));
-    expect(means.map((r) => r.working_edge)).toEqual(new Array(6).fill('E1'));
+    const means = () => table(edgeAngleMeansCsv(flake.state, angles.values.edge, plain));
+    expect(means().map((r) => r.working_edge)).toEqual(new Array(6).fill('E1'));
+    // a curve of another type, measured all the same: its angles alone, the whole of it
+    setCurveAttribute(flake, c.id, 'type', 'scar_boundary');
+    setCurveEdgeAngle(flake, c.id, true);
+    expect(means().map((r) => r.working_edge)).toEqual(new Array(6).fill(''));
+    expect(table(edgeAnglesCsv(flake.state, angles.values.edge, plain)).every((r) => r.working_edge === '' && r.curve_type === 'scar_boundary')).toBe(true);
   });
 });

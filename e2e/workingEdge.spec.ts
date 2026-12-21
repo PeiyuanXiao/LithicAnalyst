@@ -208,9 +208,11 @@ test('the edge curve deleted: its working edges with it, and back with undo; not
   await expect.poll(async () => (await state(page)).workingEdges.length).toBe(2);
   await expect(page.locator('.edge-label')).toHaveCount(2);
   // the curve no longer measured: they stay, and take no part
-  await page.evaluate((id) => window.lithicanalyst.selectForTest(id), edge);
-  await page.locator('#curve-edge-angle').uncheck();
+  await page.locator('#app-mode-measure').click();
+  await openSection(page, 'edge-angle');
+  await page.locator(`#edge-measure-${edge}`).uncheck();
   await expect.poll(async () => (await rows(page)).length).toBe(0);
+  await page.locator('#app-mode-annotate').click();
   const first = (await state(page)).workingEdges[0].id;
   await page.evaluate((id) => window.lithicanalyst.selectForTest(id), first);
   await expect(page.locator('#working-edge-not-measured')).toBeVisible();

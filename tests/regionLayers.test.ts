@@ -272,7 +272,7 @@ describe('measuring edge angles', () => {
     const s = new ProjectStore(emptyProject());
     const c = addCurve(s, shape);
     setCurveAttribute(s, c.id, 'type', 'core_edge');
-    const rows = edgeAnglesCsv(s.state, [{ curveId: c.id, size: 20, empty: null, pcts: [10, 25], distances: [2, 5], length: 0, stations: [{ position: 0, point: [0, 0, 0], three_points: [30.5, null], two_lines: [31, null], surface_average: [32, null] }] }], { excelBom: false }).trim().split('\n');
+    const rows = edgeAnglesCsv(s.state, [{ curveId: c.id, size: 20, empty: null, pcts: [10, 25], distances: [2, 5], slab_mm: 1, length: 0, stations: [{ position: 0, point: [0, 0, 0], three_points: [30.5, null], two_lines: [31, null], surface_average: [32, null] }] }], { excelBom: false }).trim().split('\n');
     expect(rows[0]).toBe('specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg,working_edge');
     expect(rows.slice(1)).toEqual([',C1,core_edge,0,0,10,2,three_points,30.5,', ',C1,core_edge,0,0,10,2,two_lines,31,', ',C1,core_edge,0,0,10,2,surface_average,32,', ',C1,core_edge,0,0,25,5,three_points,,', ',C1,core_edge,0,0,25,5,two_lines,,', ',C1,core_edge,0,0,25,5,surface_average,,']);
   });

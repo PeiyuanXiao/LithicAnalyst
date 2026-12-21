@@ -25,8 +25,10 @@ export const EDGE_ANGLE_STEP_MM = 1;
 /** The curve further than this many mean edge lengths from the section line: no angle at this station. */
 export const LINE_REACH_EDGES = 3;
 
-/** The surface average: the triangles whose centres lie within half of this of the station's plane, along the curve (one station's stretch). */
+/** The surface average takes the triangles whose centres lie within half a slab of the station's plane, along the curve. The slab is this thick (one station's stretch)… */
 export const SURFACE_SLAB_MM = EDGE_ANGLE_STEP_MM;
+/** … or this many mean edge lengths of the mesh where that is more, so that a coarse mesh has triangles in it. */
+export const SLAB_MIN_EDGES = 2;
 
 export const EDGE_ANGLE_METHODS = ['three_points', 'two_lines', 'surface_average'] as const;
 export type EdgeAngleMethod = (typeof EDGE_ANGLE_METHODS)[number];
@@ -38,12 +40,16 @@ export const EDGE_ANGLE_PARAMETERS = {
   TWO_LINES_LENGTH_MM,
   LINE_REACH_EDGES,
   SURFACE_SLAB_MM,
+  SLAB_MIN_EDGES,
 };
 
-/** A mesh too coarse for the surface average: its mean edge length in mm when the slab is no thicker than that (a side may then have no triangle's centre in it); null: fine enough, or no unit. */
+/** The slab of the surface average on a mesh, in mm; `meanEdgeMm`: the mesh's mean edge length in mm. */
+export const surfaceSlabMm = (meanEdgeMm: number): number => Math.max(SURFACE_SLAB_MM, SLAB_MIN_EDGES * meanEdgeMm);
+
+/** The mean edge length in mm of a mesh so coarse that the slab was made thicker for it: a side with no triangles even so has none for that. Null: the slab is as it is on a fine mesh, or no unit. */
 export function coarseMeshMm(meanEdge: number, unit: string): number | null {
   const mm = mmPerUnit(unit);
-  return mm !== null && meanEdge * mm >= SURFACE_SLAB_MM ? meanEdge * mm : null;
+  return mm !== null && surfaceSlabMm(meanEdge * mm) > SURFACE_SLAB_MM ? meanEdge * mm : null;
 }
 
 /** The angles at one station, by distance (null where the section ends before it, or for the surface average where one side has no triangles). */
@@ -66,6 +72,8 @@ export interface EdgeAngleResult {
   /** The distances: in % of S, and in the coordinate unit. */
   pcts: number[];
   distances: Array<number | null>;
+  /** The surface average's slab on this mesh, in mm (`surfaceSlabMm`). */
+  slab_mm: number;
   /** Of the reference curve. */
   length: number;
   stations: EdgeAngleStation[];
@@ -574,7 +582,8 @@ export function* edgeAnglesOnSteps(input: EdgeAngleInput, sections: EdgeSections
   const original = (p: Vec3 | null): Vec3 | null => (p ? [p[0] + o[0], p[1] + o[1], p[2] + o[2]] : null);
   const distances = input.pcts.map((k) => distanceAt(input.size, k));
   const taken = distances.filter((d): d is number => d !== null);
-  const chord = TWO_LINES_LENGTH_MM / mm, slab = SURFACE_SLAB_MM / mm;
+  const slab_mm = surfaceSlabMm(input.meanEdge * mm);
+  const chord = TWO_LINES_LENGTH_MM / mm, slab = slab_mm / mm;
   const stations: EdgeAngleStation[] = [];
   for (const s of sections.stations) {
     if (taken.length) yield;
@@ -595,7 +604,7 @@ export function* edgeAnglesOnSteps(input: EdgeAngleInput, sections: EdgeSections
     // the same A, the curve's direction there; one pass over the triangles for all the distances
     station.surface_average = surfaceAverageAt(input, A, s.normal, taken, slab).angles;
   }
-  return { size: input.size, empty: input.size === null ? 'not_closed' : null, pcts: [...input.pcts], distances, length: sections.length, stations };
+  return { size: input.size, empty: input.size === null ? 'not_closed' : null, pcts: [...input.pcts], distances, slab_mm, length: sections.length, stations };
 }
 
 /** The edge angles along a curve; null without a stated unit, or for a curve too short for a station. */
@@ -645,5 +654,5 @@ export function surfaceAverageStation(input: EdgeCurveInput, normal: Vec3 | null
   const mm = mmPerUnit(input.unit);
   if (mm === null || !normal) return null;
   const o: Vec3 = input.offset ?? [0, 0, 0];
-  return surfaceAverageAt(input, [at[0] - o[0], at[1] - o[1], at[2] - o[2]], normal, [distance], SURFACE_SLAB_MM / mm, true);
+  return surfaceAverageAt(input, [at[0] - o[0], at[1] - o[1], at[2] - o[2]], normal, [distance], surfaceSlabMm(input.meanEdge * mm) / mm, true);
 }

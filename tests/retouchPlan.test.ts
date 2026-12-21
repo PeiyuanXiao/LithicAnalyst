@@ -285,7 +285,7 @@ function prismInput(kind: RetouchPrismKind) {
   const angleInput = { positions: m.positions, index: m.index, points: edge(), closed: false, unit: 'mm', meanEdge, pieceOfFace: pieceOf, pieces };
   const sec = retouchSections(angleInput)!;
   const frame = segmentFrame({ positions: m.positions, index: m.index, faceOf, settings: defaultRetouchSettings(), matrix: identity, morph: null, specimenFrame: null });
-  const input: RetouchIndexInput = { positions: m.positions, index: m.index, faceOf, pieceOfFace: pieceOf, pieces, curves: [{ curveId: 'C1', edge: true, closed: false, length: sec.length, stations: sec.result.stations, sections: sec.sections }], unit: 'mm', meanEdge, volume: Math.abs(signedVolume(m.positions, m.index)), fitLength: null, frame };
+  const input: RetouchIndexInput = { positions: m.positions, index: m.index, faceOf, pieceOfFace: pieceOf, pieces, curves: [{ curveId: 'C1', closed: false, length: sec.length, stations: sec.result.stations, sections: sec.sections }], unit: 'mm', meanEdge, volume: Math.abs(signedVolume(m.positions, m.index)), fitLength: null, frame };
   return { m, faceOf, pieceOf, pieces, meanEdge, angleInput, sec, input, result: retouchIndices(input) };
 }
 

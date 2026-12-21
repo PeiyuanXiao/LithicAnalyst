@@ -15,7 +15,7 @@ import { symmetrySourceCode, type SymmetryValues } from '../compute/symmetry';
 import { measuredLine } from '../compute/measuredLine';
 import { edgeAxis, edgeLabels, placedEdges, sharpPieces, type WorkingEdgeRow } from '../compute/workingEdge';
 import { frameSource, type AutoMeasurements, type EdgeAngleCurve } from '../core/derived';
-import { CURVE_FIELDS, hasWorkingEdges, SCAR_FIELDS } from '../core/fields';
+import { CURVE_FIELDS, SCAR_FIELDS, takesWorkingEdges } from '../core/fields';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { frameAxes } from '../core/frame';
 import { vectorLength } from '../core/store';
@@ -195,9 +195,9 @@ export function edgeSharpCsv(state: Readonly<ProjectState>, curves: readonly Edg
   const header = 'specimen_id,curve_id,method,distance_pct,distance,threshold_deg,segment,start_position,end_position,length,working_edge';
   const rows: string[] = [];
   const rule = state.sharpEdge;
-  // a flake's: a core's edge angles have no sharp edge
-  for (const r of hasWorkingEdges(state.specimen.type) ? curves : []) {
-    const c = state.curves.find((x) => x.id === r.curveId);
+  for (const r of curves) {
+    // (of a flake's edge alone)
+    const c = state.curves.find((x) => x.id === r.curveId && takesWorkingEdges(x, state.specimen.type));
     const line = c ? measuredLine(c, state) : null;
     const sharp = line ? sharpOfCurve(r, line.closed, rule, state.specimen.unit) : null;
     if (!c || !line || !sharp) continue;
@@ -237,20 +237,22 @@ const asWritten = (v: number | null): number | null => (v === null || !Number.is
 const meanCell = (v: number | null): string => (v === null ? '' : String(Math.round(v * 1e10) / 1e10));
 
 /**
- * The mean edge angles of each row of working_edges.csv (a working edge, or a curve without any: a core's always the whole curve), one row per
- * method and distance: of the stations whose `working_edge` in edge_angles.csv is the row's, from the values as that file has them, so that
- * grouping it in R gives them again.
+ * The mean edge angles of each working edge of the curves measured, and of the whole of each curve without any (`working_edge` empty: any
+ * curve but a flake's edge), one row per method and distance: of the stations whose `working_edge` in edge_angles.csv is the row's, from the
+ * values as that file has them, so that grouping it in R gives them again.
  */
-export function edgeAngleMeansCsv(state: Readonly<ProjectState>, edges: readonly WorkingEdgeRow[], curves: readonly EdgeAngleCurve[], opts: CsvOptions): string {
-  const label = new Map(state.curves.map((c) => [c.id, c.label]));
+export function edgeAngleMeansCsv(state: Readonly<ProjectState>, curves: readonly EdgeAngleCurve[], opts: CsvOptions): string {
   const edgeAt = edgeLabels(state);
-  const rows = edges.flatMap((e) => {
-    const r = curves.find((x) => x.curveId === e.curveId);
-    if (!r || !label.has(e.curveId)) return [];
+  const rows = curves.flatMap((r) => {
+    const c = state.curves.find((x) => x.id === r.curveId);
+    if (!c) return [];
     const stations: MeanStation[] = r.stations.map((s) => ({ three_points: s.three_points.map(asWritten), two_lines: s.two_lines.map(asWritten), surface_average: s.surface_average.map(asWritten) }));
-    const scope = r.stations.flatMap((s, k) => (edgeAt(e.curveId, s.position) === e.label ? [k] : []));
-    const means = edgeAngleMeans({ pcts: r.pcts, stations }, scope);
-    return EDGE_ANGLE_METHODS.flatMap((m) => r.pcts.map((p, i) => [csvCell(state.specimen.id), csvCell(label.get(e.curveId)), csvCell(e.label), m, fmt(p), cell(r.distances[i]), meanCell(means[m][i].mean)].join(',')));
+    const own = takesWorkingEdges(c, state.specimen.type) ? placedEdges(edgeAxis(measuredLine(c, state), state.specimen.unit), state.workingEdges.filter((e) => e.curveId === c.id)) : [];
+    return (own.length ? own.map((p) => p.edge.label) : ['']).flatMap((edge) => {
+      const scope = r.stations.flatMap((s, k) => (edgeAt(c.id, s.position) === edge ? [k] : []));
+      const means = edgeAngleMeans({ pcts: r.pcts, stations }, scope);
+      return EDGE_ANGLE_METHODS.flatMap((m) => r.pcts.map((p, i) => [csvCell(state.specimen.id), csvCell(c.label), csvCell(edge), m, fmt(p), cell(r.distances[i]), meanCell(means[m][i].mean)].join(',')));
+    });
   });
   return (opts.excelBom ? '\uFEFF' : '') + ['specimen_id,curve_id,working_edge,method,distance_pct,distance,mean_deg', ...rows].join('\n') + '\n';
 }
@@ -264,9 +266,9 @@ export function workingEdgesCsv(state: Readonly<ProjectState>, edges: readonly W
   const label = new Map(state.curves.map((c) => [c.id, c.label]));
   const rule = state.sharpEdge;
   const sharpLength = (e: WorkingEdgeRow): number | null => {
-    const c = state.curves.find((x) => x.id === e.curveId), r = curves.find((x) => x.curveId === e.curveId);
+    const c = state.curves.find((x) => x.id === e.curveId && takesWorkingEdges(x, state.specimen.type)), r = curves.find((x) => x.curveId === e.curveId);
     const line = c ? measuredLine(c, state) : null;
-    const sharp = line && r && hasWorkingEdges(state.specimen.type) ? sharpOfCurve(r, line.closed, rule, state.specimen.unit) : null;
+    const sharp = line && r ? sharpOfCurve(r, line.closed, rule, state.specimen.unit) : null;
     if (!c || !line || !r || !sharp) return null;
     if (!e.label) return sharp.length;
     const placed = placedEdges(edgeAxis(line, state.specimen.unit), state.workingEdges.filter((x) => x.curveId === c.id));
