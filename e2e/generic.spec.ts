@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { boxPly, boxPoint } from './fixtures/meshes';
-import { curveClick, displayPanel, dragArrow, expect, loadMesh, nextFrames, openApp, openSection, specimenPanel, state, test, toScreen, viewFromTop } from './helpers';
+import { curveClick, displayPanel, dragArrow, expect, loadMesh, nextFrames, openApp, openSection, planeChoicesShown, specimenPanel, state, test, toScreen, viewFromTop } from './helpers';
 
 async function openGeneric(page: Page): Promise<void> {
   await openApp(page, 'generic');
@@ -71,11 +71,9 @@ test('a generic specimen has none of the tools, panels and sections of a core or
   await expect(page.locator('#sec-flake')).toBeHidden();
   await expect(page.locator('#sec-edge-angle .panel-head')).toContainText('No curves');
   await expect(page.locator('#sec-symmetry')).toBeVisible();
-  // planes by all the vertices, curves or regions
+  // planes by all the vertices alone: it has neither curves nor regions, and its arrows are no scars
   await expect(page.locator('#sec-planes')).toBeVisible();
-  await page.locator('#plane-add').click();
-  const methods = await page.locator('#plane-method option').evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value));
-  expect(methods).toEqual(['all_vertices', 'curves', 'region']);
+  expect(await planeChoicesShown(page)).toEqual(['Whole model']);
 
   // the shortcuts leave them out too
   await page.keyboard.press('Escape');

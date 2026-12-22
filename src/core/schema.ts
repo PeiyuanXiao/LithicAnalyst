@@ -7,7 +7,7 @@ import { MEASURE_POINTS } from './measurements';
 import { nowIso, uuid } from './ids';
 import { clampBsaLevel } from '../compute/bulb';
 import { GM_TEMPLATE_PARAMETERS } from '../compute/gmTemplate';
-import { DEFAULT_FRAMES, defaultGmConfig, defaultSampling, SAMPLING_KINDS, GM_CONFIG_VERSION, RETOUCH_AXES, retouchSettingsOf, type BsaSettings, type GmConfig, type ImportRecord, type GmCurveListItem, type GmTemplate, type GmTemplatePoint, type AttributeValue, type ConfigCorrections, type Curve, type CurveCompletion, type DefaultFrame, type FlakeData, type Landmark, type Measurement, type MeasureType, type MeshInfo, type Plane, type PlaneMethod, type ProjectState, type Region, type RegionType, type Relation, type RetouchSettings, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenFrame, type SpecimenInfo, type SymmetryRef, type SymmetrySource, type Vec3, type Sampling, type WorkingEdge } from './types';
+import { DEFAULT_FRAMES, defaultGmConfig, defaultSampling, SAMPLING_KINDS, GM_CONFIG_VERSION, RETOUCH_AXES, retouchSettingsOf, type BsaSettings, type GmConfig, type ImportRecord, type GmCurveListItem, type GmTemplate, type GmTemplatePoint, type AttributeValue, type ConfigCorrections, type Curve, type CurveCompletion, type DefaultFrame, type FlakeData, type Landmark, type Measurement, type MeasureType, type MeshInfo, type Plane, type PlaneMethod, type PlaneReference, type ProjectState, type Region, type RegionType, type Relation, type RetouchSettings, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenFrame, type SpecimenInfo, type SymmetryRef, type SymmetrySource, type Vec3, type Sampling, type WorkingEdge } from './types';
 import { isFiniteVec, normalize } from './vec';
 
 export const PROJECT_FORMAT = 'lithicanalyst-project';
@@ -27,6 +27,7 @@ export interface ProjectFile {
   specimen: SpecimenInfo;
   mesh: MeshInfo | null;
   annotations: { scars: Scar[]; curves: Curve[]; measurements: Measurement[]; planes: Plane[]; sections: Section[]; regions: Region[]; relations: Relation[]; sequences: Sequence[]; landmarks: Landmark[]; semilandmarks: SemilandmarkSet[] };
+  planeReference: PlaneReference;
   symmetry: SymmetryRef[];
   configuration: ConfigCorrections;
   flake: FlakeData;
@@ -62,6 +63,7 @@ export function serializeProject(state: Readonly<ProjectState>, appVersion: stri
     specimen: structuredClone(state.specimen),
     mesh: state.mesh ? structuredClone(state.mesh) : null,
     annotations: { scars: structuredClone(state.scars), curves: structuredClone(state.curves), measurements: structuredClone(state.measurements), planes: structuredClone(state.planes), sections: structuredClone(state.sections), regions: structuredClone(state.regions), relations: structuredClone(state.relations), sequences: structuredClone(state.sequences), landmarks: structuredClone(state.landmarks), semilandmarks: structuredClone(state.semilandmarks) },
+    planeReference: state.planeReference,
     symmetry: structuredClone(state.symmetry),
     configuration: structuredClone(state.configuration),
     flake: { ...structuredClone(state.flake), retouch: { ...retouchSettingsOf(state.flake) }, bsa: { ends: structuredClone(state.flake.bsa?.ends ?? null) } },
@@ -279,7 +281,7 @@ function parseMeasurement(raw: unknown, i: number): Measurement {
   };
 }
 
-const PLANE_METHODS: PlaneMethod[] = ['all_vertices', 'scar_directions', 'scar_starts', 'curves', 'region'];
+const PLANE_METHODS: PlaneMethod[] = ['all_vertices', 'scar_directions', 'scar_starts', 'curves', 'region', 'each_region'];
 
 function parsePlane(raw: unknown, i: number): Plane {
   if (!raw || typeof raw !== 'object') throw new ProjectFileError(`Plane ${i + 1} is not an object.`);
@@ -295,6 +297,8 @@ function parsePlane(raw: unknown, i: number): Plane {
     excludeCompleteness: strings(r.excludeCompleteness),
     curveIds: strings(r.curveIds),
     regionIds: strings(r.regionIds),
+    // (files written before the groups of planes: none)
+    regionType: method === 'each_region' && typeof r.regionType === 'string' && r.regionType.trim() ? (r.regionType as RegionType) : null,
     upHint: isFiniteVec(r.upHint) ? [r.upHint[0], r.upHint[1], r.upHint[2]] : [0, 0, 1],
     visible: r.visible !== false,
     createdAt: str(r.createdAt, t),
@@ -694,6 +698,8 @@ export function parseProjectFile(input: unknown): ProjectState {
     workingEdges,
     measurements,
     planes,
+    // (files written before it: the automatic one; the id of a plane that is gone stands for that too, `referencePlane`)
+    planeReference: str(raw.planeReference) || 'auto',
     sections,
     regions,
     relations,

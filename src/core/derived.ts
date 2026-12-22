@@ -10,7 +10,8 @@ import type { RetouchIndices } from '../compute/retouchIndex';
 import { FLAKE_PARAMETERS, type FlakeAngles, type FlakeGeometry, type FlakeMeasures, type FlakeResult } from '../compute/flake';
 import { WORKING_EDGE_PARAMETERS, type WorkingEdgeRow, type WorkingEdgesDerived } from '../compute/workingEdge';
 import { MEASURED_LINE_PARAMETERS, measuredLine } from '../compute/measuredLine';
-import { computePlane, type PlaneResult } from '../compute/planes';
+import { computePlane, type PlaneResult, type RegionFit } from '../compute/planes';
+import type { StartRegion } from '../compute/projectRegions';
 import type { RegionResult, RegionTotals } from '../compute/regions';
 import { landmarkTable, type LandmarkTable } from '../compute/landmarks';
 import { relationResults, type RelationResults } from '../compute/relations';
@@ -89,6 +90,8 @@ export interface DerivedResults {
   regions: RegionResult[];
   /** Areas by region type and the cortex ratio; null until the mesh is partitioned. */
   regionTotals: RegionTotals | null;
+  /** The region of the upper layer each arrow starts in, of those that start in one (absent until the mesh is partitioned). */
+  startRegions?: StartRegion[];
   /** Each symmetry reference's planes, sides and mirror deviation, and the parameters (null: no references, or not yet computed). */
   symmetry: SymmetryDerived | null;
   /** Checks of the relations and sequences (scar ids), and the direct relations. */
@@ -121,6 +124,8 @@ export interface MeshResults {
   /** Principal axes of all vertices, original coordinates. */
   vertices: PrincipalAxes | null;
   regions?: { results: RegionResult[]; totals: RegionTotals } | null;
+  /** The region each arrow starts in (null: not known, as where the arrows have changed since). */
+  startRegions?: readonly StartRegion[] | null;
   /** The symmetry references' results, in the order of the references. */
   symmetry?: readonly SymmetryValues[] | null;
   /** The model's box along the specimen frame or the principal axes (volumetric configuration). */
@@ -129,8 +134,8 @@ export interface MeshResults {
   flake?: FlakeResult | null;
   /** Its EPA and bulb angle. */
   flakeAngles?: FlakeAngles | null;
-  /** Each region plane's fit to its regions, by plane id. */
-  regionFits?: ReadonlyMap<string, { centroid: Vec3; normal: Vec3; count: number }> | null;
+  /** The fits to regions of the planes that go by them, by plane id. */
+  regionFits?: ReadonlyMap<string, readonly RegionFit[]> | null;
   /** The curves' edge angles. */
   edgeAngles?: readonly EdgeAngleCurve[] | null;
   /** The retouch layers along them. */
@@ -174,6 +179,7 @@ export function computeDerived(state: Readonly<ProjectState>, mesh: MeshResults 
     planes: state.planes.map((p) => computePlane(p, state, mesh?.vertices ?? null, mesh?.regionFits?.get(p.id) ?? null)),
     regions: mesh?.regions?.results ?? [],
     regionTotals: mesh?.regions?.totals ?? null,
+    ...(mesh?.startRegions ? { startRegions: [...mesh.startRegions] } : {}),
     symmetry: mesh?.symmetry?.length ? { parameters: SYMMETRY_PARAMETERS, refs: structuredClone([...mesh.symmetry]) } : null,
     relations: relationResults(state),
     landmarks: landmarkTable(state),

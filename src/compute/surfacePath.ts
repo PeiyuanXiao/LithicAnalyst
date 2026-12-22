@@ -112,6 +112,29 @@ export class PathSearch {
     this.push(seed, 0);
   }
 
+  /** Start from several vertices at once, by plain surface distance: every other is then as far as the nearest of them (`settle`). */
+  startAll(seeds: Iterable<number>): void {
+    const [first = -1, ...others] = seeds;
+    if (first < 0) {
+      this.seedVertex = -1;
+      this.exhausted = true;
+      return;
+    }
+    this.start(first, null);
+    for (const v of others) {
+      this.dist[v] = 0;
+      this.prev[v] = -1;
+      this.seen[v] = this.epoch;
+      this.push(v, 0);
+    }
+  }
+
+  /** Go on until no vertex is left to settle, at most `budget` of them in this call; true when done. */
+  settle(budget: number): boolean {
+    if (!this.exhausted) this.reach(-1, budget);
+    return this.exhausted;
+  }
+
   /** True when the shortest path to `target` is known. */
   reached(target: number): boolean {
     return this.seedVertex >= 0 && this.done[target] === this.epoch;

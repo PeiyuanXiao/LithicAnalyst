@@ -48,7 +48,7 @@ test.describe('in a Chinese browser', () => {
     // exported codes do not depend on the interface language
     const zhCsv = await exportFile(page, 'scar-vectors');
     expect(zhCsv.text).toBe(enCsv.text);
-    expect(zhCsv.text).toMatch(/,bulb_truncated,na,certain,,[a-z]*,F?\d*,mm/);
+    expect(zhCsv.text).toMatch(/,bulb_truncated,na,certain,,[a-z]*,F?\d*,,mm/);
     // nor in Vietnamese
     await chooseLang(page, 'vi');
     await expect(page.locator('html')).toHaveAttribute('lang', 'vi');

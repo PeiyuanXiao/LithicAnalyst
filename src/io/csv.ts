@@ -2,8 +2,9 @@ import type { RetouchAngleCurve } from '../core/derived';
 import { isBicone, type CoreConfiguration } from '../compute/bicone';
 import { EPA_METHODS, FLAKE_ANGLES, FLAKE_MEASURES, FLAKE_PROXIMAL_COLUMNS, type FlakeAngles, type FlakeMeasures } from '../compute/flake';
 import { techAngleDeg } from '../compute/technologicalFrame';
-import type { PlaneResult } from '../compute/planes';
+import { againstReference, referencePlane, type PlaneFit, type PlaneResult } from '../compute/planes';
 import { curveLength } from '../core/curveGeometry';
+import type { StartRegion } from '../compute/projectRegions';
 import type { RegionResult, RegionTotals } from '../compute/regions';
 import type { AgreementRow, SummaryRow } from '../compute/agreement';
 import { EDGE_ANGLE_METHODS } from '../compute/edgeAngle';
@@ -42,9 +43,10 @@ export const csvCell = (v: unknown): string => {
  * stay the same in every interface language. `platform_face` and
  * `flaking_surface` come from the volumetric configuration (empty without it,
  * or for a scar on a face or cone that is no flaking surface; the bicone has no
- * platforms). `source` says where an imported arrow came from (`iges:<file name>`), empty for one drawn here.
+ * platforms). `start_region`: the label of the region of the upper layer (a platform, a flaking surface, a flake's faces) the arrow starts in,
+ * empty for none and on a generic specimen. `source` says where an imported arrow came from (`iges:<file name>`), empty for one drawn here.
  */
-export function scarVectorCsv(state: Readonly<ProjectState>, opts: CsvOptions, config: CoreConfiguration | null = null): string {
+export function scarVectorCsv(state: Readonly<ProjectState>, opts: CsvOptions, config: CoreConfiguration | null = null, starts: readonly StartRegion[] | null = null): string {
   const header = [
     'specimen_id',
     'scar_id',
@@ -58,12 +60,14 @@ export function scarVectorCsv(state: Readonly<ProjectState>, opts: CsvOptions, c
     ...SCAR_FIELDS.map((f) => f.key),
     'platform_face',
     'flaking_surface',
+    'start_region',
     'unit',
     'tech_angle_deg',
     'source',
   ];
   const sources = scarSources(state);
   const placed = new Map<string, { platform?: string; surface: string | null }>((config?.scars ?? []).map((p) => [p.id, p]));
+  const startIn = new Map((starts ?? []).map((x) => [x.scarId, state.regions.find((r) => r.id === x.regionId)?.label]));
   const flakeFrame = state.specimen.type === 'flake' ? state.flake.axis?.matrix ?? null : null;
   // a generic specimen's arrows have no scar attributes but the note, whatever they held on another type
   const attribute = (a: { attributes: Record<string, unknown> }, key: string) => (state.specimen.type === 'generic' && key !== 'note' ? '' : csvCell(a.attributes[key]));
@@ -81,6 +85,7 @@ export function scarVectorCsv(state: Readonly<ProjectState>, opts: CsvOptions, c
       ...SCAR_FIELDS.map((f) => attribute(a, f.key)),
       placed.get(a.id)?.platform ?? '',
       placed.get(a.id)?.surface ?? '',
+      csvCell(startIn.get(a.id)),
       csvCell(state.specimen.unit),
       // a flake's scars, in its technological frame
       flakeFrame ? cell(techAngleDeg(flakeFrame, a.vector.start, a.vector.end)) : '',
@@ -401,15 +406,41 @@ export function manualMeasurementsCsv(state: Readonly<ProjectState>, opts: CsvOp
   return (opts.excelBom ? '﻿' : '') + [header.join(','), ...rows].join('\n') + '\n';
 }
 
-/** One row per fitted plane; `m00 … m33` is the row-major matrix from original to plane coordinates. Invalid planes have empty numbers. */
-export function planesCsv(state: Readonly<ProjectState>, planes: PlaneResult[], opts: CsvOptions): string {
-  const header = ['specimen_id', 'plane_id', 'method', 'center_x', 'center_y', 'center_z', 'normal_x', 'normal_y', 'normal_z'];
+/**
+ * One row per fitted plane, and one per region of a group (`each_region`), all with the group's label. `region_type`, `region_id`, `scar_id`: the
+ * region of a group and its scar; for a plane of several regions together their labels, spaces between, and no scar. `area` (unit²): of the
+ * regions. `rms` (unit): how far what the plane was fitted to lies from it. `m00 … m33`: the row-major matrix from original to plane coordinates.
+ * A plane that could not be fitted has empty numbers. The last three: the reference plane, the angle with it and the side of it the plane's
+ * centre lies on (`againstReference`); empty without a reference, or in its own row.
+ */
+export function planesCsv(state: Readonly<ProjectState>, planes: readonly PlaneResult[], opts: CsvOptions): string {
+  const header = ['specimen_id', 'plane_id', 'method', 'region_type', 'region_id', 'scar_id', 'curve_ids', 'area', 'rms', 'center_x', 'center_y', 'center_z', 'normal_x', 'normal_y', 'normal_z'];
   for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) header.push(`m${r}${c}`);
-  const rows = planes.map((p) => {
+  header.push('reference_plane', 'reference_angle_deg', 'reference_side');
+  // (a project file written by hand may name its model and no more)
+  const { bboxMin: lo, bboxMax: hi } = state.mesh ?? {};
+  const size = lo && hi ? Math.hypot(...[0, 1, 2].map((k) => hi[k] - lo[k])) : 0;
+  const reference = referencePlane(state), against = planes.find((p) => p.id === reference?.id);
+  const labels = (ids: readonly string[], all: ReadonlyArray<{ id: string; label: string }>) => ids.flatMap((id) => all.find((x) => x.id === id)?.label ?? []).join(' ');
+  const numbers = (p: PlaneFit, own: boolean, outward: boolean): string[] => {
     const nums = p.valid && p.center && p.normal && p.matrix ? [...p.center, ...p.normal, ...p.matrix].map(fmt) : new Array<string>(22).fill('');
-    return [csvCell(state.specimen.id), csvCell(p.label), p.method, ...nums].join(',');
+    const r = !own && against?.valid && p.center && p.normal ? againstReference({ center: p.center, normal: p.normal }, { center: against.center!, normal: against.normal! }, size, outward) : null;
+    return [cell(p.area), cell(p.rms), ...nums, ...(r ? [csvCell(against!.label), fmt(r.angle), r.side ?? ''] : ['', '', ''])];
+  };
+  const rows = planes.flatMap((p) => {
+    const plane = state.planes.find((x) => x.id === p.id);
+    const start = [csvCell(state.specimen.id), csvCell(p.label), p.method];
+    if (p.regions)
+      return p.regions.map((f) => {
+        const region = state.regions.find((r) => r.id === f.regionId);
+        const scar = region?.scarId ? (state.scars.find((s) => s.id === region.scarId)?.label ?? '') : '';
+        return [...start, csvCell(plane?.regionType), csvCell(region?.label), csvCell(scar), '', ...numbers(f, false, true)].join(',');
+      });
+    const regions = p.method === 'region' ? labels(plane?.regionIds ?? [], state.regions) : '';
+    const curves = p.method === 'curves' ? labels(plane?.curveIds ?? [], state.curves) : '';
+    return [[...start, '', csvCell(regions), '', csvCell(curves), ...numbers(p, p.id === against?.id, false)].join(',')];
   });
-  return (opts.excelBom ? '﻿' : '') + [header.join(','), ...rows].join('\n') + '\n';
+  return (opts.excelBom ? '\uFEFF' : '') + [header.join(','), ...rows].join('\n') + '\n';
 }
 
 /** One row per surface region; `scar_id` is the label of the scar it belongs to; area in unit²; `note`: the annotator's. */

@@ -4,7 +4,8 @@ import { alike, type SymmetryValues } from '../compute/symmetry';
 import { storedBox, type ConfigBox } from '../compute/configuration';
 import { landmarkTable } from '../compute/landmarks';
 import type { PrincipalAxes } from '../compute/meshGeometry';
-import { computePlane, type PlaneResult } from '../compute/planes';
+import { computePlane, type PlaneFit, type PlaneResult, type RegionFit } from '../compute/planes';
+import type { StartRegion } from '../compute/projectRegions';
 import type { RegionResult, RegionTotals } from '../compute/regions';
 import { BULB_LEVEL_MEASURES, flakeAngles, type FlakeAngles, type FlakeMeasures, type FlakeResult } from '../compute/flake';
 import type { ProjectResults, ResultsAsked } from '../compute/projectResults';
@@ -14,7 +15,7 @@ import { EDGE_RETOUCH_KEYS, type WorkingEdgesDerived, type WorkingEdgeRow } from
 import { gmLandPairs, gmMissingInputs, type GmMissing } from '../compute/gm';
 import type { gmManifest } from '../compute/gmTemplate';
 import type { AutoMeasurements, EdgeAngleCurve, FlakeDerived, GmDerived, MeshResults, RetouchAngleCurve } from '../core/derived';
-import { hasWorkingEdges, measuresEdgeAngle } from '../core/fields';
+import { hasWorkingEdges, isUpperRegion, measuresEdgeAngle, regionsInUse } from '../core/fields';
 import { mmPerUnit } from '../core/format';
 import { measurementValue } from '../core/measurements';
 import { hasVector, type ProjectState, type Sampling, type Vec3 } from '../core/types';
@@ -36,6 +37,8 @@ export interface BatchSpecimen {
   /** From the project file's derived results (the values the app last computed). */
   regions: RegionResult[];
   regionTotals: RegionTotals | null;
+  /** The region of the upper layer each arrow starts in (null: the file does not say). */
+  startRegions?: readonly StartRegion[] | null;
   /** The symmetry references' results, from the project file's derived results. */
   symmetry: SymmetryValues[];
   /** A flake's measurements (null for a core): from the project file's derived results, like what follows, or measured for the export when those were with other settings (`resultsToMeasure`). */
@@ -133,10 +136,11 @@ export function storedSymmetry(derived: Record<string, unknown>, state: Pick<Pro
   return v ? [v] : [];
 }
 
-/** A region plane's fit as stored with the results (it needs the mesh and the regions to compute again). */
-function storedRegionFit(planes: unknown, id: string): { centroid: Vec3; normal: Vec3; count: number } | null {
-  const p = Array.isArray(planes) ? (planes as PlaneResult[]).find((x) => x.id === id && x.method === 'region' && x.valid) : undefined;
-  return p?.center && p.normal ? { centroid: p.center, normal: p.normal, count: p.inputCount } : null;
+/** The fits to regions of a plane that goes by them, as stored with the results (they need the mesh and the regions to compute again). */
+function storedRegionFits(planes: unknown, id: string): RegionFit[] | null {
+  const p = Array.isArray(planes) ? (planes as PlaneResult[]).find((x) => x.id === id) : undefined;
+  const fit = (f: PlaneFit, regionId: string | null): RegionFit[] => (f.valid && f.center && f.normal ? [{ regionId, centroid: f.center, normal: f.normal, count: f.inputCount, rms: f.rms ?? null, area: f.area ?? null }] : []);
+  return p?.method === 'region' ? fit(p, null) : p?.method === 'each_region' && Array.isArray(p.regions) ? p.regions.flatMap((r) => fit(r, r.regionId)) : null;
 }
 
 /** The automatic measurements as stored in a project file, or null (also when taken along a frame, as before: measured again). */
@@ -159,13 +163,14 @@ const storedEdgeAngles = (derived: Record<string, unknown>): EdgeAngleCurve[] =>
 
 /**
  * What a project file stored of its model's results, as `computeDerived` takes them: to write the project again without opening the
- * model (an import of the folder's IGES files changes only scars, which none of these depend on; what does is computed anew).
+ * model (an import of the folder's IGES files changes only scars, which none of these depend on; what does is computed anew, but for the
+ * regions the arrows start in: not known until the model is opened).
  */
 export function storedMeshResults(derived: Record<string, unknown>): MeshResults {
   const d = derived as Record<string, unknown> & { regions?: unknown; flake?: { measures?: unknown; geometry?: unknown; angles?: unknown } | null; retouchAngles?: { curves?: unknown } | null; workingEdges?: { edges?: unknown } | null };
-  const fits = new Map<string, { centroid: Vec3; normal: Vec3; count: number }>();
+  const fits = new Map<string, RegionFit[]>();
   for (const p of Array.isArray(d.planes) ? (d.planes as PlaneResult[]) : []) {
-    const fit = storedRegionFit(d.planes, p.id);
+    const fit = storedRegionFits(d.planes, p.id);
     if (fit) fits.set(p.id, fit);
   }
   return {
@@ -242,10 +247,11 @@ function specimenOf(file: string, project: BatchProject, measures: ModelMeasures
     state,
     unfinished: derived.unfinished === true,
     auto: measures.auto,
-    planes: state.planes.map((p) => computePlane(p, state, measures.vertices, storedRegionFit(derived.planes, p.id))),
+    planes: state.planes.map((p) => computePlane(p, state, measures.vertices, storedRegionFits(derived.planes, p.id))),
     configuration: state.specimen.type === 'core' ? coreConfiguration(state, measures.box, biconeVolumes(state, symmetry)) : null,
     regions: (derived.regions as BatchSpecimen['regions']) ?? [],
     regionTotals: (derived.regionTotals as BatchSpecimen['regionTotals']) ?? null,
+    startRegions: Array.isArray(derived.startRegions) ? (derived.startRegions as StartRegion[]) : null,
     symmetry,
     flake: state.specimen.type === 'flake' ? ((derived.flake as FlakeDerived | null | undefined)?.measures ?? null) : null,
     bsaLevel: (derived.flake as Partial<FlakeDerived> | null | undefined)?.bsaLevel ?? null,
@@ -284,8 +290,9 @@ const retouched = (st: Pick<ProjectState, 'regions'>): boolean => st.regions.som
 /**
  * Which of a specimen's stored results were measured with other settings than its state's (or do not say with which): they are measured on
  * its model for the export, as is every sweep, which no file stores. All of them where they were not all out when the file was written; and
- * the retouch indices where there is a retouch region but no station (a file may hold them as they were before the stations were out: 0).
- * Null: all of them stand.
+ * the retouch indices where there is a retouch region but no station (a file may hold them as they were before the stations were out: 0);
+ * and what goes by the regions where the file does not say how far they lie from the plane fitted to them, or which of them the arrows
+ * start in. Null: all of them stand.
  */
 export function resultsToMeasure(s: BatchSpecimen): ResultsAsked | null {
   const { sampling, specimen, curves, flake } = s.state;
@@ -301,9 +308,11 @@ export function resultsToMeasure(s: BatchSpecimen): ResultsAsked | null {
     // (without an axis there is no point of percussion, and nothing that goes by the bulb)
     measures: isFlake && !!flake.axis && s.bsaLevel !== sampling.bsa_level_mm,
     retouch: isFlake && (s.retouchIndices?.fitPct !== sampling.retouch_fit_pct || (retouched(s.state) && !s.retouchIndices.stations.length)),
-    regions: false,
+    regions:
+      s.planes.some((p) => p.method === 'region' && p.valid && p.rms === null) ||
+      (!s.startRegions && s.state.scars.some(hasVector) && regionsInUse(s.state).some((r) => isUpperRegion(r.type, specimen.type))),
   };
-  return asked.angles || asked.measures || asked.retouch ? asked : null;
+  return Object.values(asked).some(Boolean) ? asked : null;
 }
 
 /** What was measured takes the place of what was stored. `got` null: it could not be; then what goes by the settings stays empty, rather than as other settings gave it. */
@@ -324,11 +333,12 @@ export function withResults(s: BatchSpecimen, asked: ResultsAsked, got: ProjectR
     out.workingEdges = got?.workingEdges ?? s.workingEdges?.map((e) => ({ ...e, ...Object.fromEntries(EDGE_RETOUCH_KEYS.map((k) => [k, null])) }));
   }
   if (asked.regions && got?.regions) {
-    const { results, totals, planes, symmetry } = got.regions;
+    const { results, totals, planes, symmetry, startRegions } = got.regions;
     out.regions = results;
     out.regionTotals = totals;
     out.planes = planes;
     out.symmetry = symmetry;
+    out.startRegions = startRegions;
     if (got.workingEdges) out.workingEdges = got.workingEdges;
     // the bicone's volumes are those of its symmetry reference (the box model has no part in them)
     if (s.state.specimen.type === 'core' && s.state.configuration.model === 'bicone') out.configuration = coreConfiguration(s.state, null, biconeVolumes(s.state, symmetry));
@@ -508,7 +518,7 @@ export function batchOutputs(specimens: readonly BatchSpecimen[], opts: CsvOptio
     { suffix: 'frames.csv', text: merged((s) => framesCsv(s.state, plain)) },
   ];
   const kinds: Array<[string, (s: BatchSpecimen) => string, (readonly BatchSpecimen[])?]> = [
-    ['scar_vectors.csv', (s) => scarVectorCsv(s.state, plain, s.configuration)],
+    ['scar_vectors.csv', (s) => scarVectorCsv(s.state, plain, s.configuration, s.startRegions)],
     ['curves.csv', (s) => curveCsv(s.state, plain)],
     ['manual_measurements.csv', (s) => manualMeasurementsCsv(s.state, plain)],
     ['planes.csv', (s) => planesCsv(s.state, s.planes, plain)],

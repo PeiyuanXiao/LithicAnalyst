@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { addDistances, displayPanel, expect, openSection, state, test } from './helpers';
+import { addDistances, addPlane, displayPanel, expect, openSection, state, test } from './helpers';
 import { t8Bulb } from './fixtures/meshes';
 import { openT8, T8_ENDS } from './t8Setup';
 
@@ -86,7 +86,7 @@ test('shading by height: over the ventral reference plane, then a fitted plane; 
   await page.keyboard.press('Escape');
   await page.locator('#app-mode-measure').click();
   await openSection(page, 'planes');
-  await page.locator('#plane-add').click();
+  await addPlane(page, 'curves');
   // fitted to the rim of the flake (the edge curve)
   const edge = (await state(page)).curves.find((c) => c.attributes.type !== 'platform_outline')!;
   await page.locator(`[id="plane-curve-${edge.id}"]`).check();

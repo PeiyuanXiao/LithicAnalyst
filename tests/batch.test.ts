@@ -93,7 +93,7 @@ describe('batch outputs', () => {
     const text = (suffix: string) => out.find((f) => f.suffix === suffix)!.text.trim().split('\n');
     expect(text('configuration.csv')).toEqual(['specimen_id,annotator,model,frame,facial_character,flaking_surface_relation,platform_relation,polarity,file', 'A,,box,principal,unifacial,,single,unipolar_longitudinal,site/A.ply']);
     expect(text('flaking_surfaces.csv')[0]).toBe('specimen_id,annotator,surface_id,faces,platforms,also_platform,n_scars,surface_type,exploitation_axis,file');
-    expect(text('scar_vectors.csv')[0].endsWith(',note,platform_face,flaking_surface,unit,tech_angle_deg,source')).toBe(true);
+    expect(text('scar_vectors.csv')[0].endsWith(',note,platform_face,flaking_surface,start_region,unit,tech_angle_deg,source')).toBe(true);
   });
 
   it('lists the models that failed', () => {
@@ -112,7 +112,7 @@ describe('batch outputs', () => {
       const s = new ProjectStore(emptyProject());
       s.setMesh({ fileName: 'box.ply', format: 'ply', fileSize: file.size, sha256: sha, vertexCount: 0, triangleCount: 0, bboxMin: [0, 0, 0], bboxMax: [0, 0, 0] });
       updateSpecimen(s, { id: 'box', annotator, frame: f });
-      addPlane(s, 'all_vertices', [0, 0, 1]);
+      addPlane(s, { method: 'all_vertices' }, [0, 0, 1]);
       addScarVector(s, { start: [0, 0, 5], end: [5, 0, 5], startNormal: [0, 0, 1], endNormal: [0, 0, 1] });
       const raw = JSON.parse(JSON.stringify(serializeProject(s.state, version, { measurements: measured.auto, vertices: measured.vertices, box: measured.boxes[k] })));
       return { path: `LithicAnalyst/projects/box.${annotator}.json`, state: parseProjectFile(raw), derived: raw.derived, appVersion: raw.app.version };

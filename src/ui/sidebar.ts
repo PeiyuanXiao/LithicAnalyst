@@ -43,7 +43,7 @@ import {
   flipPlane,
   setPlaneCurve,
   setPlaneExclusion,
-  setPlaneMethod,
+  setPlaneReference,
   setPlaneVisible,
   updateSection,
   setSectionLabel,
@@ -54,8 +54,8 @@ import {
 } from '../core/actions';
 import { curveLength } from '../core/curveGeometry';
 import { measuredLine } from '../compute/measuredLine';
-import { planeMethodsOf } from '../compute/planes';
-import { BACK_RIDGE, BICONE_ROLES, CONFIG_MODELS, CONFIG_ROLES, CURVE_FIELDS, customValue, fieldLock, hasEdgeAngles, hasWorkingEdges, isCustomValue, isUpperRegion, measuresEdgeAngle, offeredOptions, optionKey, PLATFORM_OUTLINE, POLARITIES, REGION_FIELDS, RETOUCH_LAYERS, UPPER_REGION_TYPES, SCAR_FIELDS, SPECIMEN_TYPES, takesWorkingEdges, type BiconeRole, type ConfigFace, type ConfigModel, type ConfigRole, type FieldDef, type Polarity, type SpecimenType } from '../core/fields';
+import { onCoreEdge, planeChoices, referencePlane, type PlaneChoice } from '../compute/planes';
+import { BACK_RIDGE, BICONE_ROLES, CONFIG_MODELS, CONFIG_ROLES, CURVE_FIELDS, customValue, fieldLock, hasEdgeAngles, hasWorkingEdges, isCustomValue, isUpperRegion, regionsInUse, measuresEdgeAngle, offeredOptions, optionKey, PLATFORM_OUTLINE, POLARITIES, REGION_FIELDS, RETOUCH_LAYERS, UPPER_REGION_TYPES, SCAR_FIELDS, SPECIMEN_TYPES, takesWorkingEdges, type BiconeRole, type ConfigFace, type ConfigModel, type ConfigRole, type FieldDef, type Polarity, type SpecimenType } from '../core/fields';
 import { biconeRefOf, edgeCurves, isBicone, soleEdgeCurve, type BiconeResult } from '../compute/bicone';
 import type { SymmetryReason, SymmetryValues } from '../compute/symmetry';
 import { EDGE_ANGLE_METHODS, type EdgeAngleMethod, type EdgeAngleResult } from '../compute/edgeAngle';
@@ -73,7 +73,7 @@ import { fmtCount, fmtDuration, fmtNum, fmtPct, fmtQuantity, fmtSampling, MISSIN
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { vectorLength } from '../core/store';
 import { deleteWorkingEdge, updateWorkingEdge } from '../core/actions';
-import { ORIGINAL_FIT_DEFAULT_PCT, scarsToCheck, type AttributeValue, type Curve, type DefaultFrame, type Measurement, type PlaneMethod, type Scar, type SymmetryRef, type SymmetrySource, type Vec3, type GmConfig } from '../core/types';
+import { ORIGINAL_FIT_DEFAULT_PCT, scarsToCheck, type AttributeValue, type Curve, type DefaultFrame, type Measurement, type Plane, type Scar, type SymmetryRef, type SymmetrySource, type Vec3, type GmConfig } from '../core/types';
 import { readPref, writePref } from '../io/autosave';
 import { ARROW_COLORS, arrowColor, arrowColorModeOf, type ArrowColorMode } from '../render/arrowLayer';
 import { CURVE_COLORS, curveColor } from '../render/curveLayer';
@@ -1809,25 +1809,82 @@ function measureManualSection(api: AppApi): Section {
   return { el, refresh };
 }
 
+const regionTypeText = (type: string): string => fieldText(REGION_FIELDS[0], type);
+
+/** What a plane is fitted to, in the list and the reference's: "Core edge", "Whole model", "Scar" (a group's type; its count comes after it). */
+function planeText(p: Plane, curves: readonly Curve[]): string {
+  if (p.method === 'each_region') return regionTypeText(p.regionType ?? '');
+  return onCoreEdge(p, curves) ? fieldText(CURVE_FIELDS.find((x) => x.key === 'type')!, 'core_edge') : t(`plane.short.${p.method}`);
+}
+
+/** The same of what the menu offers: with an ellipsis where the user goes on to choose. */
+const planeChoiceText = (c: PlaneChoice): string | HTMLElement =>
+  c.key === 'core_edge'
+    ? fieldText(CURVE_FIELDS.find((x) => x.key === 'type')!, 'core_edge')
+    : c.key === 'each_region'
+      ? nameCount(regionTypeText(c.regionType ?? ''), c.count ?? 0)
+      : t(c.key === 'curves' || c.key === 'region' ? `plane.choose.${c.key}` : `plane.short.${c.key}`);
+
+/** A name and how many there are ("Scar · 18"): a long name is cut, never the number. */
+const nameCount = (name: string, n: number): HTMLElement => h('span', { class: 'name-count' }, h('span', {}, name), ` · ${n}`);
+
 function planesSection(api: AppApi): Section {
   const badge = h('span', { class: 'badge mono' }, '0');
   const { el, body } = section('planes', t('sec.planes'), badge);
-  const add = plusButton(t('plane.add'), () => api.addPlane(), 'plane-add');
+  // what to fit is chosen as the plane is added
+  const menu = h('div', { class: 'popover menu menu-left', id: 'plane-add-menu', role: 'menu', hidden: true });
+  const fillMenu = () => {
+    clear(menu);
+    const choices = planeChoices(api.store.state);
+    if (!choices.length) menu.append(h('p', { class: 'menu-empty' }, MISSING));
+    for (const c of choices) {
+      const type = c.regionType;
+      menu.append(
+        h('button', {
+          type: 'button', class: 'menu-item', role: 'menuitem', id: `plane-add-${type === undefined ? c.key.replace(/_/g, '-') : `each-${Math.max(0, choices.filter((x) => x.regionType !== undefined).indexOf(c))}`}`, 'data-region-type': type,
+          onclick: () => {
+            api.popovers.close();
+            api.addPlane(c);
+          },
+        }, planeChoiceText(c)),
+      );
+    }
+  };
+  const add = plusButton(t('plane.add'), () => {
+    fillMenu();
+    api.popovers.toggle(add, menu);
+    // (it is long: from low in the sidebar it would open below the window)
+    if (!menu.hidden) menu.scrollIntoView({ block: 'nearest' });
+  }, 'plane-add');
+  add.setAttribute('aria-haspopup', 'menu');
   const list = h('ol', { class: 'arrow-list', id: 'plane-list', role: 'listbox', 'aria-label': t('sec.planes') });
   const inspector = h('div', { class: 'inspector', id: 'plane-inspector' });
-  body.append(list, add, inspector);
+  const reference = h('div', { id: 'plane-reference-box', hidden: true });
+  body.append(list, h('div', { class: 'menu-wrap' }, add, menu), inspector, reference);
+
+  /** What the groups' angles are exported against, once there is a group. */
+  const renderReference = () => {
+    const st = api.store.state;
+    clear(reference);
+    reference.hidden = !st.planes.some((p) => p.method === 'each_region');
+    if (reference.hidden) return;
+    const single = st.planes.filter((p) => p.method !== 'each_region');
+    const auto = referencePlane({ ...st, planeReference: 'auto' })?.label ?? t('plane.reference.autoNone');
+    const options = [
+      { value: 'auto', label: t('config.auto', { value: auto }) },
+      { value: 'none', label: t('plane.reference.none') },
+      ...single.map((p) => ({ value: p.id, label: `${p.label} · ${planeText(p, st.curves)}` })),
+    ];
+    // (the one chosen is deleted: the automatic one stands for it)
+    const chosen = options.some((o) => o.value === st.planeReference) ? st.planeReference : 'auto';
+    reference.append(selectRow('plane-reference', t('plane.reference'), options, chosen, (v) => setPlaneReference(api.store, v)).el);
+  };
 
   const renderInspector = () => {
     clear(inspector);
     const id = api.selection.id;
     const p = id ? api.store.plane(id) : undefined;
     if (!p) return;
-    const offered = planeMethodsOf(api.store.state.specimen.type);
-    // a plane made on the other type of specimen keeps its method
-    const methods = offered.includes(p.method) ? offered : [...offered, p.method];
-    const method = selectRow('plane-method', t('plane.method'), methods.map((m) => ({ value: m, label: t(`plane.method.${m}`) })), p.method, (v) =>
-      setPlaneMethod(api.store, p.id, v as PlaneMethod),
-    );
     const inputs = h('div', { class: 'plane-inputs', id: 'plane-inputs' });
     if (p.method === 'scar_starts') {
       const f = SCAR_FIELDS.find((x) => x.key === 'completeness');
@@ -1841,20 +1898,15 @@ function planesSection(api: AppApi): Section {
         inputs.append(checkbox(`plane-curve-${c.id}`, type !== MISSING ? `${c.label} · ${type}` : c.label, p.curveIds.includes(c.id), (on) => setPlaneCurve(api.store, p.id, c.id, on)));
       }
     } else if (p.method === 'region') {
-      const types = REGION_FIELDS[0].options!;
-      for (const r of api.store.state.regions) {
-        const type = types.find((o) => o.value === r.type);
-        inputs.append(checkbox(`plane-region-${r.id}`, `${r.label} · ${type ? tl(type.label) : r.type}`, p.regionIds.includes(r.id), (on) => setPlaneRegion(api.store, p.id, r.id, on)));
-      }
+      for (const r of regionsInUse(api.store.state)) inputs.append(checkbox(`plane-region-${r.id}`, `${r.label} · ${regionTypeText(r.type)}`, p.regionIds.includes(r.id), (on) => setPlaneRegion(api.store, p.id, r.id, on)));
     }
-    const actions = h(
-      'div',
-      { class: 'btn-row' },
-      iconButton(ICONS.swap, t('plane.flip'), () => flipPlane(api.store, p.id), { id: 'plane-flip' }),
-      iconButton(ICONS.target, t('plane.view'), () => api.viewAlongPlane(p.id), { id: 'plane-view' }),
-      deleteButton('plane-delete', () => deletePlane(api.store, p.id)),
-    );
-    inspector.append(method.el, inputs, actions);
+    const actions = h('div', { class: 'btn-row' });
+    // (a group's planes face out of the model, and there is no one of them to look along)
+    if (p.method !== 'each_region')
+      actions.append(iconButton(ICONS.swap, t('plane.flip'), () => flipPlane(api.store, p.id), { id: 'plane-flip' }), iconButton(ICONS.target, t('plane.view'), () => api.viewAlongPlane(p.id), { id: 'plane-view' }));
+    actions.append(deleteButton('plane-delete', () => deletePlane(api.store, p.id)));
+    if (inputs.childElementCount) inspector.append(inputs);
+    inspector.append(actions);
   };
 
   const refresh = (kind: RefreshKind) => {
@@ -1868,7 +1920,7 @@ function planesSection(api: AppApi): Section {
     const sel = api.selection.id;
     for (const p of st.planes) {
       const r = results.find((x) => x.id === p.id);
-      const isSel = p.id === sel;
+      const isSel = p.id === sel, group = p.method === 'each_region';
       const eye = h('input', { type: 'checkbox', class: 'plane-eye', title: t('plane.show'), 'aria-label': `${t('plane.show')} ${p.label}` }) as HTMLInputElement;
       eye.checked = p.visible;
       eye.addEventListener('click', (e) => e.stopPropagation());
@@ -1879,13 +1931,14 @@ function planesSection(api: AppApi): Section {
           { class: 'arrow-row plane-row', role: 'option', 'aria-selected': String(isSel), 'data-id': p.id, onclick: () => api.selection.set(p.id), ondblclick: () => api.viewAlongPlane(p.id) },
           h('span', { class: 'chip', style: `--chip:${planeColor(p.label)}` }),
           h('span', { class: 'arrow-id mono' }, p.label),
-          h('span', { class: 'arrow-meta' }, t(`plane.short.${p.method}`)),
-          h('span', { class: 'arrow-len' }, r && !r.valid ? t('plane.invalid') : ''),
+          h('span', { class: 'arrow-meta' }, group ? nameCount(planeText(p, st.curves), regionsInUse(st).filter((x) => x.type === p.regionType).length) : planeText(p, st.curves)),
+          h('span', { class: 'arrow-len' }, r && !group && !r.valid ? t('plane.invalid') : ''),
           eye,
         ),
       );
     }
     renderInspector();
+    renderReference();
   };
   refresh('all');
   return { el, refresh };
@@ -1894,7 +1947,7 @@ function planesSection(api: AppApi): Section {
 /** Where the specimen frame came from, in words: "Plane P1 · Arrow S1" (stored as `plane:P1; vertical:S1`). */
 function frameSourceText(source: string): string {
   const part = (s: string): string | null =>
-    s === 'view' ? t('frame.src.view') : s === 'technological_axis' ? t('frame.src.technological') : s === 'model' ? t('frame.src.model') : s === 'normals' ? t('frame.src.normals') : s === 'turned' ? t('frame.src.turned') : s.startsWith('plane:') ? t('frame.src.plane', { label: s.slice(6) }) : s.startsWith('vertical:') ? t('frame.src.vertical', { label: s.slice(9) }) : null;
+    s === 'view' ? t('frame.src.view') : s === 'technological_axis' ? t('frame.src.technological') : s === 'model' ? t('frame.src.model') : s === 'normals' ? t('frame.src.normals') : s === 'vertices' ? t('frame.src.vertices') : s === 'turned' ? t('frame.src.turned') : s.startsWith('plane:') ? t('frame.src.plane', { label: s.slice(6) }) : s.startsWith('vertical:') ? t('frame.src.vertical', { label: s.slice(9) }) : null;
   const parts = source.split('; ').map(part);
   return parts.every((p) => p !== null) ? parts.join(' · ') : t('frame.src.other');
 }
@@ -2117,7 +2170,44 @@ function regionsSection(api: AppApi, setType: (id: string, type: string) => void
   const totals = h('dl', { class: 'num-grid', id: 'region-totals' });
   const facesOpen = h('span', { class: 'pill pill-warn', id: 'region-faces-open', hidden: true }, t('region.facesOpen'));
   tip(facesOpen, t('status.why.faces.open'));
-  body.append(list, inspector, totals, facesOpen);
+  // the pieces of surface without a region: filled at once where it can be told with what, the others one after the other
+  const canFill = h('span', { id: 'region-fill-can' });
+  const pendingCount = h('button', { type: 'button', class: 'btn btn-quiet btn-sm', id: 'region-fill-pending', onclick: () => api.showPending() }) as HTMLButtonElement;
+  const strips = h('span', { id: 'region-fill-strips' });
+  const fill = h('button', { type: 'button', class: 'btn btn-sm', id: 'region-fill', onclick: () => void api.fillRegions() }, t('fill.do')) as HTMLButtonElement;
+  for (const [on, off] of [['mouseenter', 'mouseleave'], ['focus', 'blur']] as const) {
+    fill.addEventListener(on, () => api.previewFill(true));
+    fill.addEventListener(off, () => api.previewFill(false));
+  }
+  const dots = [0, 1].map(() => h('span', { 'aria-hidden': 'true' }, '·'));
+  const fillRow = h('div', { class: 'checks-row fill-row', id: 'region-fill-row', hidden: true }, h('span', { class: 'fill-counts' }, canFill, dots[0], pendingCount, dots[1], strips), fill);
+  const pendingText = h('span', { class: 'ctl-label', id: 'region-pending-text' });
+  const steps = [iconButton(ICONS.prev, t('fill.prev'), () => api.showPending(-1), { id: 'region-pending-prev' }), iconButton(ICONS.next, t('fill.next'), () => api.showPending(1), { id: 'region-pending-next' })] as HTMLButtonElement[];
+  const pendingType = h('div', { id: 'region-pending-type' });
+  const pendingBox = h('div', { class: 'inspector', id: 'region-pending', hidden: true }, h('div', { class: 'checks-row' }, pendingText, h('span', { class: 'btn-row fill-steps' }, ...steps)), pendingType);
+  let pendingFor = '';
+  const refreshFill = () => {
+    const f = api.fillInfo(), at = f?.current ?? null;
+    fillRow.hidden = !f || !(f.fill || f.pending || f.strips);
+    canFill.textContent = f?.fill ? t('fill.can', { n: f.fill }) : '';
+    pendingCount.textContent = f?.pending ? t('fill.pending', { n: f.pending }) : '';
+    strips.textContent = f?.strips ? t('fill.strips', { n: f.strips }) : '';
+    for (const x of [canFill, pendingCount, strips]) x.hidden = !x.textContent;
+    dots[0].hidden = canFill.hidden || (pendingCount.hidden && strips.hidden);
+    dots[1].hidden = pendingCount.hidden || strips.hidden;
+    fill.hidden = !f?.fill;
+    pendingBox.hidden = !at;
+    if (f && at) pendingText.textContent = `${t('fill.pendingAt', { i: at.at, n: f.pending })} · ${t(`fill.why.${at.reason}`, { list: at.arrows.join(t('fill.listJoin')) })}`;
+    for (const b of steps) b.disabled = (f?.pending ?? 0) < 2;
+    // its type, while it is looked at (built anew for another piece only: a box being typed in stays)
+    const type = api.store.state.specimen.type;
+    const key = at?.active ? `${at.piece}|${at.at}|${type}` : '';
+    if (key === pendingFor) return;
+    pendingFor = key;
+    clear(pendingType);
+    if (key) pendingType.append(customField(api, REGION_FIELDS[0], 'pending-type', '', type, (v) => void api.setPendingType(v)).el);
+  };
+  body.append(fillRow, pendingBox, list, inspector, totals, facesOpen);
   const typeField = REGION_FIELDS[0];
   let builtFor = '';
   let noteInput: HTMLInputElement | HTMLTextAreaElement | null = null;
@@ -2132,7 +2222,7 @@ function regionsSection(api: AppApi, setType: (id: string, type: string) => void
     const u = st.specimen.unit;
     const area = (v: number | null) => quantity('area', v, u);
     // those that follow a flake's annotations belong to the flake
-    const shownRegions = st.specimen.type === 'flake' ? st.regions : st.regions.filter((x) => !x.auto);
+    const shownRegions = regionsInUse(st);
     const generic = st.specimen.type === 'generic';
     const upperRegion = (x: { type: string }) => isUpperRegion(x.type, st.specimen.type);
     setCount(badge, shownRegions.length);
@@ -2209,6 +2299,8 @@ function regionsSection(api: AppApi, setType: (id: string, type: string) => void
       totals.hidden = !totals.childElementCount;
     }
     facesOpen.hidden = !api.facesOpen();
+    if (kind === 'all') pendingFor = '';
+    refreshFill();
   };
   refresh('all');
   return { el, refresh };
@@ -3398,6 +3490,7 @@ function workspaceSection(api: AppApi): Section {
     { id: 'workspace-default-frame', class: 'ctl-select', onchange: () => api.setDefaultFrame(defaultFrame.value as DefaultFrame) },
     h('option', { value: 'none' }, t('workspace.defaultFrame.none')),
     h('option', { value: 'normals' }, t('frame.fromNormals')),
+    h('option', { value: 'vertices' }, t('frame.src.vertices')),
     h('option', { value: 'model' }, t('frame.fromModel')),
   ) as HTMLSelectElement;
   const frameRow = h('div', { class: 'ctl' }, h('label', { class: 'ctl-label', for: 'workspace-default-frame' }, t('workspace.defaultFrame')), defaultFrame);
@@ -3861,7 +3954,7 @@ export function buildSidebar(api: AppApi): Sidebar {
     configPill: config.pill,
     openCustomType: () => {
       const region = !!api.store.region(api.selection.id ?? '');
-      (el.querySelector(region ? '#region-type-custom' : '#curve-field-type-custom') as HTMLButtonElement | null)?.click();
+      (el.querySelector(api.fillInfo()?.current?.active ? '#pending-type-custom' : region ? '#region-type-custom' : '#curve-field-type-custom') as HTMLButtonElement | null)?.click();
     },
     focusTool: (tool) => {
       const target = TOOL_SECTIONS[tool];

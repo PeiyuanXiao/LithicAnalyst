@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { vertexPca } from '../src/compute/meshGeometry';
 import { computePlane, planeFrame, resampleCurve } from '../src/compute/planes';
-import { addCurve, addPlane, addScarVector, deleteScar, flipPlane, setPlaneCurve, setPlaneExclusion, setPlaneMethod, setScarAttribute } from '../src/core/actions';
+import { addCurve, addPlane, addScarVector, deleteScar, flipPlane, setPlaneCurve, setPlaneExclusion, setScarAttribute } from '../src/core/actions';
 import { assembleCurve } from '../src/core/curveGeometry';
 import { computeDerived } from '../src/core/derived';
 import { parseProjectFile, serializeProject } from '../src/core/schema';
@@ -44,11 +44,15 @@ describe('fitted planes', () => {
     // an outlier, marked as both ends missing
     const out = addScarVector(s, { start: onPlane(1, 1, 30), end: onPlane(2, 1, 30), startNormal: N, endNormal: N });
     setScarAttribute(s, out.id, 'completeness', 'both_missing');
-    const plane = addPlane(s, 'scar_starts', [0, 0, -1]);
+    const plane = addPlane(s, { method: 'scar_starts' }, [0, 0, -1]);
 
     let r = computePlane(s.plane(plane.id)!, s.state, null);
     expect(r.inputCount).toBe(6);
     expect(Math.abs(dot(r.normal!, NORMAL))).toBeLessThan(0.999);
+    // how far the points lie from it, summed here
+    const points = s.state.scars.map((x) => x.vector!.start);
+    expect(r.rms).toBeCloseTo(Math.sqrt(points.reduce((a, q) => a + dot([q[0] - r.center![0], q[1] - r.center![1], q[2] - r.center![2]], r.normal!) ** 2, 0) / 6), 9);
+    expect(r.rms).toBeGreaterThan(1);
 
     setPlaneExclusion(s, plane.id, 'both_missing', true);
     r = computePlane(s.plane(plane.id)!, s.state, null);
@@ -67,7 +71,7 @@ describe('fitted planes', () => {
     const few = new ProjectStore();
     addScarVector(few, { start: [0, 0, 0], end: [1, 0, 0], startNormal: N, endNormal: N });
     addScarVector(few, { start: [0, 1, 0], end: [1, 1, 0], startNormal: N, endNormal: N });
-    const p2 = addPlane(few, 'scar_starts', N);
+    const p2 = addPlane(few, { method: 'scar_starts' }, N);
     expect(computePlane(p2, few.state, null)).toMatchObject({ valid: false, center: null, normal: null, matrix: null, inputCount: 2 });
   });
 
@@ -80,16 +84,18 @@ describe('fitted planes', () => {
       const start = onPlane(k, -k);
       addScarVector(s, { start, end: [start[0] + 3 * d[0], start[1] + 3 * d[1], start[2] + 3 * d[2]], startNormal: N, endNormal: N });
     }
-    const p = addPlane(s, 'scar_directions', NORMAL);
+    const p = addPlane(s, { method: 'scar_directions' }, NORMAL);
     const r = computePlane(p, s.state, null);
     expect(r.valid).toBe(true);
     expect(dot(r.normal!, NORMAL)).toBeCloseTo(1, 3);
+    // fitted to directions: there is no distance from it
+    expect(r.rms).toBeNull();
 
     // all parallel: invalid
     const par = new ProjectStore();
     addScarVector(par, { start: [0, 0, 0], end: [1, 0, 0], startNormal: N, endNormal: N });
     addScarVector(par, { start: [0, 5, 0], end: [-2, 5, 0], startNormal: N, endNormal: N });
-    expect(computePlane(addPlane(par, 'scar_directions', N), par.state, null).valid).toBe(false);
+    expect(computePlane(addPlane(par, { method: 'scar_directions' }, N), par.state, null).valid).toBe(false);
   });
 
   it('curves: an open arc of a tilted circle is enough, and the plane follows its inputs', () => {
@@ -101,7 +107,7 @@ describe('fitted planes', () => {
     }
     const { points, anchorIndex } = assembleCurve([arc], false);
     const c = addCurve(s, { anchors: [arc[0], arc[40]], points, anchorIndex, closed: false });
-    const p = addPlane(s, 'curves', NORMAL);
+    const p = addPlane(s, { method: 'curves' }, NORMAL);
     expect(computePlane(s.plane(p.id)!, s.state, null).valid).toBe(false);
     setPlaneCurve(s, p.id, c.id, true);
     const r = computePlane(s.plane(p.id)!, s.state, null);
@@ -109,8 +115,8 @@ describe('fitted planes', () => {
     expect(dot(r.normal!, NORMAL)).toBeCloseTo(1, 9);
     expect(r.inputCount).toBeGreaterThan(200);
 
-    // switching the method recomputes from other inputs
-    setPlaneMethod(s, p.id, 'scar_starts');
+    expect(r.rms).toBeCloseTo(0, 6);
+    setPlaneCurve(s, p.id, c.id, false);
     expect(computePlane(s.plane(p.id)!, s.state, null).valid).toBe(false);
     s.history.undo();
     expect(computePlane(s.plane(p.id)!, s.state, null).valid).toBe(true);
@@ -120,7 +126,7 @@ describe('fitted planes', () => {
     const m = moved(box([40, 20, 10], 4), [100, 200, 300]);
     const pca = vertexPca(m.positions);
     const s = new ProjectStore();
-    const p = addPlane(s, 'all_vertices', [0.1, 0.2, 1]);
+    const p = addPlane(s, { method: 'all_vertices' }, [0.1, 0.2, 1]);
     const r = computePlane(p, s.state, pca);
     expect(dot(r.normal!, [0, 0, 1])).toBeCloseTo(1, 9);
     r.center!.forEach((x, k) => expect(x).toBeCloseTo([100, 200, 300][k], 4));
@@ -132,6 +138,9 @@ describe('fitted planes', () => {
     expect(M.slice(0, 3).map((x) => +x.toFixed(9))).toEqual([1, 0, 0]);
     expect(M.slice(4, 7).map((x) => +x.toFixed(9))).toEqual([0, 1, 0]);
     expect(M.slice(12)).toEqual([0, 0, 0, 1]);
+    let sum = 0;
+    for (let i = 2; i < m.positions.length; i += 3) sum += (m.positions[i] - 300) ** 2;
+    expect(r.rms).toBeCloseTo(Math.sqrt(sum / (m.positions.length / 3)), 4);
     expect(computePlane(p, s.state, null).valid).toBe(false);
   });
 
@@ -148,8 +157,8 @@ describe('fitted planes', () => {
     const s = new ProjectStore();
     const starts = [onPlane(0, 0), onPlane(5, 0), onPlane(0, 5)];
     const ids = starts.map((p) => addScarVector(s, { start: p, end: [p[0] + 1, p[1], p[2]], startNormal: N, endNormal: N }).id);
-    const p = addPlane(s, 'scar_starts', NORMAL);
-    addPlane(s, 'curves', NORMAL);
+    const p = addPlane(s, { method: 'scar_starts' }, NORMAL);
+    addPlane(s, { method: 'curves' }, NORMAL);
     const file = JSON.parse(JSON.stringify(serializeProject(s.state, '0.2.0')));
     expect(parseProjectFile(file).planes).toEqual(s.state.planes);
     expect(file.derived.planes.map((x: { label: string; valid: boolean }) => [x.label, x.valid])).toEqual([
@@ -163,12 +172,12 @@ describe('fitted planes', () => {
 
     const csv = planesCsv(s.state, computeDerived(s.state).planes, { excelBom: false }).trimEnd().split('\n');
     expect(csv[0]).toBe(
-      'specimen_id,plane_id,method,center_x,center_y,center_z,normal_x,normal_y,normal_z,m00,m01,m02,m03,m10,m11,m12,m13,m20,m21,m22,m23,m30,m31,m32,m33',
+      'specimen_id,plane_id,method,region_type,region_id,scar_id,curve_ids,area,rms,center_x,center_y,center_z,normal_x,normal_y,normal_z,m00,m01,m02,m03,m10,m11,m12,m13,m20,m21,m22,m23,m30,m31,m32,m33,reference_plane,reference_angle_deg,reference_side',
     );
     const row = csv[1].split(',');
-    expect(row.slice(1, 3)).toEqual([p.label, 'scar_starts']);
-    expect(Number(row[6])).toBeCloseTo(NORMAL[0], 5);
-    expect(row.slice(-4)).toEqual(['0', '0', '0', '1']);
-    expect(csv[2]).toBe(',P2,curves' + ','.repeat(22));
+    expect(row.slice(1, 9)).toEqual([p.label, 'scar_starts', '', '', '', '', '', '0']);
+    expect(Number(row[12])).toBeCloseTo(NORMAL[0], 5);
+    expect(row.slice(-7)).toEqual(['0', '0', '0', '1', '', '', '']);
+    expect(csv[2]).toBe(',P2,curves' + ','.repeat(31));
   });
 });

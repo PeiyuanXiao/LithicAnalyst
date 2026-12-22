@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planeMethodsOf } from '../src/compute/planes';
+import { planeChoices } from '../src/compute/planes';
 import { addScarVector, addCurve, addCurveOfType, addRegion, setRegionType, setSpecimenType, updateSpecimen, setScarAttribute } from '../src/core/actions';
 import { CURVE_FIELDS, customValue, GENERIC_REGION_TYPE, isBoundaryCurve, isCustomValue, isUpperRegion, keyedOptions, layerCurves, measuresEdgeAngle, offeredOptions, REGION_FIELDS, SPECIMEN_TYPES } from '../src/core/fields';
 import { parseProjectFile, serializeProject } from '../src/core/schema';
@@ -65,10 +65,15 @@ describe('the generic type of specimen', () => {
     expect(layerCurves(curves, 'core').lower).toHaveLength(5);
   });
 
-  it('fits planes by all the vertices, curves or regions', () => {
-    expect(planeMethodsOf('generic')).toEqual(['all_vertices', 'curves', 'region']);
-    expect(planeMethodsOf('core')).toEqual(['all_vertices', 'scar_directions', 'scar_starts', 'curves']);
-    expect(planeMethodsOf('flake')).toEqual(['curves', 'region']);
+  it('fits planes by all the vertices, its regions and curves; what there is none of is not offered', () => {
+    const s = storeOf('generic');
+    const offered = () => planeChoices(s.state).map((c) => (c.regionType === undefined ? c.key : `${c.regionType} ${c.count}`));
+    expect(offered()).toEqual(['all_vertices']);
+    addCurve(s, SHAPE);
+    addScarVector(s, VECTOR);
+    for (const type of ['polish', GENERIC_REGION_TYPE, 'polish']) addRegion(s, P, type, null);
+    // (its arrows are not a core's scars; its own types in the order they came)
+    expect(offered()).toEqual(['all_vertices', 'polish 2', `${GENERIC_REGION_TYPE} 1`, 'curves', 'region']);
   });
 
   it('measures the edge angles of the curves asked for and of no other, whatever their type says', () => {

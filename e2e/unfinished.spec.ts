@@ -1,9 +1,12 @@
 import type { Browser, Page } from '@playwright/test';
-import { addPlane, addSamplingValue, addSymmetry, setPlaneRegion } from '../src/core/actions';
+import { addPlane, addRegion, addSamplingValue, addSymmetry, setPlaneRegion } from '../src/core/actions';
 import { parseProjectFile, serializeProject, type ProjectFile } from '../src/core/schema';
 import { ProjectStore } from '../src/core/store';
-import { t8Ply } from './fixtures/meshes';
+import { arrowOf, drawRidges, filling } from '../tests/drawing';
+import { discoid } from '../tests/meshes';
+import { t8Ply, toBinaryPly } from './fixtures/meshes';
 import { expect, folderPaths, folderText, mockFolder, openApp, openMockFolder, parseCsv, settled, test } from './helpers';
+import { inFolder } from './projectFiles';
 import { t8Project } from './t8Setup';
 
 /**
@@ -17,7 +20,7 @@ const SLOW = 8;
 /** T8 retouched, with everything a project file stores results of: a plane fitted to the ventral face, a symmetry reference on it and one on the axis, distances for the angles, points for morphometrics. */
 function flake(name: string): string {
   const s = new ProjectStore(parseProjectFile(JSON.parse(t8Project('A', { retouch: 14, name }).text)));
-  const plane = addPlane(s, 'region', [0, 0, 1]);
+  const plane = addPlane(s, { method: 'region' }, [0, 0, 1]);
   setPlaneRegion(s, plane.id, s.state.regions.find((r) => r.type === 'ventral')!.id, true);
   addSymmetry(s, { kind: 'plane', planeId: plane.id }, [0, 0, 1]);
   addSymmetry(s, { kind: 'frame', frame: 'technological', axis: 'x' }, [0, 0, 1]);
@@ -25,6 +28,22 @@ function flake(name: string): string {
   addSamplingValue(s, 'bulb', 5);
   return JSON.stringify(serializeProject(s.state, 'test'));
 }
+
+const CORE = discoid(35, 25, 1.2, 1, 40);
+
+/** A discoid core, its scars filled and a plane fitted to each, their angles against the edge's; its two faces, for the arrows to start on. */
+const core = (): Record<string, Buffer> =>
+  inFolder('a.ply', CORE, (s) => {
+    drawRidges(s, CORE);
+    for (const k of CORE.scars) arrowOf(s, k.start, k.end);
+    filling(s, CORE).fill();
+    addRegion(s, CORE.scars[0].seed, 'flaking_surface', null);
+    addRegion(s, CORE.scars[9].seed, 'platform', null);
+    addPlane(s, { method: 'curves', curveIds: [s.state.curves[0].id] }, [0, 0, 1]);
+    addPlane(s, { method: 'each_region', regionType: 'scar' }, [0, 0, 1]);
+  });
+const FLAKE = { files: () => ({ 'a.ply': t8Ply({}).buffer, 'b.ply': t8Ply({ bend: true }).buffer, [PROJECT('a.ply')]: Buffer.from(flake('a.ply')) }), curves: 3 };
+const DISCOID = { files: () => ({ ...core(), 'b.ply': toBinaryPly(discoid(30, 30, 1, 1, 24) as never) }), curves: 19 };
 
 /** What is done to a.ply, in the page: within one turn, with the step to the next model when it is left at once. */
 const EDITS = {
@@ -35,6 +54,11 @@ const EDITS = {
   },
   outline: () => {
     const c = window.lithicanalyst.state().curves.find((x) => x.attributes.type === 'platform_outline')!;
+    window.lithicanalyst.selectForTest(c.id);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', code: 'Delete', bubbles: true }));
+  },
+  ridge: () => {
+    const c = window.lithicanalyst.state().curves.find((x) => x.attributes.type === 'scar_boundary')!;
     window.lithicanalyst.selectForTest(c.id);
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', code: 'Delete', bubbles: true }));
   },
@@ -58,7 +82,7 @@ interface Run {
 type Left = Pick<ProjectFile, 'derived' | 'modifiedAt'>;
 
 /** Open the folder at a.ply, edit it, go to b.ply, export the folder, go back: the export's files, and a.ply's project file as it was left and once it had been opened again. */
-async function summary(browser: Browser, files: Record<string, Buffer>, run: Run): Promise<{ files: Map<string, string>; left: Left; again: Left }> {
+async function summary(browser: Browser, files: Record<string, Buffer>, curves: number, run: Run): Promise<{ files: Map<string, string>; left: Left; again: Left }> {
   const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'en-US', viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -69,7 +93,7 @@ async function summary(browser: Browser, files: Record<string, Buffer>, run: Run
   const hurried = run.leave !== null;
   if (hurried && !run.first) await cdp.send('Emulation.setCPUThrottlingRate', { rate: SLOW });
   await openMockFolder(page);
-  await expect.poll(() => page.evaluate(() => window.lithicanalyst.state().curves.length), { timeout: 60_000, intervals: [20] }).toBe(3);
+  await expect.poll(() => page.evaluate(() => window.lithicanalyst.state().curves.length), { timeout: 60_000, intervals: [20] }).toBe(curves);
   if (run.first) await settled(page);
   if (hurried) await cdp.send('Emulation.setCPUThrottlingRate', { rate: SLOW });
   const next = () => document.querySelector<HTMLButtonElement>('#workspace-next')!.click();
@@ -108,17 +132,20 @@ test.describe.configure({ mode: 'parallel' });
 
 const rowsOf = (files: Map<string, string>, name: string) => parseCsv(files.get(name) ?? '').filter((r) => r.specimen_id === undefined || r.specimen_id === 'a');
 
-for (const [title, runs, reference] of [
-  ['a note edited as it was opened', [{ edit: 'note', first: false, leave: 0 }, { edit: 'note', first: false, leave: 700 }], { edit: 'note', first: false, leave: null }],
-  ['the platform outline deleted', [{ edit: 'outline', first: true, leave: 0 }], { edit: 'outline', first: true, leave: null }],
-  ['the edge deleted', [{ edit: 'edge', first: true, leave: 0 }], { edit: 'edge', first: true, leave: null }],
-] as Array<[string, Run[], Run]>) {
+for (const [title, on, runs, reference] of [
+  ['a note edited as it was opened', FLAKE, [{ edit: 'note', first: false, leave: 0 }, { edit: 'note', first: false, leave: 700 }], { edit: 'note', first: false, leave: null }],
+  ['the platform outline deleted', FLAKE, [{ edit: 'outline', first: true, leave: 0 }], { edit: 'outline', first: true, leave: null }],
+  ['the edge deleted', FLAKE, [{ edit: 'edge', first: true, leave: 0 }], { edit: 'edge', first: true, leave: null }],
+  ['a core’s note edited as it was opened', DISCOID, [{ edit: 'note', first: false, leave: 0 }], { edit: 'note', first: false, leave: null }],
+  ['a ridge between two scars of a core deleted', DISCOID, [{ edit: 'ridge', first: true, leave: 0 }], { edit: 'ridge', first: true, leave: null }],
+] as Array<[string, typeof FLAKE, Run[], Run]>) {
   test(`${title}, and the model left before its results were there: the summary has the same rows as when they were waited for`, async ({ browser }) => {
     test.setTimeout(240_000);
-    const files = { 'a.ply': t8Ply({}).buffer, 'b.ply': t8Ply({ bend: true }).buffer, [PROJECT('a.ply')]: Buffer.from(flake('a.ply')) };
-    const [want, ...early] = await Promise.all([reference, ...runs].map((run) => summary(browser, files, run)));
+    const files = on.files();
+    const [want, ...early] = await Promise.all([reference, ...runs].map((run) => summary(browser, files, on.curves, run)));
     expect(want.left.derived.unfinished).toBeUndefined();
     expect(want.files.has('failures.csv')).toBe(false);
+    if (on === DISCOID) expect(rowsOf(want.files, 'planes.csv').map((r) => [r.plane_id, r.reference_plane])).toEqual([['P1', ''], ...Array(18).fill(['P2', 'P1'])]);
     for (const [i, got] of early.entries()) {
       const run = runs[i];
       expect.soft(got.left.derived.unfinished, `${run.leave} ms: the file says it is not finished`).toBe(true);

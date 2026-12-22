@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { meshTopology } from '../src/compute/meshGeometry';
-import { NORMAL_FRAME, normalTensorFrame, normalTensorFrameSteps } from '../src/compute/normalFrame';
+import { meshTopology, vertexPca } from '../src/compute/meshGeometry';
+import { NORMAL_FRAME, normalTensorFrame, normalTensorFrameSteps, vertexPlaneFrame } from '../src/compute/normalFrame';
+import { computePlane } from '../src/compute/planes';
 import { runSync } from '../src/compute/steps';
+import { addPlane } from '../src/core/actions';
+import { frameAxes } from '../src/core/frame';
+import { emptyProject, ProjectStore } from '../src/core/store';
 import type { Vec3 } from '../src/core/types';
 import { box, halfCone, lathe, mapped, rigid, welded, type Mesh } from './meshes';
 
@@ -178,5 +182,40 @@ describe('orientation by the surface normals', () => {
     const steps = normalTensorFrameSteps(m.positions, m.index, true);
     expect(runSync(steps)).toEqual(normalTensorFrame(m.positions, m.index, true));
     expect(normalTensorFrame(new Float32Array(9), new Uint32Array([0, 1, 2]), false)).toBeNull();
+  });
+});
+
+describe('the frame of the plane fitted to all the vertices', () => {
+  const at = (m: Mesh) => vertexPlaneFrame(m.positions, m.index, vertexPca(m.positions))!;
+
+  it('is that plane’s own, with the side of more area toward the viewer', () => {
+    const m = halfEllipsoid(20, 12, 5), f = frameAxes(at(m)), pca = vertexPca(m.positions);
+    // the dome, and X along the longest axis (its largest component positive), the origin at the vertices' mean
+    f.z.forEach((x, k) => expect(x).toBeCloseTo([0, 0, 1][k], 5));
+    f.x.forEach((x, k) => expect(x).toBeCloseTo([1, 0, 0][k], 5));
+    f.origin.forEach((x, k) => expect(x).toBeCloseTo(pca.mean[k], 9));
+    const s = new ProjectStore(emptyProject());
+    for (const up of [[0, 0, 1], [0, 0, -1]] as Vec3[]) {
+      const own = computePlane(addPlane(s, { method: 'all_vertices' }, up), s.state, pca).matrix!;
+      if (up[2] > 0) own.forEach((x, i) => expect(at(m)[i]).toBeCloseTo(x, 9));
+      else expect(own[10]).toBeCloseTo(-1, 5);
+    }
+    // the same triangles wound the other way
+    at(reversed(m)).forEach((x, i) => expect(x).toBeCloseTo(at(m)[i], 9));
+  });
+
+  it('its Z goes along with the model, however it lies', () => {
+    const m = halfEllipsoid(20, 12, 5);
+    for (const [axis, deg, t] of MOVES) {
+      const move = rigid(axis, deg, t), o = move([0, 0, 0]), z = move([0, 0, 1]).map((x, k) => x - o[k]);
+      frameAxes(at(mapped(m, move))).z.forEach((x, k) => expect(x).toBeCloseTo(z[k], 4));
+    }
+  });
+
+  it('as much area on both sides: the first component that is not zero is positive', () => {
+    expect(frameAxes(at(box([10, 6, 2], 4))).z.map((x) => Math.round(x * 1e6) / 1e6 + 0)).toEqual([0, 0, 1]);
+    const f = frameAxes(at(mapped(box([10, 6, 2], 4), rigid([0, 1, 0], -120, [3, 4, 5]))));
+    expect(f.z[0]).toBeGreaterThan(0);
+    expect(vertexPlaneFrame(new Float32Array(9), Uint32Array.from([0, 1, 2]), vertexPca(new Float32Array(9)))).toBeNull();
   });
 });

@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { frameMatrix } from '../src/core/frame';
 import { S_CENTRE, s1Ply, s1Point, t1Ply } from './fixtures/meshes';
 import { annotate } from './flakeSetup';
-import { expect, fileMenu, loadMesh, nextFrames, openApp, state, test } from './helpers';
+import { addPlane, expect, fileMenu, loadMesh, nextFrames, openApp, state, test } from './helpers';
 
 /** Stage 34b: fitted planes drawn as rounded rectangles fitted to their section; selected, a sparse grid and a slim normal. */
 
@@ -137,7 +137,7 @@ test('a flake: its plane (by the platform outline) fitted to its section', async
   await expect.poll(() => page.evaluate(() => !!window.lithicanalyst.autoMeasurements())).toBe(true);
   await annotate(page);
   await page.locator('#app-mode-measure').click();
-  await page.locator('#plane-add').click();
+  await addPlane(page, 'curves');
   // (a flake's planes go by curves or regions: the platform outline)
   const curve = (await state(page)).curves[0].id;
   await page.locator(`#plane-curve-${curve}`).check();

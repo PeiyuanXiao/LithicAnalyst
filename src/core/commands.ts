@@ -1,4 +1,4 @@
-import type { ConfigCorrections, Curve, FlakeData, ImportRecord, Measurement, Plane, Region, Relation, Scar, Section, Sequence, SpecimenInfo, GmConfig, Sampling, WorkingEdge } from './types';
+import type { ConfigCorrections, Curve, FlakeData, ImportRecord, Measurement, Plane, PlaneReference, Region, Relation, Scar, Section, Sequence, SpecimenInfo, GmConfig, Sampling, WorkingEdge } from './types';
 import type { LandmarkData, ProjectStore, SymmetryData } from './store';
 
 /**
@@ -421,6 +421,24 @@ export class UpdatePlaneCommand implements Command {
   }
 }
 
+/** Change what the planes' exported angles are taken against. */
+export class SetPlaneReferenceCommand implements Command {
+  readonly labelKey = 'cmd.planeReference';
+  readonly createdAt = Date.now();
+  constructor(
+    private readonly before: PlaneReference,
+    private readonly after: PlaneReference,
+  ) {}
+  apply(store: ProjectStore): void {
+    store._setPlaneReference(this.after);
+    store.notify({ kind: 'planes' });
+  }
+  revert(store: ProjectStore): void {
+    store._setPlaneReference(this.before);
+    store.notify({ kind: 'planes' });
+  }
+}
+
 export class AddSectionCommand implements Command {
   readonly labelKey = 'cmd.addSection';
   readonly createdAt = Date.now();
@@ -527,6 +545,26 @@ export class AddRegionCommand implements Command {
     store._removeRegion(this.region.id);
     store._setNextRegionNumber(this.prevNext);
     store.notify({ kind: 'regions', ids: [this.region.id] });
+  }
+}
+
+/** Several regions at once: one step, and one change for what follows from them. */
+export class AddRegionsCommand implements Command {
+  readonly labelKey = 'cmd.fillRegions';
+  readonly createdAt = Date.now();
+  private prevNext = 0;
+  /** `nextNumber`: the next region's number after them. */
+  constructor(private readonly regions: readonly Region[], private readonly nextNumber: number) {}
+  apply(store: ProjectStore): void {
+    this.prevNext = store.state.nextRegionNumber;
+    for (const r of this.regions) store._insertRegion(structuredClone(r));
+    store._setNextRegionNumber(Math.max(this.prevNext, this.nextNumber));
+    store.notify({ kind: 'regions', ids: this.regions.map((r) => r.id) });
+  }
+  revert(store: ProjectStore): void {
+    for (const r of this.regions) store._removeRegion(r.id);
+    store._setNextRegionNumber(this.prevNext);
+    store.notify({ kind: 'regions', ids: this.regions.map((r) => r.id) });
   }
 }
 

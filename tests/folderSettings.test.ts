@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BULB_LEVEL_MEASURES, type FlakeResult } from '../src/compute/flake';
 import { autoMeasurements, surfaceMeasures } from '../src/compute/measure';
+import type { PlaneFit, RegionFit } from '../src/compute/planes';
 import { projectResultsSteps, type ProjectResults, type ResultsAsked } from '../src/compute/projectResults';
 import { specimenSize } from '../src/compute/sampling';
 import { runSync } from '../src/compute/steps';
@@ -56,15 +57,18 @@ function bulbed(): { store: ProjectStore; mesh: Mesh } {
   return { store, mesh };
 }
 
+/** A plane fitted to a region, as the page has it before it is written. */
+const fitOf = (p: PlaneFit, regionId: string | null): RegionFit => ({ regionId, centroid: p.center!, normal: p.normal!, count: p.inputCount, rms: p.rms!, area: p.area! });
+
 /** As the app saves it: its project file with the results measured at its own settings, read again for a summary. */
 function savedProject({ store, mesh }: { store: ProjectStore; mesh: Mesh }): { project: BatchProject; measures: ModelMeasures } {
   const base = surfaceMeasures(mesh.positions, mesh.index), { auto } = autoMeasurements(mesh.positions, base);
   const r = resultsOf(store.state, mesh);
   const file = JSON.parse(JSON.stringify(serializeProject(store.state, 'test', {
-    measurements: auto, vertices: base.vertices, regions: r.regions, symmetry: r.regions!.symmetry, edgeAngles: r.angles!.edge, flakeAngles: r.angles!.flake,
+    measurements: auto, vertices: base.vertices, regions: r.regions, startRegions: r.regions!.startRegions, symmetry: r.regions!.symmetry, edgeAngles: r.angles!.edge, flakeAngles: r.angles!.flake,
     flake: { measures: r.measures, geometry: {}, ipaBand: null, bsaReference: null, bsaLevel: store.state.sampling.bsa_level_mm } as unknown as FlakeResult,
     retouchIndices: r.retouch?.indices, retouchAngles: r.retouch?.angles, workingEdges: r.workingEdges,
-    regionFits: new Map(r.regions!.planes.flatMap((p) => (p.method === 'region' && p.valid ? [[p.id, { centroid: p.center!, normal: p.normal!, count: p.inputCount }] as const] : []))),
+    regionFits: new Map(r.regions!.planes.map((p) => [p.id, p.regions ? p.regions.map((f) => fitOf(f, f.regionId)) : p.method === 'region' ? [fitOf(p, null)] : []])),
   })));
   const project: BatchProject = { path: 'x.json', state: parseProjectFile(file), derived: upgradeDerived(file.derived), appVersion: 'test' };
   return { project, measures: { auto, vertices: base.vertices, box: null } };
@@ -208,7 +212,7 @@ function early(x: { project: BatchProject; measures: ModelMeasures }, stale: (d:
 }
 const texts = (s: BatchSpecimen) => Object.fromEntries(batchOutputs([s], plain).map((f) => [f.suffix, f.text]));
 
-/** A core: its edge, two regions, a plane on one of them, a bicone standing on the edge, and two more symmetry references. */
+/** A core: its edge, two regions, one of them on a flaking surface, a plane on one of them, one for each region of a type and one on the edge (the reference), a bicone standing on the edge, and two more symmetry references. */
 function coreOf(): { store: ProjectStore; mesh: Mesh } {
   const mesh = steppedTool(domeAt);
   const ring = (r: number): Vec3[] => Array.from({ length: SEGMENTS }, (_, j) => [0, 1, 2].map((k) => mesh.positions[3 * (mesh.ringAt(r, true) + j) + k]) as Vec3);
@@ -218,8 +222,11 @@ function coreOf(): { store: ProjectStore; mesh: Mesh } {
   addCurve(store, { ...loop(ring(12)), attributes: { type: 'scar_boundary' } });
   const top = addRegion(store, [0, 0, domeAt(0)], 'cortex', null);
   addRegion(store, [10, 10, 0], 'joint', null);
-  const plane = addPlane(store, 'region', [0, 0, 1]);
+  addRegion(store, [0, 0, domeAt(0)], 'flaking_surface', null);
+  const plane = addPlane(store, { method: 'region' }, [0, 0, 1]);
   setPlaneRegion(store, plane.id, top.id, true);
+  addPlane(store, { method: 'each_region', regionType: 'joint' }, [0, 0, 1]);
+  addPlane(store, { method: 'curves', curveIds: [edge.id] }, [0, 0, 1]);
   addScarVector(store, { start: [0, 5, domeAt(5)], end: [0, 25, domeAt(25)], startNormal: [0, 0, 1], endNormal: [0, 0, 1] });
   addScarVector(store, { start: [5, 0, domeAt(5)], end: [25, 0, domeAt(25)], startNormal: [0, 0, 1], endNormal: [0, 0, 1] });
   useBiconeCurve(store, edge.id, [0, 0, 1]);
@@ -271,19 +278,51 @@ describe('a project file written before its results were out', { timeout: 30_000
     const C = coreOf(), whole = savedProject(C);
     const finished = batchSpecimen('x.ply', whole, []);
     const cut = batchSpecimen('x.ply', early(whole), []);
-    expect([cut.planes[0].valid, cut.configuration]).toEqual([false, null]);
+    expect([cut.planes.map((p) => [p, ...(p.regions ?? [])].some((f) => f.valid)), cut.configuration]).toEqual([[false, false, true], null]);
     const { asked, specimen } = inFolder(cut, C.mesh, C.store.state.sampling);
     expect(asked).toEqual({ angles: true, measures: false, retouch: false, regions: true });
     const now = texts(specimen);
     expect(now).toEqual(texts(finished));
     // (with something in each of them)
     const rows = (f: string) => table([specimen], f);
-    expect(rows('regions.csv').map((r) => [r.type, r.area !== ''])).toEqual([['cortex', true], ['joint', true]]);
-    expect(rows('planes.csv').map((r) => r.method)).toEqual(['region']);
+    expect(rows('regions.csv').map((r) => [r.type, r.area !== ''])).toEqual([['cortex', true], ['joint', true], ['flaking_surface', true]]);
+    expect(rows('scar_vectors.csv').map((r) => r.start_region)).toEqual(['R3', 'R3']);
+    expect(rows('planes.csv').map((r) => [r.method, r.region_type, r.region_id, r.curve_ids, r.reference_plane, r.reference_side])).toEqual([
+      ['region', '', 'R1', '', 'P3', 'positive'],
+      // (the flat underside lies in the plane of the edge: on neither side of it)
+      ['each_region', 'joint', 'R2', '', 'P3', ''],
+      ['curves', '', '', 'C1', '', ''],
+    ]);
     expect(rows('symmetry.csv').map((r) => [r.source, r.volume_symmetry !== ''])).toEqual([['curve', true], ['plane', true], ['frame', false]]);
     expect(rows('configuration.csv')[0].model).toBe('bicone');
     expect(rows('edge_angles.csv').length).toBeGreaterThan(400);
     expect(rows('working_edges.csv')).toHaveLength(1);
+  });
+
+  it('a core\'s file of before, without the distance from a region\'s plane or the regions the arrows start in: its regions are measured again', () => {
+    const C = coreOf(), whole = savedProject(C), finished = texts(batchSpecimen('x.ply', whole, []));
+    expect(resultsToMeasure(batchSpecimen('x.ply', whole, []))).toBeNull();
+    const before = (change: (d: any) => void): BatchSpecimen => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      const derived = structuredClone(whole.project.derived);
+      change(derived);
+      return batchSpecimen('x.ply', { project: { ...whole.project, derived }, measures: whole.measures }, []);
+    };
+    const cases: Array<(d: any) => void> = [ // eslint-disable-line @typescript-eslint/no-explicit-any
+      (d) => d.planes.forEach((p: Record<string, unknown>) => { delete p.rms; delete p.area; }),
+      (d) => { delete d.startRegions; },
+    ];
+    for (const change of cases) {
+      const old = before(change), { asked, specimen } = inFolder(old, C.mesh, C.store.state.sampling);
+      expect(asked).toEqual({ angles: false, measures: false, retouch: false, regions: true });
+      expect(texts(specimen)).toEqual(finished);
+      // it cannot be: what the file has, the rest empty
+      expect(texts(withResults(old, asked!, null))['regions.csv']).toBe(finished['regions.csv']);
+    }
+    // without arrows, or without a region they could start in, there is nothing to say
+    const none = structuredClone(whole.project);
+    none.state.scars = [];
+    delete none.derived.startRegions;
+    expect(resultsToMeasure(batchSpecimen('x.ply', { project: none, measures: whole.measures }, []))).toBeNull();
   });
 
   it('whatever the order of the model\'s triangles: the page\'s tree has another than the file, and the tables are the same', () => {

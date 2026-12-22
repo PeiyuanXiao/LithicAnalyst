@@ -1,7 +1,7 @@
 import { frameAxes, type FrameAxes } from '../core/frame';
 import { mmPerUnit } from '../core/format';
 import { BSA_LEVEL_DEFAULT_MM, type Vec3 } from '../core/types';
-import { convexHullSteps } from './convexHull';
+import { convexHullSteps, planarHullSteps } from './convexHull';
 import { BSA_LEVEL_RANGE_MM, BSA_MIN_PROMINENCE, BSA_NEAR_POP_MM, BSA_OPEN_REACH_MM, BSA_REF_ITERATIONS, BSA_REF_RADIUS_MM, BSA_REF_TRIM, BSA_REF_TRIM_UP, bulbSteps, meshEdgeNearSteps, POP_MESH_RADIUS_MM, POP_MESH_WARN_MM, proximalPlaneSteps, VI_SAMPLE_MM, VI_WIDTHS_MM, type BulbPlane, type ViStrip } from './bulb';
 import { IPA_BAND_END, IPA_BAND_FALLBACK_START, IPA_MIN_BAND_SHARE, IPA_TRIM_SIGMA, ipaSteps, type IpaBand } from './ipa';
 import { arcLengths, pointAtArc } from './landmarks';
@@ -224,23 +224,10 @@ export function* morphDimensionsSteps(positions: ArrayLike<number>): Steps<Morph
   const vl = Math.hypot(v0[0], v0[1], v0[2]);
   const v: Vec3 = [v0[0] / vl, v0[1] / vl, v0[2] / vl];
   const w: Vec3 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-  // the width is reached on the outline of the projection (convex hull in 2D, monotone chain); each point knows its vertex
+  // the width is reached on the outline of the projection; each point knows its vertex
   const flat: Array<[number, number, number]> = [];
   for (let i = 0; i < h; i++) flat.push([dot(at(i), v), dot(at(i), w), hull[i]]);
-  flat.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
-  yield;
-  const side = (o: readonly number[], p: readonly number[], q: readonly number[]) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
-  const outline: Array<[number, number, number]> = [];
-  for (const p of flat) {
-    while (outline.length >= 2 && side(outline[outline.length - 2], outline[outline.length - 1], p) <= 0) outline.pop();
-    outline.push(p);
-  }
-  const lower = outline.length + 1;
-  for (let i = flat.length - 2; i >= 0; i--) {
-    const p = flat[i];
-    while (outline.length >= lower && side(outline[outline.length - 2], outline[outline.length - 1], p) <= 0) outline.pop();
-    outline.push(p);
-  }
+  const outline = yield* planarHullSteps(flat);
   let width2 = 0, ax = 0, ay = 0, bx = 0, by = 0, aVertex = hull[a], bVertex = hull[b];
   for (let i = 0; i < outline.length; i++) {
     if (i % 256 === 0) yield;

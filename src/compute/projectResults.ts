@@ -9,8 +9,8 @@ import { EPA_METHODS, flakeAngles, flakeMeasuresSteps, flakeWalksSteps, morphDim
 import { measuredLine } from './measuredLine';
 import { surfaceMeasuresSteps } from './measure';
 import { computePlane, type PlaneResult } from './planes';
-import { facePieces, meshFinderSteps, projectLayersSteps, regionFitsSteps, regionPieces, retouchLayerPieces, type MeshFinder, type RegionMesh } from './projectRegions';
-import { facesOfPiecesSteps, polylineEdgesSteps, resolveRegions, type Partition, type RegionResult, type RegionTotals } from './regions';
+import { facePieces, meshFinderSteps, projectLayersSteps, regionFitsSteps, regionPieces, retouchLayerPieces, startRegionsOf, type MeshFinder, type RegionMesh, type StartRegion } from './projectRegions';
+import { facesOfPiecesSteps, polylineEdgesSteps, resolveRegions, startPiece, type Partition, type RegionResult, type RegionTotals } from './regions';
 import { retouchSectionsSteps } from './retouchAngle';
 import { faceOfTrianglesSteps, retouchIndexSteps, segmentFrameSteps, type RetouchCurve, type RetouchIndices } from './retouchIndex';
 import { allPcts, specimenSize } from './sampling';
@@ -39,7 +39,7 @@ export interface ProjectResults {
   retouch: { indices: RetouchIndices; angles: RetouchAngleCurve[] } | null;
   /** With the retouch indices, whose columns of these rows go by the fitted length too; on another type of specimen with the regions. */
   workingEdges: WorkingEdgeRow[] | null;
-  regions: { results: RegionResult[]; totals: RegionTotals; planes: PlaneResult[]; symmetry: SymmetryValues[] } | null;
+  regions: { results: RegionResult[]; totals: RegionTotals; planes: PlaneResult[]; symmetry: SymmetryValues[]; startRegions: StartRegion[] } | null;
 }
 
 /**
@@ -117,9 +117,11 @@ export function* projectResultsSteps(st: ProjectState, mesh: RegionMesh, asked: 
     const over = type === 'generic' ? null : { component: layers.upperComponent, partition: layers.upper, over: layers.over };
     const found = resolveRegions(st.regions, layers.lowerComponent, layers.lower, base.surfaceArea, over);
     const m = base.vertices.mean, vertices = { ...base.vertices, mean: [m[0] + offset[0], m[1] + offset[1], m[2] + offset[2]] as Vec3 };
-    const fits = yield* regionFitsSteps(st, layers, mesh);
+    const fits = yield* regionFitsSteps(st, layers, mesh, signedVolume(positions, index) < 0 ? -1 : 1);
     const planes = st.planes.map((p) => computePlane(p, st, vertices, fits.get(p.id) ?? null));
-    out.regions = { ...found, planes, symmetry: yield* symmetryOfSteps(st, planes, mesh, base.topology.closed, finder) };
+    const pieceAt = (p: Vec3): number => (layers.upperBoundary.has(finder.nearestVertex(p)) ? -1 : (layers.upper.region[finder.faceAt(p)] ?? -1));
+    const startRegions = startRegionsOf(st, layers.upperComponent, (v) => startPiece(v.start, v.end, meanEdge, pieceAt));
+    out.regions = { ...found, planes, symmetry: yield* symmetryOfSteps(st, planes, mesh, base.topology.closed, finder), startRegions };
     // each curve measured as a whole (a flake's working edges come with its retouch indices)
     if (type !== 'flake') out.workingEdges = workingEdgeDetails({ curves: st.curves.filter((c) => measuresEdgeAngle(c, type)).map((c) => ({ id: c.id, ...measuredLine(c, st), stations: stationsOf(c.id) })), edges: [], unit, retouch: null, volume }).map((d) => d.row);
   }

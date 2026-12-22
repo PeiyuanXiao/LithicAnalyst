@@ -29,6 +29,33 @@ const count = (st: ProjectState) => {
   return `${s.done}/${s.total}`;
 };
 
+describe('the scar regions of a core', () => {
+  const status = (st: ProjectState, blank: number | null) => annotationStatus(st, null, null, blank);
+  const item = (st: ProjectState, blank: number | null) => status(st, blank).items.find((i) => i.key === 'scar_regions');
+
+  it('come up with the first one, and are done when no piece of the surface is left without a region', () => {
+    const st = project('core', 'mm');
+    st.regions.push(region('cortex'));
+    expect(item(st, 3)).toBeUndefined();
+    st.regions.push(region('scar'));
+    expect(item(st, 3)).toEqual({ key: 'scar_regions', done: false, optional: true });
+    expect(item(st, 0)).toEqual({ key: 'scar_regions', done: true, optional: true });
+    // not known, as in a folder's list: not said
+    expect(item(st, null)).toBeUndefined();
+    // it does not count
+    expect(status(st, 3).total).toBe(status(st, null).total);
+    expect(status(st, 0).done).toBe(status(st, null).done);
+  });
+
+  it('are a core’s only', () => {
+    for (const type of ['flake', 'generic'] as const) {
+      const st = project(type, 'mm');
+      st.regions.push(region('scar'));
+      expect(item(st, 3)).toBeUndefined();
+    }
+  });
+});
+
 describe('the annotation status of a flake', () => {
   it('has five items that count and one that does not, none done on a blank specimen', () => {
     const s = annotationStatus(project('flake'));

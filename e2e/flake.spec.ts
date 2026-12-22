@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { boxPly, t1Ply, type Vec3 } from './fixtures/meshes';
 import { addFlakeDistances, annotate, drawAxis, drawEdge, drawOutline, placeEnds } from './flakeSetup';
-import { curveClick, displayPanel, dragArrow, expect, exportFile, folderPaths, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, specimenPanel, state, test, toScreen } from './helpers';
+import { addPlane, curveClick, displayPanel, dragArrow, expect, exportFile, folderPaths, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, planeChoicesShown, specimenPanel, state, test, toScreen } from './helpers';
 
 const FLAKES_HEADER =
   'specimen_id,unit,frame_source,tech_length,tech_width,tech_thickness,morph_length,morph_width,morph_thickness,morph_tech_angle_deg,platform_width_chord,platform_width_path,platform_depth_chord,platform_depth_path,platform_area,ipa,retouch_axis,retouch_fit_pct,retouch_fit_length,removed_volume,erp,erp_filled_share,giur,giur_stations,invasiveness,invasiveness_continuous,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,edge_curvature,edge_curvature_chord,edge_curvature_depth,psia,bsa,bsa_level_mm,bsa_ends_moved,vi_0_5mm,vi_1_0mm,vi_1_5mm,pop_mesh_edge';
@@ -309,14 +309,12 @@ test('the type: stays with the project file, the next new model starts with it, 
   expect((await state(page)).specimen.type).toBe('flake');
 });
 
-test('the planes of a flake go by curve or by region', async ({ page }) => {
+test('the planes of a flake go by its regions and curves', async ({ page }) => {
   await setType(page, 'flake');
   await annotate(page);
   await page.locator('#app-mode-measure').click();
-  await page.locator('#plane-add').click();
-  const options = await page.locator('#plane-method option').evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value));
-  expect(options).toEqual(['curves', 'region']);
-  await page.locator('#plane-method').selectOption('region');
+  expect(await planeChoicesShown(page)).toEqual(['Platform · 1', 'Choose curves…', 'Choose regions…']);
+  await addPlane(page, 'region');
   const region = (await state(page)).regions[0];
   await page.locator(`[id="plane-region-${region.id}"]`).check();
   await expect.poll(async () => (await page.evaluate(() => window.lithicanalyst.planes()))[0]?.valid ?? false).toBe(true);

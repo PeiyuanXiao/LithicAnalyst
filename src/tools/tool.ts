@@ -1,3 +1,4 @@
+import type { CurveRails } from '../compute/curveFollow';
 import type { SnapMode } from '../compute/surfacePath';
 import type { ProjectStore } from '../core/store';
 import type { Vec3 } from '../core/types';
@@ -37,6 +38,8 @@ export interface ToolContext {
   snap: () => SurfaceSnap | null;
   /** What curves are drawn toward (ridges, valleys, or nothing). */
   snapMode: () => SnapMode;
+  /** The curves there are, for a line that runs along one to go on it; null where lines keep to themselves (on a flake, or before the mesh is measured). */
+  rails: () => CurveRails | null;
   /** The point of the platform outline nearest a point; null without an outline. */
   onPlatformOutline: (point: Vec3) => Vec3 | null;
   /** The type asked for the next curve drawn, if any; asking takes it. */
@@ -51,6 +54,8 @@ export interface ToolContext {
   hovered: (item: { id: string; x: number; y: number } | null) => void;
   /** The measure mode: a click on an edge, or beside the one selected, goes to the station there. True: that is all of the click (the selection stays). `picked`: what it would select. */
   clickEdge: (x: number, y: number, picked: string | null) => boolean;
+  /** The measure mode: the region at a place on the model whose plane a group shows; a click on nothing else selects it (null: none, as in the other modes). */
+  regionAt: (x: number, y: number) => string | null;
   /** An end of the technological axis was dragged to here. */
   moveAxisEnd: (which: 'start' | 'end', point: Vec3, normal: Vec3) => void;
   /** The technological axis's start is being dragged: where it is now and the cursor (null: let go). */

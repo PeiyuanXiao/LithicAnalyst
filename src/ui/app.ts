@@ -11,10 +11,12 @@ import { autoMeasurements, frameMeasures, surfaceMeasuresSteps, type SurfaceMeas
 import { intersectPlaneSteps, type PrincipalAxes, type Polyline } from '../compute/meshGeometry';
 import { MEASURED_LINE_PARAMETERS, measuredLine, type MeasuredLine } from '../compute/measuredLine';
 import { bandPiecesSteps, mergePieces, retouchSideSteps, type RetouchSide } from '../compute/retouchBand';
-import { computePlane, type PlaneResult } from '../compute/planes';
+import { CurveRails } from '../compute/curveFollow';
+import { fillPlan, pieceBordersSteps, pieceSeedsSteps, piecesLeftOut, pieceView, surfaceOutlines, type FillPiece, type PieceBorders } from '../compute/fillRegions';
+import { computePlane, type PlaneChoice, type PlaneResult, type RegionFit } from '../compute/planes';
 import { runSliced, runSync, slicedRunning } from '../compute/steps';
 import { SNAP_MODES, type SnapMode } from '../compute/surfacePath';
-import { addSamplingValue, removeSamplingValue, setSamplingSweep, applyDefaultFrame, wantsDefaultFrame, importScars, addWorkingEdge, deleteWorkingEdge, generateWorkingEdges, otherWorkingEdgeStretch, updateWorkingEdge, addLandmark, completeCurveLoop, withPlatformEnds, withRetouchCurvesKept, deleteTechnologicalAxis, setGmConfig, setRegionRetouchLayer, setRetouchAxis, setRetouchFitPct, setRetouchFlip, placePlatformEnd, setSpecimenType, setTechnologicalAxis, setBsaEnds, setBsaLevel, TECHNOLOGICAL_FRAME, useBiconeCurve, deleteSymmetry, deleteLandmark, deleteSemilandmarkSet, addPlane, addRegion, addSequence, deleteCurve, deleteMeasurement, deletePlane, deleteRegion, deleteRelation, deleteScar, deleteSection, deleteSequence, relationBetween, setCurveAttribute, setRegionType, setRelation, setScarAttribute, setScarSequence, updateSpecimen } from '../core/actions';
+import { addSamplingValue, removeSamplingValue, setSamplingSweep, applyDefaultFrame, wantsDefaultFrame, importScars, addWorkingEdge, deleteWorkingEdge, generateWorkingEdges, otherWorkingEdgeStretch, updateWorkingEdge, addLandmark, completeCurveLoop, withPlatformEnds, withRetouchCurvesKept, deleteTechnologicalAxis, setGmConfig, setRegionRetouchLayer, setRetouchAxis, setRetouchFitPct, setRetouchFlip, placePlatformEnd, setSpecimenType, setTechnologicalAxis, setBsaEnds, setBsaLevel, TECHNOLOGICAL_FRAME, useBiconeCurve, deleteSymmetry, deleteLandmark, deleteSemilandmarkSet, addPlane, addRegion, addSequence, deleteCurve, deleteMeasurement, deletePlane, deleteRegion, deleteRelation, deleteScar, deleteSection, deleteSequence, fillRegions, relationBetween, setCurveAttribute, setRegionType, setRelation, setScarAttribute, setScarSequence, updateSpecimen } from '../core/actions';
 import type { AutoMeasurements, GmDerived, MeshResults } from '../core/derived';
 import { flipFrame, frameAxes, frameFromView, frameMatrix, frameWithVertical, modelFileFrame, rotateFrameAbout, turnedSource, type FrameAxis } from '../core/frame';
 import { measurementUnit, measurementValue } from '../core/measurements';
@@ -46,7 +48,7 @@ import { PlaneLayer, planeColor, PlaneVisual, type PlaneStyleInfo } from '../ren
 import { SectionLayer, sectionLoops2D } from '../render/sectionLayer';
 import { SectionTool } from '../tools/sectionTool';
 import { ClickTool } from '../tools/clickTool';
-import { RegionLayer, regionColorOf } from '../render/regionLayer';
+import { RegionLayer, regionColorOf, type RegionPaint } from '../render/regionLayer';
 import { checkRelations, harrisLayout, relationInputs, relationProblems, type HarrisLayout, type RelationChecks } from '../compute/relations';
 import { HARRIS_PRINT, HARRIS_SCREEN, harrisSvg, type HarrisPalette, type HarrisStyle } from '../render/harris';
 import { sequenceColors, sequenceSwatch, UNASSIGNED_COLOR } from '../render/sequenceColor';
@@ -63,7 +65,7 @@ import { CoverageLayer, type CoverageItem, type CoverageRole } from '../render/c
 import { EdgeSectionPage } from './edgeSectionPage';
 import { gmAnchorRows, gmLandPairs, gmMissingInputs, gmSteps, type GmMissing, type GmResult } from '../compute/gm';
 import { anchorsHashOf, gmCacheKey, gmConfigSummary, gmInUse, gmManifest, gmStanding, GM_TEMPLATE_PARAMETERS, layPatchSteps, regionsHashOf, sameGmConfig, usesTemplate } from '../compute/gmTemplate';
-import { bandGroupsOf, facePieces, inLowerLayer, regionFitsSteps, regionPieces, regionSourceOf, retouchLayerPieces, upperComponentsOf } from '../compute/projectRegions';
+import { bandGroupsOf, facePieces, inLowerLayer, regionFitsSteps, regionPieces, regionSourceOf, retouchLayerPieces, startRegionsOf, upperComponentsOf, type StartRegion } from '../compute/projectRegions';
 import { TPS_PARAMETERS } from '../compute/tps';
 import type { TriangleBvh } from '../compute/triangleBvh';
 import { retouchSectionsSteps, sectionAtStation, type RetouchAngleResult, type RetouchPiece, type StationSection } from '../compute/retouchAngle';
@@ -98,7 +100,7 @@ import { AGREEMENT_CURVE_MATCH_SAMPLES, AGREEMENT_CURVE_SAMPLES, compareObserver
 import { uuid } from '../core/ids';
 import { agreementCsv, agreementSummaryCsv } from '../io/csv';
 import type { HitProvider } from '../tools/tool';
-import { facesOfPiecesSteps, overPiecesSteps, pieceSeedSteps, piecesBesideSteps, joinOpenEndsSteps, JOIN_REACH_EDGES, polylineEdgesSteps, regionsSteps, resolveRegions, scarCandidates, smallerPieceSteps, type CurveEnd, type JoinedCurves, type Partition, type RegionResult, type RegionTotals } from '../compute/regions';
+import { facesOfPiecesSteps, overPiecesSteps, pieceSeedSteps, piecesBesideSteps, joinOpenEndsSteps, JOIN_REACH_EDGES, polylineEdgesSteps, regionsSteps, resolveRegions, scarCandidates, smallerPieceSteps, startPiece, type CurveEnd, type JoinedCurves, type Partition, type RegionResult, type RegionTotals } from '../compute/regions';
 import { dimensionsHint, flakeAngleHint, flakeHint, MEASURE_HINT_PARAMETERS, stationsHint, surfaceAverageHint, symmetryHint, wholeModelHint, type MeasureHint } from '../compute/measureHint';
 import { HintLayer } from '../render/hintLayer';
 import { assembleCurve, curveSegments } from '../core/curveGeometry';
@@ -109,7 +111,7 @@ import { DEFAULT_FIGURE, FigureError, figureBackgroundColor, figureLayout, FIGUR
 import { ConfigSketch } from '../render/configSketch';
 import { ViewCube } from '../render/viewCube';
 import { AxisGizmo } from '../render/axisGizmo';
-import { NORMAL_FRAME, normalTensorFrameSteps, type NormalTensorFrame } from '../compute/normalFrame';
+import { NORMAL_FRAME, normalTensorFrameSteps, vertexPlaneFrameSteps, type NormalTensorFrame } from '../compute/normalFrame';
 import { curveColor } from '../render/curveLayer';
 import { DEFAULT_LIGHT, LightRig } from '../render/lighting';
 import { MeshView, type ShadingMode } from '../render/meshView';
@@ -425,8 +427,10 @@ export class App implements AppApi {
   private seedComponent: number[] = [];
   /** The upper layer: pieces between the boundary curves, the upper piece of each lower piece, and the piece of each upper region (−1: none, or a lower region). */
   /** The upper layer: its partition, the upper piece of each lower piece, and the pieces beside each back ridge (by its curve's id). */
-  private upper: { key: string; partition: Partition; over: Int32Array; ridges: Map<string, Set<number>> } | null = null;
+  private upper: { key: string; partition: Partition; over: Int32Array; ridges: Map<string, Set<number>>; boundary: ReadonlySet<number> } | null = null;
   private upperComponent: number[] = [];
+  /** The pieces of that layer the arrows start in, by where they run. */
+  private startPieces: { of: Partition; at: Map<string, number> } | null = null;
   /** The lower layer as the curves cut it, before each retouch band is made one piece. */
   private rawLower: { partition: Partition; over: Int32Array } | null = null;
   /** Where each retouch curve's band lies in it, by curve id. */
@@ -513,6 +517,8 @@ export class App implements AppApi {
   private hiddenBy = new Map<string, Set<string>>();
   /** The regions painted on the model (for tests). */
   private paintedRegions: string[] = [];
+  /** The pieces without a region painted now: those shown on hovering "Fill", and the one looked at. */
+  private paintedFill: RegionPaint[] = [];
   /** Figures: PNG and SVG render every model of the folder. */
   figureFolder = false;
   private harrisBody: HTMLElement | null = null;
@@ -632,7 +638,9 @@ export class App implements AppApi {
   private platformAuto: { key: string; seed: Vec3 } | null = null;
   private platformToken = 0;
   /** Each region plane's fit to its regions, by plane id. */
-  private regionFits = new Map<string, { centroid: Vec3; normal: Vec3; count: number }>();
+  /** The fits to surface regions of the planes that go by them, and what they were made of (null: none yet). */
+  private regionFits = new Map<string, RegionFit[]>();
+  private regionFitsOf: { lower: Partition; upper: Partition | null; key: string } | null = null;
   private regionFitToken = 0;
   private profilePanel: ProfilePanel | null = null;
   private profileEl: HTMLElement | null = null;
@@ -649,6 +657,20 @@ export class App implements AppApi {
   private platformFaces: Uint32Array | null = null;
   /** The mesh vertices along the curves the lower layer is divided by (a point on one is in no piece). */
   private lowerBarrier: Set<number> | null = null;
+  /** The closed cortex and joint curves the lower layer was cut along (`surfaceOutlines`). */
+  private surfaceOutlines: Array<{ type: 'cortex' | 'joint'; chain: readonly number[] }> = [];
+  /** Where the lower layer's pieces meet, and (once asked for) where a region goes in each (relative to the mesh's own origin): once per partition. */
+  private fillBase: { partition: Partition; borders: PieceBorders; seeds: Promise<Map<number, Vec3>> | null } | null = null;
+  /** What each piece without a region would be filled with, and the lower layer they are pieces of (null: not known yet). */
+  private fill: { of: Partition; pieces: FillPiece[] } | null = null;
+  /** It is shown on the model (the button hovered or focused). */
+  private fillShown = false;
+  /** Of the pieces left to the user, the largest first: which is the current one, and whether it is being looked at. */
+  private pending = { at: 0, active: false };
+  /** The scar region just made in a piece with several arrows, and its scar: once another is chosen, on to the next piece. */
+  private pendingScar: { region: string; scar: string | null } | null = null;
+  /** The curves as lines being drawn go on them, until one changes. */
+  private rails: CurveRails | null = null;
   private axisStartTip = false;
   /** The retouch panels turned on by hand for this model (they open by themselves only when there are retouch regions). */
   private retouchPanelAsked = { section: false, plan: false };
@@ -967,11 +989,13 @@ export class App implements AppApi {
       selection: this.selection,
       snap: () => this.surfaceSnap,
       snapMode: () => this.display.curveSnap,
+      rails: () => this.curveRails(),
       notify: (key, tone) => this.feedback.toast(t(key), tone === 'warn' ? 'warn' : 'info'),
       changed: () => this.updateCursor(),
       editable: () => this.mode === 'annotate',
       hovered: (item) => this.hoverTip(item),
       clickEdge: (x, y, picked) => this.clickEdge(x, y, picked),
+      regionAt: (x, y) => this.groupRegionAt(this.viewer?.pickSurface(x, y)?.faceIndex ?? -1),
       takeNextCurveType: () => this.takeNextCurveType(),
       onPlatformOutline: (p) => this.onPlatformOutline(p),
       moveAxisEnd: (which, point, normal) => this.moveAxisEnd(which, point, normal),
@@ -1005,6 +1029,8 @@ export class App implements AppApi {
     this.tools.onHover = (hit) => {
       this.lastHover = hit;
       this.queueCoords();
+      // the plane of the region under the cursor
+      this.planesLayer?.point(hit && this.tools?.activeId === 'select' ? this.groupRegionAt(hit.faceIndex) : null);
     };
     this.tools.onLightAdjust = (az, el) => {
       this.setDisplay((d) => {
@@ -1038,10 +1064,13 @@ export class App implements AppApi {
     this.selection.onChange((id) => {
       // the relation's bar goes once something else is selected
       if (this.relationChip && id !== this.relationChip.id) this.relationChip.close();
+      const looked = !!id && this.pending.active;
+      if (looked) this.pending.active = false;
+      if (id !== this.pendingScar?.region) this.pendingScar = null;
       this.syncAnnotations();
       this.queueCoverage();
       this.updateEdgeViews();
-      if (this.store.region(this.selection.id ?? '') || this.regions?.results.length) this.paintRegions();
+      if (looked || this.store.region(this.selection.id ?? '') || this.regions?.results.length) this.paintRegions();
       this.sidebar.refresh('selection');
       this.updateHarris();
       // the selected scar's arrow in the sketch
@@ -1621,7 +1650,8 @@ export class App implements AppApi {
       return;
     }
     // (regions not found yet count as not there)
-    const status = annotationStatus(st, this.regions?.results ?? [], this.gm);
+    const fill = this.fillInfo();
+    const status = annotationStatus(st, this.regions?.results ?? [], this.gm, fill && fill.fill + fill.pending);
     const key = JSON.stringify([status.items, this.nextCurveType]);
     el.hidden = false;
     if (key === this.statusKey) return;
@@ -1702,6 +1732,11 @@ export class App implements AppApi {
     if (key === 'axis') return this.setTool('axis');
     if (key === 'scar_arrows') return this.setTool('draw');
     if (key === 'gm') return this.sidebar.focusSection('gm');
+    if (key === 'scar_regions') {
+      this.sidebar.focusSection('regions');
+      this.pending.at = 0;
+      return this.showPending();
+    }
     // the faces and the retouch regions
     this.setTool('region');
     this.sidebar.focusTool('region');
@@ -1833,7 +1868,10 @@ export class App implements AppApi {
     }
     if (c.kind !== 'measurements' && c.kind !== 'specimen') this.updatePlanes();
     if (c.kind === 'sections' || c.kind === 'reset') this.updateSections();
-    if (c.kind === 'curves' || c.kind === 'reset') this.updatePartition();
+    if (c.kind === 'curves' || c.kind === 'reset') {
+      this.rails = null;
+      this.updatePartition();
+    }
     // (a plane's regions: its fit)
     else if (c.kind === 'regions' || c.kind === 'scars' || c.kind === 'planes') this.resolveRegionsNow();
     // (what a reference is computed from may have changed; a swap, a label or a note is no reason to compute it again)
@@ -1917,6 +1955,12 @@ export class App implements AppApi {
     this.queueCoords();
     this.updateStatus();
     this.refreshHint();
+    // the arrow of a piece left to the user is chosen: on to the next piece
+    const made = c.kind === 'regions' && this.pendingScar ? this.store.region(this.pendingScar.region) : undefined;
+    if (made?.type === 'scar' && made.scarId !== this.pendingScar!.scar) {
+      this.pendingScar = null;
+      this.nextPending(-1, made.id);
+    }
   }
 
   // ------------------------------------------------------------ how a measure was taken
@@ -2359,6 +2403,7 @@ export class App implements AppApi {
       (id) => this.cuts.get(id)?.lines ?? null,
       this.specimenFrameX(),
     );
+    this.planesLayer?.syncGroups(this.store.state.planes, this.planes, this.selection.id, this.mode === 'measure', (id, region) => this.regionFits.get(id)?.find((f) => f.regionId === region)?.outline ?? null, this.specimenFrameX());
     this.syncCompare();
     this.applyLayerVisibility();
     this.occlusionDirty = true;
@@ -2397,6 +2442,7 @@ export class App implements AppApi {
       this.sidebar.focusTool(id);
       this.relationChip?.close();
       this.harrisAutoOff = false;
+      this.leavePending();
     }
     this.tools?.setActive(id);
     this.syncAnnotations();
@@ -2418,6 +2464,9 @@ export class App implements AppApi {
     // tools belong to their mode; an unfinished curve is kept (as on Esc)
     this.relationChip?.close();
     this.tools?.activeTool?.clearHover?.();
+    this.leavePending();
+    this.fillShown = false;
+    this.planesLayer?.point(null);
     this.mode = mode;
     this.clearHints();
     this.setTool(mode === 'retouch' ? 'station' : 'select');
@@ -2643,10 +2692,22 @@ export class App implements AppApi {
     return this.planes;
   }
 
-  addPlane(): void {
+  addPlane(choice: PlaneChoice): void {
     if (!this.hasMesh() || !this.viewer) return;
-    const p = addPlane(this.store, this.isFlake() ? 'curves' : 'all_vertices', this.viewer.towardViewer());
+    const p = addPlane(this.store, choice, this.viewer.towardViewer());
     this.selection.set(p.id);
+  }
+
+  /** The region a triangle lies in whose plane a group shown has (the lower layer's first), in the measure mode; null: none. */
+  private groupRegionAt(face: number): string | null {
+    if (this.mode !== 'measure' || face < 0) return null;
+    const fitted = new Set(this.planes.flatMap((p) => (p.regions && this.store.plane(p.id)?.visible ? p.regions.flatMap((r) => (r.valid ? [r.regionId] : [])) : [])));
+    if (!fitted.size) return null;
+    const at = (part: Partition | null | undefined, component: readonly number[]): string | undefined => {
+      const c = part?.region[face] ?? -1;
+      return c < 0 ? undefined : this.store.state.regions.find((r, i) => component[i] === c && fitted.has(r.id))?.id;
+    };
+    return at(this.partition, this.seedComponent) ?? at(this.upper?.partition, this.upperComponent) ?? null;
   }
 
   /** Look straight at the plane, along its normal, with its +Y up. */
@@ -2721,6 +2782,17 @@ export class App implements AppApi {
     return f && this.loaded === loaded ? storedFrame(frameMatrix({ x: f.x, y: f.y, z: f.z, origin: c }), 'normals', { centroid: f.centroid, parameters: { ...NORMAL_FRAME } }) : null;
   }
 
+  /** The frame of the plane fitted to all the vertices (in slices); null as above. */
+  private async frameByVertices(): Promise<SpecimenFrame | null> {
+    const loaded = this.loaded;
+    await this.measuring;
+    const axes = this.loaded === loaded ? this.vertexAxes() : null;
+    if (!loaded || !axes) return null;
+    const g = loaded.geometry;
+    const matrix = await runSliced(vertexPlaneFrameSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array, axes));
+    return matrix && this.loaded === loaded ? storedFrame(matrix, 'vertices') : null;
+  }
+
   setFrameFromNormals(): void {
     void this.frameByNormals().then((f) => f && this.setFrame(f.matrix, f.source, false, f.normals));
   }
@@ -2753,7 +2825,7 @@ export class App implements AppApi {
     if (source === 'none' || !this.workspace || this.wsIndex < 0 || !wantsDefaultFrame(this.store.state)) return;
     const loaded = this.loaded;
     const c = this.modelCentre();
-    const frame = source === 'normals' ? await this.frameByNormals() : c && storedFrame(modelFileFrame(c), 'model');
+    const frame = source === 'normals' ? await this.frameByNormals() : source === 'vertices' ? await this.frameByVertices() : c && storedFrame(modelFileFrame(c), 'model');
     if (frame && this.loaded === loaded) applyDefaultFrame(this.store, frame);
   }
 
@@ -3210,11 +3282,26 @@ export class App implements AppApi {
   }
 
   private meshResults(): MeshResults {
-    return { unfinished: this.resultsDue(), measurements: this.auto, vertices: this.vertexAxes(), regions: this.regions, symmetry: this.symmetryValues(), box: this.configBox, flake: this.flake, flakeAngles: this.flakeAngles(), regionFits: this.regionFits, edgeAngles: this.edgeAngleCurves(), retouchAngles: this.retouchAngleCurves(), retouchIndices: this.retouchIndex?.indices ?? null, gm: this.gm, workingEdges: this.workingEdgeDetails().map((d) => d.row) };
+    return { unfinished: this.resultsDue(), measurements: this.auto, vertices: this.vertexAxes(), regions: this.regions, startRegions: this.startRegions(), symmetry: this.symmetryValues(), box: this.configBox, flake: this.flake, flakeAngles: this.flakeAngles(), regionFits: this.regionFits, edgeAngles: this.edgeAngleCurves(), retouchAngles: this.retouchAngleCurves(), retouchIndices: this.retouchIndex?.indices ?? null, gm: this.gm, workingEdges: this.workingEdgeDetails().map((d) => d.row) };
   }
 
   regionInfo(): { results: RegionResult[]; totals: RegionTotals } | null {
     return this.regions;
+  }
+
+  /** The region of the upper layer each arrow starts in; null before the layers are known. */
+  private startRegions(): StartRegion[] | null {
+    const up = this.upper, snap = this.surfaceSnap;
+    if (!up || !snap) return null;
+    if (this.startPieces?.of !== up.partition) this.startPieces = { of: up.partition, at: new Map() };
+    const { at } = this.startPieces;
+    const pieceAt = (p: Vec3): number => (up.boundary.has(snap.nearestVertex(p)) ? -1 : (up.partition.region[this.faceAt(p)] ?? -1));
+    return startRegionsOf(this.store.state, this.upperComponent, ({ start, end }) => {
+      const key = `${start},${end}`;
+      let piece = at.get(key);
+      if (piece === undefined) at.set(key, (piece = startPiece(start, end, this.measureBase?.meanEdge ?? 0, pieceAt)));
+      return piece;
+    });
   }
 
   /** The triangle closest to a point (original coordinates), or −1. */
@@ -3231,13 +3318,143 @@ export class App implements AppApi {
     return this.partition && f >= 0 ? this.partition.region[f] : -1;
   }
 
+  /** The piece of the lower layer at a point: none when the nearest vertex lies on a curve dividing the surface (the nearest face may be either side's). */
+  private readonly lowerPieceAt = (p: Vec3): number => (this.surfaceSnap && this.lowerBarrier?.has(this.surfaceSnap.nearestVertex(p)) ? -1 : this.componentAt(p));
+
   /** The scars whose arrows start in this piece of surface (walked a little toward the end from a start on a boundary), and the one a new scar region there takes. */
   private scarsStartingIn(component: number): { ids: string[]; sole: string | null } {
     const st = this.store.state;
-    // a point whose nearest vertex lies on a curve dividing the surface is in no piece (its nearest face may be either side's)
-    const snap = this.surfaceSnap, barrier = this.lowerBarrier;
-    const pieceAt = (p: Vec3) => (snap && barrier?.has(snap.nearestVertex(p)) ? -1 : this.componentAt(p));
-    return scarCandidates(st.scars, component, this.measureBase?.meanEdge ?? 0, pieceAt, new Set(st.regions.map((r) => r.scarId)));
+    return scarCandidates(st.scars, component, this.measureBase?.meanEdge ?? 0, this.lowerPieceAt, new Set(st.regions.map((r) => r.scarId)));
+  }
+
+  // ------------------------------------------------------------ filling the pieces without a region
+
+  /** What the pieces without a region would be filled with, once the regions are found; where the pieces meet is found once per partition, in slices. */
+  private updateFill(): void {
+    const part = this.partition, base = this.measureBase, loaded = this.loaded;
+    if (!part || !base || !loaded) return;
+    if (this.fillBase?.partition === part) return this.planFill();
+    void runSliced(pieceBordersSteps(part, base.edges, loaded.geometry.getAttribute('position').array as Float32Array)).then((borders) => {
+      if (this.partition !== part || this.loaded !== loaded) return;
+      this.fillBase = { partition: part, borders, seeds: null };
+      this.planFill();
+      this.sidebar.refresh('regions');
+      this.updateStatus();
+    });
+  }
+
+  private planFill(): void {
+    const at = this.fillBase, base = this.measureBase;
+    if (!at || !base) return;
+    const st = this.store.state, up = this.upper;
+    const specimen = st.specimen.type, partition = at.partition;
+    const skip = up ? piecesLeftOut(st.regions, { lower: partition, upper: up.partition, over: up.over, lowerComponent: this.seedComponent, upperComponent: this.upperComponent }, specimen) : new Set(this.seedComponent);
+    const looked = this.pendingPiece()?.piece;
+    this.fill = { of: partition, pieces: fillPlan({ specimen, partition, borders: at.borders, edges: base.edges, meanEdge: base.meanEdge, size: this.specimenSizeS(), skip, outlines: this.surfaceOutlines, scars: st.scars, linked: new Set(st.regions.map((r) => r.scarId)), pieceAt: this.lowerPieceAt }) };
+    // the current piece stays so while it is left to the user; else the one that takes its place
+    const left = this.pendingPieces(), still = left.findIndex((p) => p.piece === looked);
+    this.pending = still >= 0 ? { at: still, active: this.pending.active } : { at: this.pending.at < left.length ? this.pending.at : 0, active: false };
+    if (this.fillShown || this.pending.active) this.paintRegions();
+  }
+
+  /** The pieces left to the user, the largest first. */
+  private pendingPieces(): FillPiece[] {
+    return (this.fill?.pieces ?? []).filter((p) => p.verdict === 'pending');
+  }
+
+  private pendingPiece(): FillPiece | undefined {
+    return this.pendingPieces()[this.pending.at];
+  }
+
+  fillInfo(): ReturnType<AppApi['fillInfo']> {
+    if (!this.fill) return null;
+    const of = (v: FillPiece['verdict']) => this.fill!.pieces.filter((p) => p.verdict === v).length;
+    const p = this.pendingPiece();
+    return { fill: of('fill'), pending: of('pending'), strips: of('strip'), current: p ? { at: this.pending.at + 1, piece: p.piece, reason: p.reason!, arrows: p.arrows.map((id) => this.store.scar(id)?.label ?? ''), active: this.pending.active } : null };
+  }
+
+  /** Where a region goes in each of these pieces (original coordinates; found for all pieces at once, in slices); null when the pieces changed meanwhile. */
+  private async fillSeeds(pieces: readonly number[]): Promise<Vec3[] | null> {
+    const at = this.fillBase, base = this.measureBase, loaded = this.loaded, snap = this.surfaceSnap;
+    if (!at || !base || !loaded || !snap || at.partition !== this.partition || !(await snap.prepare('off'))) return null;
+    const g = loaded.geometry, adjacency = snap.adjacency();
+    if (!adjacency) return null;
+    const seeds = await (at.seeds ??= runSliced(pieceSeedsSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array, base.edges, adjacency, at.partition, at.borders, Array.from({ length: at.partition.count }, (_, c) => c))));
+    const o = loaded.offset;
+    return this.partition === at.partition ? pieces.map((c) => seeds.get(c)!).map((p): Vec3 => [p[0] + o[0], p[1] + o[1], p[2] + o[2]]) : null;
+  }
+
+  async fillRegions(): Promise<void> {
+    const plan = (this.fill?.pieces ?? []).filter((p) => p.verdict === 'fill');
+    const seeds = plan.length ? await this.fillSeeds(plan.map((p) => p.piece)) : null;
+    // (only what still stands: an arrow or a region may have changed meanwhile)
+    if (!seeds || !plan.every((p) => this.fill?.pieces.some((q) => q.piece === p.piece && q.type === p.type && q.scarId === p.scarId))) return;
+    this.fillShown = false;
+    fillRegions(this.store, plan.map((p, i) => ({ seed: seeds[i], type: p.type!, scarId: p.scarId })));
+  }
+
+  previewFill(on: boolean): void {
+    if (on === this.fillShown) return;
+    this.fillShown = on;
+    this.paintRegions();
+    // (the click then has them at hand)
+    if (on) void this.fillSeeds([]);
+  }
+
+  showPending(step = 0): void {
+    const left = this.pendingPieces();
+    if (!left.length) return;
+    this.pending = { at: (this.pending.at + step + left.length) % left.length, active: true };
+    this.selection.set(null);
+    this.viewPiece(left[this.pending.at].piece);
+    this.paintRegions();
+    this.sidebar.refresh('regions');
+  }
+
+  /** Turn to a piece of the lower layer. */
+  private viewPiece(piece: number): void {
+    const part = this.partition, loaded = this.loaded, v = this.viewer;
+    if (!part || !loaded || !v) return;
+    const g = loaded.geometry;
+    const seen = pieceView(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array, part, piece);
+    if (!seen) return;
+    const o = loaded.offset, sign = loaded.orientationSign;
+    v.viewFrom([sign * seen.toward[0], sign * seen.toward[1], sign * seen.toward[2]], v.cameraUp(), [seen.centre[0] + o[0], seen.centre[1] + o[1], seen.centre[2] + o[2]], Math.max(seen.size * 2.2, v.diagonal * 0.35), true);
+  }
+
+  /** The piece left to the user is no longer looked at; true when one was. */
+  private leavePending(): boolean {
+    if (!this.pending.active) return false;
+    this.pending.active = false;
+    this.paintRegions();
+    this.sidebar.refresh('regions');
+    return true;
+  }
+
+  async setPendingType(type: string): Promise<void> {
+    const p = this.pendingPiece();
+    if (!this.pending.active || !p) return;
+    const seeds = await this.fillSeeds([p.piece]);
+    if (!seeds || !this.pending.active || this.pendingPiece()?.piece !== p.piece) return;
+    const scar = type === 'scar' && !this.isGeneric();
+    const r = addRegion(this.store, seeds[0], type as RegionType, scar ? this.scarStartingIn(p.piece) : null);
+    // several arrows: which one it is of is chosen in its own fields; then on
+    if (scar && p.arrows.length > 1) {
+      this.selection.set(r.id);
+      this.pendingScar = { region: r.id, scar: r.scarId };
+      return;
+    }
+    this.nextPending(p.piece, r.id);
+  }
+
+  /** On to the next piece left to the user, after `piece`; none left: `made`, the region just made. */
+  private nextPending(piece: number, made: string): void {
+    // (a part of the specimen, marked over several pieces, leaves this one as it was)
+    if (this.pendingPieces().some((x) => x.piece !== piece)) this.showPending(this.pendingPiece()?.piece === piece ? 1 : 0);
+    else {
+      this.leavePending();
+      this.selection.set(made);
+    }
   }
 
   /** The only scar whose arrow starts in this piece of surface and has no region yet (none, or more than one: null). */
@@ -3348,11 +3565,12 @@ export class App implements AppApi {
       if (token !== this.partitionToken || this.loaded !== loaded) return;
       this.partition = part;
       this.lowerBarrier = new Set(cuts.lower.flatMap((c) => c.chain));
+      this.surfaceOutlines = surfaceOutlines(st.curves, chains);
       this.partitionVersion++;
       const endOf = (e: CurveEnd): CurveEndInfo => ({ joined: e.joined, distance: e.distance, to: st.curves[e.curve]?.id ?? null });
       this.curveEndsOf = new Map(st.curves.flatMap((c, i) => { const e = joined.ends[i]; return e ? [[c.id, [endOf(e[0]), endOf(e[1])]] as [string, [CurveEndInfo, CurveEndInfo]]] : []; }));
       this.syncCurveEnds();
-      this.upper = { key, partition: upperPart, over, ridges };
+      this.upper = { key, partition: upperPart, over, ridges, boundary: new Set(boundary) };
       this.rawLower = { partition: part, over };
       this.retouchBands = bands;
       this.bandKey = '';
@@ -5484,6 +5702,16 @@ export class App implements AppApi {
     return this.loaded === loaded ? part : null;
   }
 
+  /**
+   * The curves a line being drawn, or a stretch traced again, goes on where it runs along one, so that neighbouring outlines share
+   * their line; not on a flake, whose retouch curves run close beside the edge. Null: none are followed.
+   */
+  private curveRails(): CurveRails | null {
+    const base = this.measureBase;
+    if (!base || !(base.meanEdge > 0) || this.isFlake()) return null;
+    return (this.rails ??= new CurveRails(this.store.state.curves.map((c) => ({ id: c.id, points: c.points, closed: c.closed })), base.meanEdge, this.specimenSizeS()));
+  }
+
   /** The mesh edges along these curves (in slices), as vertex pairs; null when the mesh is not ready or changed meanwhile. */
   private async barrierFor(curves: readonly Curve[], specimen?: SpecimenType): Promise<number[] | null> {
     return (await this.curveChains(curves, specimen))?.chains.flat() ?? null;
@@ -5503,12 +5731,20 @@ export class App implements AppApi {
       search.start(a, null);
       return search.reach(b) ? search.path(b) : null;
     };
-    const chains: number[][] = [];
-    for (const c of curves) {
-      const chain = await runSliced(polylineEdgesSteps(c.points, c.closed, (p) => snap.nearestVertex(p), base.edges, path));
-      if (this.loaded !== loaded) return null;
-      chains.push(chain);
-    }
+    const current = () => this.loaded === loaded;
+    // (all of them in one job: sixty short ones, each its own, would never give way)
+    const chains = await runSliced(
+      (function* () {
+        const out: number[][] = [];
+        for (const c of curves) {
+          out.push(yield* polylineEdgesSteps(c.points, c.closed, (p) => snap.nearestVertex(p), base.edges, path));
+          yield;
+          if (!current()) return null;
+        }
+        return out;
+      })(),
+    );
+    if (!chains || !current()) return null;
     const joined = await runSliced(joinOpenEndsSteps(chains, curves.map((c) => !c.closed), loaded.geometry.getAttribute('position').array as Float32Array, JOIN_REACH_EDGES * base.meanEdge, path, curves.map((c) => isBoundaryCurve(c.attributes.type, specimen)), curves.map((c) => isBoundaryCurve(c.attributes.type, specimen) || (specimen === 'flake' && c.attributes.type === 'retouch'))));
     return this.loaded === loaded ? joined : null;
   }
@@ -5531,6 +5767,7 @@ export class App implements AppApi {
     this.paintRegions();
     this.updateBorders();
     void this.derive('planes', () => this.updateRegionFits());
+    this.updateFill();
     this.scheduleFlake();
     this.scheduleRetouchAngles();
     this.scheduleGm();
@@ -5538,23 +5775,30 @@ export class App implements AppApi {
     this.updateStatus();
   }
 
-  /** The planes fitted to surface regions (in slices), once the regions are known; the last request wins. */
+  /** The planes fitted to surface regions (in slices), once the regions are known and only when they are others than before; the last request wins. */
   private async updateRegionFits(): Promise<void> {
     const token = ++this.regionFitToken;
     const lower = this.partition, loaded = this.loaded;
     const st = this.store.state;
-    if (!lower || !loaded || !st.planes.some((p) => p.method === 'region')) {
+    const by = st.planes.filter((p) => p.method === 'region' || p.method === 'each_region');
+    if (!lower || !loaded || !by.length) {
+      this.regionFitsOf = null;
       if (this.regionFits.size) {
         this.regionFits = new Map();
         this.updatePlanes();
       }
       return;
     }
+    const upper = this.upper?.partition ?? null;
+    const layers = { lower, upper, lowerComponent: this.seedComponent, upperComponent: this.upperComponent };
+    const key = JSON.stringify(by.map((p) => [p.id, st.regions.flatMap((r, i) => ((p.method === 'region' ? p.regionIds.includes(r.id) : r.type === p.regionType) ? [r.id, layers.lowerComponent[i], layers.upperComponent[i]] : []))]));
+    const had = this.regionFitsOf;
+    if (had && had.lower === lower && had.upper === upper && had.key === key) return;
     const g = loaded.geometry;
-    const layers = { lower, upper: this.upper?.partition ?? null, lowerComponent: this.seedComponent, upperComponent: this.upperComponent };
-    const fits = await runSliced(regionFitsSteps(st, layers, { positions: g.getAttribute('position').array as Float32Array, index: g.index!.array as Uint32Array, offset: loaded.offset }));
+    const fits = await runSliced(regionFitsSteps(st, layers, { positions: g.getAttribute('position').array as Float32Array, index: g.index!.array as Uint32Array, offset: loaded.offset }, loaded.orientationSign < 0 ? -1 : 1));
     if (token !== this.regionFitToken) return;
     this.regionFits = fits;
+    this.regionFitsOf = { lower, upper, key };
     this.updatePlanes();
     this.syncAnnotations();
   }
@@ -6451,7 +6695,7 @@ export class App implements AppApi {
     if (this.mode === 'annotate') {
       const lm = this.landmarks;
       return [
-        csv('scar-vectors', t('export.csv'), 'scar_vectors.csv', st.scars.some(hasVector), () => scarVectorCsv(st, opts, this.configResult)),
+        csv('scar-vectors', t('export.csv'), 'scar_vectors.csv', st.scars.some(hasVector), () => scarVectorCsv(st, opts, this.configResult, this.startRegions())),
         // a core's; a flake has none
         ...(this.isCore()
           ? [
@@ -7484,10 +7728,10 @@ export class App implements AppApi {
     return f ? frameAxes(f.matrix).x : null;
   }
 
-  /** How a fitted plane, or a symmetry reference's plane while its row is pointed at, is drawn now (tests); null: not drawn. */
-  planeStyle(id: string): PlaneStyleInfo | null {
+  /** How a fitted plane, one of a group (`regionId`), or a symmetry reference's plane while its row is pointed at, is drawn now (tests); null: not drawn. */
+  planeStyle(id: string, regionId?: string): PlaneStyleInfo | null {
     if (this.store.symmetryRef(id)) return this.symGroup?.visible && this.symDiscRef === id ? (this.symDisc?.info() ?? null) : null;
-    return this.planesLayer?.info(id) ?? null;
+    return this.planesLayer?.info(id, regionId) ?? null;
   }
 
   /**
@@ -7656,8 +7900,12 @@ export class App implements AppApi {
         })
       : [];
     this.paintedRegions = paints.map((p) => p.id);
-    const g = loaded?.geometry;
-    layer.sync((g?.getAttribute('position') as THREE.BufferAttribute) ?? null, g?.index?.array ?? null, this.partition?.region ?? null, paints, loaded?.offset ?? [0, 0, 0]);
+    // what would be filled, fainter, and what is left to the user, grey; the piece of these that is looked at, as what is selected
+    const looked = this.pending.active ? this.pendingPiece()?.piece : undefined;
+    this.paintedFill = (this.mode === 'annotate' && this.fill && this.fill.of === this.partition ? this.fill.pieces : [])
+      .filter((p) => p.piece === looked || (this.fillShown && p.verdict !== 'strip'))
+      .map((p) => ({ component: p.piece, color: p.piece === looked ? ARROW_COLORS.selected : p.type ? regionColorOf({ type: p.type, scarId: p.scarId }, st.scars, seq) : UNASSIGNED_COLOR, selected: p.piece === looked, faded: !!p.type }));
+    layer.sync(loaded?.geometry ?? null, this.partition?.region ?? null, [...paints, ...this.paintedFill], loaded?.offset ?? [0, 0, 0]);
     // the upper layer, fainter, under them
     if (this.upperLayer) {
       this.upperLayer.dimmed = this.mode === 'measure' || this.mode === 'retouch';
@@ -7668,7 +7916,7 @@ export class App implements AppApi {
           })
         : [];
       this.paintedRegions.push(...above.map((p) => p.id));
-      this.upperLayer.sync((g?.getAttribute('position') as THREE.BufferAttribute) ?? null, g?.index?.array ?? null, this.upper?.partition.region ?? null, above, loaded?.offset ?? [0, 0, 0]);
+      this.upperLayer.sync(loaded?.geometry ?? null, this.upper?.partition.region ?? null, above, loaded?.offset ?? [0, 0, 0]);
     }
     this.viewer?.requestRender();
   }
@@ -8059,6 +8307,7 @@ export class App implements AppApi {
     this.curvature?.dispose();
     this.meshView?.dispose();
     this.surfaceSnap = null;
+    this.rails = null;
     this.curvature = null;
     this.meshView = null;
     this.arrows?.clearAll();
@@ -8075,6 +8324,12 @@ export class App implements AppApi {
     this.upperLayer?.clear();
     this.borderLayer?.clear();
     this.partition = null;
+    this.surfaceOutlines = [];
+    this.fillBase = null;
+    this.fill = null;
+    this.fillShown = false;
+    this.pending = { at: 0, active: false };
+    this.pendingScar = null;
     this.curveEndsOf = new Map();
     this.rawLower = null;
     this.retouchBands = new Map();
@@ -8084,6 +8339,7 @@ export class App implements AppApi {
     this.regions = null;
     this.seedComponent = [];
     this.upper = null;
+    this.startPieces = null;
     this.upperComponent = [];
     this.outlineSeeds.clear();
     this.partitionToken++;
@@ -8137,6 +8393,7 @@ export class App implements AppApi {
     this.platformAuto = null;
     this.platformToken++;
     this.regionFits = new Map();
+    this.regionFitsOf = null;
     this.regionFitToken++;
     this.profileCross = null;
     this.profileAt = 0.5;
@@ -8612,6 +8869,7 @@ export class App implements AppApi {
         case 'Escape':
           // first what is fixed of a measure's drawing
           if (this.unpinHint()) return;
+          if (this.leavePending()) return;
           if (!this.tools?.cancel()) {
             if (this.pickedFace) this.selectConfigFace(null);
             this.selection.set(null);
@@ -8671,6 +8929,17 @@ export class App implements AppApi {
       if (digit && digit[1] !== '0' && !e.shiftKey && this.sequencing()) {
         const q = this.store.state.sequences[Number(digit[1]) - 1];
         if (q) this.setCurrentSequence(q.id);
+        return;
+      }
+      // a piece of surface left to the user: its type
+      if (digit && !e.shiftKey && this.pending.active && this.mode === 'annotate') {
+        const field = numberKeyField(REGION_FIELDS);
+        const opt = field ? keyedOptions(field, this.store.state.specimen.type)[keyIndex(digit[1])] : undefined;
+        if (opt === 'custom') {
+          e.preventDefault();
+          return this.sidebar.openCustomType();
+        }
+        if (opt) void this.setPendingType(opt.value);
         return;
       }
       if (digit && sel && this.mode === 'annotate') {
@@ -8893,7 +9162,7 @@ export class App implements AppApi {
       setTool: (id: string) => this.setTool(id),
       mode: () => this.mode,
       setMode: (m: AppMode) => this.setMode(m),
-      exportCsvText: () => scarVectorCsv(this.store.state, { excelBom: false }, this.configResult),
+      exportCsvText: () => scarVectorCsv(this.store.state, { excelBom: false }, this.configResult, this.startRegions()),
       /** The "Align vectors" mode (null: not in it): the ends as drawn and on the screen, the pairs, the residual. */
       align: () => this.align?.info() ?? null,
       /** What the preview draws. */
@@ -9076,8 +9345,8 @@ export class App implements AppApi {
       /** A vertex's mirror deviation by a reference (its index in the mesh), once computed for the shading. */
       symmetryDeviation: (id: string, vertex: number) => this.symmetry.vertexDeviation(id)?.[vertex] ?? null,
       /** The drawing of how a measure was taken: which row, what is fixed, its parts and what is on the view. */
-      /** How a fitted plane (by its id) or a symmetry reference's plane (by the reference's id, while its row is pointed at) is drawn now. */
-      planeStyle: (id: string) => this.planeStyle(id),
+      /** How a fitted plane (by its id; one of a group: and its region's) or a symmetry reference's plane (by the reference's id, while its row is pointed at) is drawn now. */
+      planeStyle: (id: string, regionId?: string) => this.planeStyle(id, regionId),
       measureHint: () => ({
         key: this.hintShown?.key ?? null,
         pinned: this.hintPinned,
@@ -9132,6 +9401,8 @@ export class App implements AppApi {
       module: () => (this.startShown() ? null : this.hasMesh() ? this.store.state.specimen.type : this.newSpecimenType()),
       /** What the specimen has of what it is annotated with. */
       annotationStatus: () => annotationStatus(this.store.state, this.regions?.results ?? []),
+      /** The pieces of surface without a region: as the card says, what each would be filled with, and which are painted now. */
+      fill: () => ({ info: this.fillInfo(), pieces: this.fill?.pieces ?? [], painted: this.paintedFill }),
       /** A platform end placed by hand at a point, on the outline, as in a file from before they followed the curves. */
       placePlatformEnd: (p: Vec3) => {
         const on = this.onPlatformOutline(p);

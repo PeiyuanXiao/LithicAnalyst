@@ -30,13 +30,14 @@ ignore needs a new `formatVersion` and a migration in `src/core/schema.ts`.
 | `annotations.scars` | array | in creation order |
 | `annotations.curves` | array | in creation order |
 | `annotations.measurements` | array | manual measurements, in creation order |
-| `annotations.planes` | array | fitted planes (their inputs), in creation order |
+| `annotations.planes` | array | fitted planes and groups of them (their inputs), in creation order, see "Fitted plane" |
 | `annotations.regions` | array | surface regions as seeds (`{ id, label, seed, type, scarId }`) |
 | `annotations.relations` | array | stratigraphic relations between scars (`{ id, a, b, kind }`), see below |
 | `annotations.sequences` | array | removal sequences, earliest first (`{ id, label, scarIds, ordered }`), see below |
 | `annotations.landmarks` | array | fixed landmarks in export order (`{ id, name, point, code? }`) |
 | `annotations.semilandmarks` | array | curve semilandmark sets (`{ id, label, curveId, count, startLandmarkId, endLandmarkId }`), see below |
 | `annotations.sections` | array | display sections (`{ id, label, point, normal, across, keep, fill, inFigure }`); no measurements. `label` is `X{n}` when made and can be changed by the user (any text; figures write it) |
+| `planeReference` | string | the plane the exported angles of the others are taken against: a plane's `id`, `none` or `auto`, see "Fitted plane"; files without it: `auto` |
 | `symmetry` | array | the references for measuring symmetry (`{ id, label, note, source, upHint, swap, createdAt, modifiedAt }`), see "Symmetry"; files without it: none, or the `split` of a file of before stage 34 as S1 |
 | `configuration` | `{ roles, joins, surfaceType, axis, polarity, model, biconeRef, bicone }` | the model of the volumetric configuration and its manual corrections, see below; files without it: the box, no corrections |
 | `flake` | `{ axis, otherFrame, retouch, bsa }` | a flake's own data, see "Flakes" and "Retouch indices"; files without it: none |
@@ -110,12 +111,14 @@ unless the user reversed them all before confirming. Undoing the import removes 
   volumetric configuration, or `null` when none is set (length, width and thickness do not use it). `matrix` is a row-major 4×4 matrix (16 numbers) that
   maps original coordinates to specimen coordinates: +Z points toward the viewer of the main
   face, +Y is up on the page, +X is to the right; the origin is the centre of the mesh's
-  bounding box. `source` records how it was set: `view`, or `plane:P1`, or `technological_axis` (a
+  bounding box, unless said otherwise below. `source` records how it was set: `view`, or `plane:P1`, or `technological_axis` (a
   flake's technological frame, see "Flakes"), or `model` (the model file's own x, y, z as X, Y, Z), or `normals`
   (from the surface normals: Z the normal tensor's axis of the largest eigenvalue, Y of the smallest, X = Y × Z; +Y toward
-  the end away from the centroid, +Z toward the side with the larger area; see `docs/architecture.md`, "Specimen frame"), followed by `; vertical:S3` when
+  the end away from the centroid, +Z toward the side with the larger area; see `docs/architecture.md`, "Specimen frame"), or `vertices` (from the
+  plane fitted to all the vertices, as `all_vertices` under "Fitted plane": Z its normal, toward the side with the larger area, a tie included, as for
+  `normals`; the origin the vertices' mean; X their first principal axis, along the plane; only a folder's default frame sets it), followed by `; vertical:S3` when
   an arrow set the vertical (pointing up, origin at the bottom) or `; turned` when the frame was turned by hand
-  so that the source alone no longer gives the matrix: any turn of `technological_axis`, `model` or `normals`,
+  so that the source alone no longer gives the matrix: any turn of `technological_axis`, `model`, `normals` or `vertices`,
   and a turn about X or Y (or a flip) of any frame. A file with a source not understood keeps its matrix.
 * `frame.normals` (only with a frame from `normals`, also once turned): `centroid`, which centroid gave +Y: `volume`, or `surface`
   (area-weighted) when the mesh is not closed and encloses no volume; `parameters` (`NORMAL_FRAME`): `AREA_TIE` 0.001 (the two
@@ -198,11 +201,17 @@ and the compare mode are not stored, so they do not count.
   `sliders`: `[before, slider, after]` by `index` (geomorph's `curves` matrix). `sets`:
   `{ id, label, curveId, valid, points }` (`valid` false, no points, when the curve is missing).
 * `planes`: each fitted plane as computed from its inputs: `{ id, label, method, valid, center,
-  normal, matrix, inputCount }`. `valid` is false when the inputs are not enough (then `center`,
+  normal, matrix, inputCount, rms, area }`. `valid` is false when the inputs are not enough (then `center`,
   `normal` and `matrix` are null). `matrix` is row-major 4×4 and maps original coordinates to the
   plane frame (origin = centre, +Z = normal, +X = the model's first principal axis of the
   vertices projected onto the plane, or the second when the first is almost along the normal,
-  with its largest component positive; +Y = Z × X).
+  with its largest component positive; +Y = Z × X). `inputCount`: how many points, or directions, it was fitted to (0 for
+  `all_vertices`). `rms`: the root mean square distance of what it was fitted to from the plane, in the unit (of regions weighted as in the fit), null
+  for `scar_directions`; `area`: of the regions it was fitted to, in unit², null for the other methods. A group (`each_region`) has no plane
+  of its own (`valid` false; `inputCount` how many regions) but `regions`, one for each of its regions in the order of `annotations.regions`:
+  `{ regionId, valid, center, normal, matrix, inputCount, rms, area }`.
+* `startRegions`: `[{ scarId, regionId }]`, the region of the upper layer (a core's platforms and flaking surfaces, a flake's faces) each
+  arrow starts in, of the arrows that start in one; absent when not known.
 
 * `configuration`: the volumetric configuration of the core by the box or the bicone (null for a flake,
   without scars with an arrow, before the mesh is measured, or for the bicone without the volumes of a
@@ -837,6 +846,8 @@ The points, in their order. None can be moved on its own; a change of the config
   "method": "scar_starts",
   "excludeCompleteness": ["both_missing"],
   "curveIds": [],
+  "regionIds": [],
+  "regionType": null,
   "upHint": [0.12, -0.31, 0.94],
   "visible": true,
   "createdAt": "…",
@@ -852,14 +863,24 @@ Only the inputs are stored; the plane is recomputed whenever they change.
 | `scar_directions` (Xiao et al. 2026) | normal = eigenvector of the smallest eigenvalue of T = Σ u uᵀ over the unit directions u of all scars with an arrow | mean of the arrows' midpoints |
 | `scar_starts` | least-squares plane of the arrow origins, leaving out the completeness codes in `excludeCompleteness` | mean of the origins used |
 | `curves` | least-squares plane of the curves in `curveIds`, resampled at equal arc length (256 points over all of them) | mean of the resampled points |
-| `region` | least-squares plane of the vertices of the surface regions in `regionIds`, each weighted by a third of the area of its triangles there | the weighted mean |
+| `region` | one least-squares plane of the vertices of all the surface regions in `regionIds` together, each vertex weighted by a third of the area of its triangles there | the weighted mean |
+| `each_region` | a group: for each region of the type `regionType` a plane of its own, fitted as for `region` | the weighted mean of that region |
 
-A flake offers `curves` and `region`, a core the first four, a generic specimen `all_vertices`, `curves` and `region` (a plane made on another type keeps its method).
+A core offers them all, a flake `curves`, `region` and `each_region`, a generic specimen these and `all_vertices` (a plane made on another type keeps its method).
 
 * A plane is invalid with fewer than 3 points, or (`scar_directions`) fewer than 2 non-parallel
   directions.
 * The normal is taken on the side of `upHint`, which points toward the viewer when the plane is
   created; flipping the plane negates it.
+* **A group** is one item, with one label and one `visible`. Its planes follow the regions: one added, deleted or given another type
+  adds or takes away a plane; a region without a place on the mesh is in the group without one. `regionType` is a code or the
+  annotator's own text, null for the other methods. Each normal faces out of the model (the way the region's triangles face on average, each
+  by its area; turned round where the mesh's triangles are wound inward), whatever `upHint` says, and is not flipped. A group is no source of a specimen frame or
+  a symmetry reference.
+
+**`planeReference`** (top level) says which plane the angles in `planes.csv` are taken against: the `id` of a plane that is not a group, `none`, or
+`auto`: the first plane fitted to curves of type `core_edge` alone (`curves`), when there is one. The id of a plane that is gone stands
+for `auto`. The angles are only exported: the app does not show them, and the project file does not hold them.
 
 ## Manual measurement
 
@@ -998,10 +1019,13 @@ configuration, a face code, and `flaking_surface` its flaking surface, e.g. `F1`
 scar's face is no flaking surface, and both empty before the mesh is measured or for a flake;
 `tech_angle_deg`, for a flake with a technological frame: the arrow projected onto the frame's XY plane, +Y
 being 0° and counter-clockwise as seen from the dorsal side positive, in (−180°, 180°]; else empty;
+`start_region` the region of the upper layer the arrow starts in, by its `region_id` in `regions.csv`, which has its type: a core's platform or flaking surface, a
+flake's face; empty for none and on a generic specimen. An arrow that starts on a curve that parts that layer, as on a core's edge, is followed toward its end, at most
+a tenth of its length and 4 mean edge lengths, to the first piece beyond the curve;
 `source`: where an imported arrow came from, `iges:<file name>` (see "Imports"), empty for one drawn in the app):
 
 ```
-specimen_id,scar_id,start_x,start_y,start_z,end_x,end_y,end_z,length,completeness,termination,certainty,note,platform_face,flaking_surface,unit,tech_angle_deg,source
+specimen_id,scar_id,start_x,start_y,start_z,end_x,end_y,end_z,length,completeness,termination,certainty,note,platform_face,flaking_surface,start_region,unit,tech_angle_deg,source
 ```
 
 Flakes (`<specimen>_flakes.csv`, one row per flake, empty where there is no value; see "Flakes"; `frame_source` is
@@ -1073,7 +1097,7 @@ Specimen frame (`<specimen>_frames.csv`, one row; the folder's summary, `frames.
 specimen_id,source,x_axis_x,x_axis_y,x_axis_z,y_axis_x,y_axis_y,y_axis_z,z_axis_x,z_axis_y,z_axis_z,origin_x,origin_y,origin_z
 ```
 
-`source` is `specimen.frame.source`. The axes are unit vectors and the origin a point, all in the model file's coordinates, to nine
+`source` is `specimen.frame.source` (see "Specimen": `normals` for "Automatic", `vertices` for "Whole-model plane", `model` for "Model file axes"). The axes are unit vectors and the origin a point, all in the model file's coordinates, to nine
 decimals. The rows of R are the X, Y and Z axes, and a point p of the model file has the specimen coordinates **R · (p − origin)**
 (+Z toward the viewer, +Y up, +X to the right); back again, p = Rᵀ · q + origin. This is `specimen.frame.matrix`, whose last column is
 −R · origin. Without a frame `source` and all the numbers are empty.
@@ -1112,10 +1136,36 @@ angles with unit `deg`):
 specimen_id,measure_id,type,value,unit,p1_x,p1_y,p1_z,p2_x,p2_y,p2_z,p3_x,p3_y,p3_z
 ```
 
-Fitted planes (`<specimen>_planes.csv`, one row each; numbers empty for an invalid plane):
+Fitted planes (`<specimen>_planes.csv`, one row for each plane, and one for each region of a group; numbers empty for an invalid plane):
 
 ```
-specimen_id,plane_id,method,center_x,center_y,center_z,normal_x,normal_y,normal_z,m00,m01,…,m33
+specimen_id,plane_id,method,region_type,region_id,scar_id,curve_ids,area,rms,center_x,center_y,center_z,normal_x,normal_y,normal_z,m00,m01,…,m33,reference_plane,reference_angle_deg,reference_side
+```
+
+| column | |
+|---|---|
+| `plane_id` | the plane's label; a group's is the same in all its rows |
+| `method` | its code, see "Fitted plane" |
+| `region_type` | of a group (`each_region`): the type of its regions, a code or the annotator's own text; else empty |
+| `region_id` | of a group: the region of the row; of `region`: the labels of all its regions, spaces between |
+| `scar_id` | of a group: the scar the region belongs to; else empty |
+| `curve_ids` | of `curves`: the labels of its curves, spaces between |
+| `area` | the area of the region, or of all the regions of `region`, in the unit²; empty for the other methods. Small remnants of scars can be left out by it |
+| `rms` | the root mean square distance of what the plane was fitted to from the plane, in the unit: near 0 for a flat scar, larger for a hollow or twisted one. The points of regions count by the area each stands for, as in the fit. Empty for `scar_directions`, which has no points |
+| `center_x` … `normal_z` | the plane's centre and unit normal, in the model file's coordinates; a group's normals face out of the model |
+| `m00` … `m33` | the row-major matrix from the model file's coordinates to the plane's own (`derived.planes`) |
+| `reference_plane` | the label of the plane the angle is taken against (`planeReference`) |
+| `reference_angle_deg` | the angle between the reference plane and this one, in degrees. Of a group's planes: the reference's normal is first taken on the side of it that this plane's centre lies on, then its angle with this plane's normal, 0–180°. For the scars of a discoid core and the plane of its edge that is how far each scar is inclined to the plane of intersection; over 90° it overhangs. The normal of a single plane says nothing of in and out: the acute angle, 0–90° |
+| `reference_side` | the side of the reference plane this plane's centre lies on: `positive`, where the reference's normal points, or `negative`; empty when it is nearer than 1e-9 of the model's size (the diagonal of its box), and the angle is then the acute one |
+
+The last three are empty without a reference, with one that is not valid, and in the reference's own row.
+
+The median inclination of the scars on either side of the edge, leaving out remnants under 20 mm² (of models in mm), in R:
+
+```r
+planes <- read.csv("planes.csv")
+scars <- subset(planes, method == "each_region" & region_type == "scar" & area >= 20 & reference_side != "")
+aggregate(reference_angle_deg ~ specimen_id + reference_side, data = scars, FUN = median)
 ```
 
 Surface regions (`<specimen>_regions.csv`, one row each; `type` a code or the annotator's own text; `parent_region`: the upper region a lower one lies in, by its `region_id`, else empty):
@@ -1289,7 +1339,7 @@ Folders. When a folder is open, the app keeps its own files in `LithicAnalyst/` 
   folder belongs to a model by `mesh.sha256` (other observers). When the folder holds the same model
   more than once (files with the same bytes), a summary export gives each project file to one of them: the
   one it is kept for by its path, else one named as its `mesh.fileName`, else the first in path order.
-* `default-frame.json`: `{ "source": "normals" }`, `"model"` or `"none"` (as without the file). It is given when a core or a generic
+* `default-frame.json`: `{ "source": "normals" }`, `"vertices"`, `"model"` or `"none"` (as without the file). It is given when a core or a generic
   specimen is opened that has no frame and was never given one, and noted in its project (`specimen.defaultFrameApplied`). Flakes,
   specimens with a frame and models never opened are left as they are.
 * Specimen IDs of models without a project: the file name without its extension; where two
@@ -1300,7 +1350,7 @@ Folders. When a folder is open, the app keeps its own files in `LithicAnalyst/` 
   exports, and "Download all project files" (`LithicAnalyst/projects/…`).
 * `manifest.json`: `app` (`name`, `version`, `author`: the authors, joined with commas, `license`, `repository`, `citation`: how to cite
   this version, APA style), `createdAt`, `scope` (`specimen` or `folder`), `folder`, `kind`
-  (`tables` or `figures`), `options` (figures: `format` and `figure`, the figure settings: `views`, `lightElevation`, `overlays` — `arrows`, `curves`, `planes`, `regions`, `landmarks`, `scaleBar`, `sections` (where the sections cut the model, marked on the views), `legend` (what the colours drawn stand for; `false` by default) —, `scale`, `dpi` and `background`: `white` or `transparent`), `parameters` (`flake`, `symmetry`, `edgeAngle`, `measuredLine`, `retouchIndex`, `workingEdge`, `sampling`, `normalFrame`: the named parameters of the flake measurements, the symmetry references, the edge angles, the line measured, the retouch indices, the working edges, the settings of the measurements, with the `settings` themselves (see "Settings of the measurements"), and the frame by the surface normals; `defaultFrame`: the folder's default frame, `none`, `normals` or `model`; `gm`: the configuration; `gmTemplate`, `tps`: the laying's and the spline's; from 34d `flake` has `MIN_AXIS_EDGES`, `MIN_STRIP_TRIANGLES` and `BSA_REF_TRIM`, `edgeAngle` `LINE_REACH_EDGES` and `SLAB_MIN_EDGES`, `retouchIndex` `SLIVER_EDGES`), an export of the compare mode `options.agreement` (`distanceLimit`: the distance limit of the pairing, coordinate units, as it was set; `curveSamples` 128 and `curveMatchSamples` 32: how the curves were resampled), `gm` (`surfaceMethod`, `configVersion`, `template`: the template's model, `seed`), `gmSkipped` (`file`, `id`, `missing`: specimens left out of the coordinates of a summary), `gmIncomplete` (the same: those in it with `NA` where they lack), `specimens` (`id`, `file` = model path, `sha256`, `project`
+  (`tables` or `figures`), `options` (figures: `format` and `figure`, the figure settings: `views`, `lightElevation`, `overlays` — `arrows`, `curves`, `planes`, `regions`, `landmarks`, `scaleBar`, `sections` (where the sections cut the model, marked on the views), `legend` (what the colours drawn stand for; `false` by default) —, `scale`, `dpi` and `background`: `white` or `transparent`), `parameters` (`flake`, `symmetry`, `edgeAngle`, `measuredLine`, `retouchIndex`, `workingEdge`, `sampling`, `normalFrame`: the named parameters of the flake measurements, the symmetry references, the edge angles, the line measured, the retouch indices, the working edges, the settings of the measurements, with the `settings` themselves (see "Settings of the measurements"), and the frame by the surface normals; `defaultFrame`: the folder's default frame, `none`, `normals`, `vertices` or `model`; `gm`: the configuration; `gmTemplate`, `tps`: the laying's and the spline's; from 34d `flake` has `MIN_AXIS_EDGES`, `MIN_STRIP_TRIANGLES` and `BSA_REF_TRIM`, `edgeAngle` `LINE_REACH_EDGES` and `SLAB_MIN_EDGES`, `retouchIndex` `SLIVER_EDGES`), an export of the compare mode `options.agreement` (`distanceLimit`: the distance limit of the pairing, coordinate units, as it was set; `curveSamples` 128 and `curveMatchSamples` 32: how the curves were resampled), `gm` (`surfaceMethod`, `configVersion`, `template`: the template's model, `seed`), `gmSkipped` (`file`, `id`, `missing`: specimens left out of the coordinates of a summary), `gmIncomplete` (the same: those in it with `NA` where they lack), `specimens` (`id`, `file` = model path, `sha256`, `project`
   = the project file used, `annotator`, `size_s` = its S in the coordinate unit, null without one, `surface_slab_mm` = the surface average's slab on its mesh, null without edge angles; a summary export lists each project file of a model, as its rows), `duplicateNames`, `failures` (`file`, `reason`) and
   `files` (the files of the export). `failures.csv`: `file,reason`.
 
@@ -1325,7 +1375,8 @@ reading the model when every one of them was written by the same version of the 
 either way. A project file marked `unfinished` (see "Derived results") is never used so: everything a table takes from the model is measured
 anew by its annotations: the measurements, the regions and their areas, the fitted planes, symmetry, the configuration, a flake's
 measures and angles, the edge angles, the retouch layers and indices, the working edges and the points of geometric morphometrics.
-What cannot be measured is left empty and listed in `failures`. **What goes by the settings of the measurements** is always by the folder's as they are now (a folder without its file: each project's own): the angles, the BSA, the VI and
+What cannot be measured is left empty and listed in `failures`. So is what a file written before these did not store: with a plane of `region` and no `rms`, or arrows and
+regions of the upper layer and no `startRegions`, the regions are found again on the model with what goes by them. **What goes by the settings of the measurements** is always by the folder's as they are now (a folder without its file: each project's own): the angles, the BSA, the VI and
 IPA, the reduction with its stations, and the columns of `working_edges.csv` that come from it. What a project file stored of them with other settings, or without saying
 which, is measured again on the model, as is every sweep, and the reduction of a flake that has retouch regions but no retouched station stored; where that fails the specimen is listed in `failures` and keeps its other values, and those are empty.
 

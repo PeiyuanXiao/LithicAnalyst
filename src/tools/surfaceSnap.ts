@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { HitPointInfo, MeshBVH } from 'three-mesh-bvh';
 import type { Adjacency } from '../compute/curvature';
 import type { CurvatureService } from '../compute/curvatureService';
+import { followCurves, followedPoints, type CurveRails, type FollowSurface } from '../compute/curveFollow';
 import { featureCost, featureStrength, PathSearch, pathMobility, relaxPath, snapToFeature, snapToFeaturePoint, type SnapMode, type SurfaceProjector } from '../compute/surfacePath';
 import type { Vec3 } from '../core/types';
 import type { LoadedMesh } from '../io/loadMesh';
@@ -179,10 +180,11 @@ export class SurfaceSnap {
    * A traced vertex chain pulled taut along the surface (relaxPath): the
    * zig-zag along mesh edges goes, points on the ridge or valley that `mode`
    * traced stay on it, and the two ends stay where they are. Original coordinates.
+   * `ends`: other places for the two ends (on a curve the line comes from or goes to), null: their vertices'.
    */
-  refine(chain: ArrayLike<number>, mode: SnapMode, iterations?: number): Vec3[] {
+  refine(chain: ArrayLike<number>, mode: SnapMode, iterations?: number, ends: readonly [Vec3 | null, Vec3 | null] = [null, null]): Vec3[] {
     const n = chain.length;
-    if (n < 3) return this.points(chain);
+    if (n < 3) return this.withEnds(this.points(chain), ends);
     const pts = new Float64Array(3 * n);
     const nor = new Float64Array(3 * n);
     const sign = this.loaded.orientationSign;
@@ -193,13 +195,43 @@ export class SurfaceSnap {
         pts[3 * i + k] = this.pos[3 * v + k];
         nor[3 * i + k] = sign * this.nor[3 * v + k];
       }
+      const end = i === 0 ? ends[0] : i === n - 1 ? ends[1] : null;
+      if (end) for (let k = 0; k < 3; k++) pts[3 * i + k] = end[k] - this.offset[k];
       if (i > 0) step = Math.max(step, Math.hypot(pts[3 * i] - pts[3 * i - 3], pts[3 * i + 1] - pts[3 * i - 2], pts[3 * i + 2] - pts[3 * i - 1]));
     }
     const strength = mode === 'off' ? null : (this.fields.get(mode)?.strength ?? null);
     relaxPath(pts, nor, pathMobility(chain, strength), this.projector(2 * step), iterations);
     const out: Vec3[] = new Array(n);
     for (let i = 0; i < n; i++) out[i] = [r6(pts[3 * i] + this.offset[0]), r6(pts[3 * i + 1] + this.offset[1]), r6(pts[3 * i + 2] + this.offset[2])];
-    return out;
+    return this.withEnds(out, ends);
+  }
+
+  private withEnds(points: Vec3[], [first, last]: readonly [Vec3 | null, Vec3 | null]): Vec3[] {
+    if (first) points[0] = [...first];
+    if (last) points[points.length - 1] = [...last];
+    return points;
+  }
+
+  /** The mesh as following a curve needs it. */
+  private readonly surface: FollowSurface = {
+    point: (v) => this.point(v),
+    vertexOf: (p) => this.nearestVertex(p),
+    way: (from, to) => {
+      const s = this.search(4);
+      s?.start(from, null);
+      return s?.reach(to) ? s.path(to) : null;
+    },
+  };
+
+  /**
+   * The line a traced chain stands for: along the curves there already are where it runs along them (`rails`; null: they are not
+   * followed), none of the curve `leave`; its own way elsewhere, as traced while it follows the cursor, else pulled taut. Its ends
+   * are the chain's. Original coordinates.
+   */
+  line(chain: ArrayLike<number>, mode: SnapMode, taut: boolean, rails: CurveRails | null, leave: string | null = null): Vec3[] {
+    const parts = rails && followCurves(chain, rails, this.surface, leave);
+    if (!parts) return taut ? this.refine(chain, mode) : this.points(chain);
+    return followedPoints(parts, rails, this.surface, (own, from, to) => (taut ? this.refine(own, mode, undefined, [from, to]) : this.withEnds(this.points(own), [from, to])));
   }
 
   /**

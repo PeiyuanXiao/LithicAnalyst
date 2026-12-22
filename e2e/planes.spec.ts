@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { BOX, boxPly, boxPoint, type Vec3 } from './fixtures/meshes';
-import { counts, curveClick, download, dragArrow, expect, exportAvailable, exportFile, loadMesh, nextFrames, openApp, openSection, parseCsv, state, test, toScreen } from './helpers';
+import { addPlane, counts, curveClick, download, dragArrow, expect, exportAvailable, exportFile, loadMesh, nextFrames, openApp, openSection, parseCsv, planeChoicesShown, state, test, toScreen } from './helpers';
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const planes = (page: Page) => page.evaluate(() => window.lithicanalyst.planes());
@@ -11,7 +11,7 @@ async function viewFromTop(page: Page): Promise<void> {
   await nextFrames(page);
 }
 
-test('fits planes by all four methods, follows their inputs, and exports them', async ({ page }) => {
+test('fits single planes by every method, follows their inputs, and exports them', async ({ page }) => {
   await openApp(page);
   await loadMesh(page, boxPly());
   await viewFromTop(page);
@@ -36,23 +36,29 @@ test('fits planes by all four methods, follows their inputs, and exports them', 
   expect(await exportAvailable(page, 'planes')).toBe(false);
 
   // P1: all vertices — the box's mid-plane across its thickness, its normal toward the viewer
-  await page.locator('#plane-add').click();
+  expect(await planeChoicesShown(page)).toEqual(['Whole model', 'Choose curves…', 'Scar directions', 'Scar origins']);
+  await addPlane(page, 'all-vertices');
   await expect(page.locator('#plane-list .plane-row')).toHaveCount(1);
-  await expect(page.locator('#plane-method')).toHaveValue('all_vertices');
+  await expect(page.locator('#plane-list .plane-row .arrow-meta')).toHaveText('Whole model');
   // it needs the vertices' axes, from the pass that measures the model after it opens
   await expect.poll(async () => (await plane(page, 'P1')).valid).toBe(true);
-  let p1 = await plane(page, 'P1');
-  expect(dot(p1.normal!, [0, 0, 1])).toBeCloseTo(1, 6);
-  p1.center!.forEach((x, k) => expect(x).toBeCloseTo(BOX.center[k], 3));
+  const whole = await plane(page, 'P1');
+  expect(dot(whole.normal!, [0, 0, 1])).toBeCloseTo(1, 6);
+  whole.center!.forEach((x, k) => expect(x).toBeCloseTo(BOX.center[k], 3));
   // the frame: +X along the length of the box, +Y = Z × X
-  expect(p1.matrix!.slice(0, 3).map((x) => +x.toFixed(6) + 0)).toEqual([1, 0, 0]);
-  expect(p1.matrix!.slice(4, 7).map((x) => +x.toFixed(6) + 0)).toEqual([0, 1, 0]);
-  await expect.poll(() => page.evaluate((id) => window.lithicanalyst.planeSectionCount(id), p1.id)).toBe(1);
+  expect(whole.matrix!.slice(0, 3).map((x) => +x.toFixed(6) + 0)).toEqual([1, 0, 0]);
+  expect(whole.matrix!.slice(4, 7).map((x) => +x.toFixed(6) + 0)).toEqual([0, 1, 0]);
+  await expect.poll(() => page.evaluate((id) => window.lithicanalyst.planeSectionCount(id), whole.id)).toBe(1);
+  // nothing goes by it, and one plane has no angle reference to choose
+  await expect(page.locator('#plane-inputs')).toHaveCount(0);
+  await expect(page.locator('#plane-reference-box')).toBeHidden();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.locator('#plane-list .plane-row')).toHaveCount(0);
 
-  // P1 → scar origins; leave out "both ends missing"
-  await page.locator('#plane-method').selectOption('scar_starts');
-  await expect.poll(async () => (await plane(page, 'P1')).inputCount).toBe(4);
-  p1 = await plane(page, 'P1');
+  // scar origins instead; leave out "both ends missing"
+  await addPlane(page, 'scar-starts');
+  await expect.poll(async () => (await plane(page, 'P1'))?.inputCount).toBe(4);
+  const p1 = await plane(page, 'P1');
   expect(p1).toMatchObject({ method: 'scar_starts', valid: true, inputCount: 4 });
   expect(p1.center![2]).toBeCloseTo(BOX.center[2] + 5, 3);
   // every completeness code is offered, the new one checked like the others
@@ -67,8 +73,7 @@ test('fits planes by all four methods, follows their inputs, and exports them', 
   await expect.poll(async () => (await plane(page, 'P1')).normal![2]).toBeCloseTo(1, 6);
 
   // P2: curves — invalid until a curve is chosen
-  await page.locator('#plane-add').click();
-  await page.locator('#plane-method').selectOption('curves');
+  await addPlane(page, 'curves');
   await expect(page.locator('#plane-list .plane-row', { hasText: 'P2' })).toContainText('Invalid');
   const curveId = (await state(page)).curves[0].id;
   await page.locator(`#plane-curve-${curveId}`).check();
@@ -78,8 +83,7 @@ test('fits planes by all four methods, follows their inputs, and exports them', 
   expect(p2.center![2]).toBeCloseTo(BOX.center[2] + 5, 2);
 
   // P3: scar directions
-  await page.locator('#plane-add').click();
-  await page.locator('#plane-method').selectOption('scar_directions');
+  await addPlane(page, 'scar-directions');
   await expect.poll(async () => (await plane(page, 'P3')).valid).toBe(true);
   const p3 = await plane(page, 'P3');
   expect(p3.normal![2]).toBeCloseTo(1, 4);

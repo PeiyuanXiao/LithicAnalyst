@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { frameAxes } from '../src/core/frame';
 import { boxPly, coarseBiconePly, HALF_CONE, halfConePly, T4, t4Ply, twoAnglePly, type MeshFile, type Vec3 } from './fixtures/meshes';
-import { addDistances, exportFile, expect, fileMenu, folderPaths, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, settled, state, test } from './helpers';
+import { addDistances, exported, exportFile, exportFolder, expect, fileMenu, folderPaths, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, settled, state, test } from './helpers';
 
 const frame = async (page: Page) => (await state(page)).specimen.frame;
 const meshName = (page: Page) => page.evaluate(() => window.lithicanalyst.state().mesh?.fileName ?? null);
@@ -33,16 +33,6 @@ async function openProject(page: Page, ply: MeshFile, project: Buffer): Promise<
   await fileMenu(page, '#btn-open-project');
   await (await chooser).setFiles({ name: 'p.lithicanalyst.json', mimeType: 'application/json', buffer: project });
   await expect.poll(async () => (await state(page)).curves.length).toBe(1);
-}
-
-const exported = async (page: Page, name: string) => (await folderPaths(page)).filter((p) => p.startsWith('LithicAnalyst/exports/') && p.endsWith(`/${name}`)).at(-1) ?? null;
-
-async function exportFolder(page: Page): Promise<(name: string) => Promise<string>> {
-  await page.locator('#btn-export').click();
-  await page.locator('#export-scope-folder').click();
-  await page.locator('.modal [data-choice="export"]').click();
-  await expect.poll(() => exported(page, 'manifest.json'), { timeout: 60_000 }).not.toBeNull();
-  return async (name) => (await folderText(page, (await exported(page, name))!))!;
 }
 
 test('automatic: the curved face toward the viewer, the point up; its file takes a point there and back', async ({ page }) => {
@@ -203,6 +193,32 @@ test('a folder’s default frame: for a core opened without one, once; a frame a
   expect(JSON.parse(await text('manifest.json')).parameters).toMatchObject({ normalFrame: { AREA_TIE: 1e-3, CENTROID_TIE: 1e-3 }, defaultFrame: 'model' });
 });
 
+test('the whole-model plane as the folder’s default frame: that of all the vertices, the side of more surface toward the viewer; named in the card and in frames.csv', async ({ page }) => {
+  await mockFolder(page, 'dig', { 'a-box.ply': boxPly().buffer, 'b-cone.ply': halfConePly().buffer });
+  await openApp(page, 'core');
+  await openMockFolder(page);
+  await expect.poll(() => meshName(page)).toBe('a-box.ply');
+  const choice = page.locator('#workspace-default-frame');
+  await expect(choice.locator('option')).toHaveText(['None', 'Automatic', 'Whole-model plane', 'Model file axes']);
+  await choice.selectOption('vertices');
+  await expect.poll(async () => JSON.parse((await folderText(page, FOLDER_FILE)) ?? '{}')).toEqual({ source: 'vertices' });
+  await page.locator('.ws-row[data-index="1"]').click();
+  await expect.poll(() => meshName(page)).toBe('b-cone.ply');
+  await expect.poll(async () => (await frame(page))?.source).toBe('vertices');
+  // half a cone: its curved side, and along the plane the way its vertices lie furthest apart
+  const f = frameAxes((await frame(page))!.matrix);
+  expect(dot(f.z, HALF_CONE.curved)).toBeGreaterThan(0.99);
+  expect(Math.abs(dot(f.x, HALF_CONE.tip))).toBeGreaterThan(0.99);
+  await page.locator('#app-mode-present').click();
+  await openSection(page, 'orientation');
+  await expect(page.locator('#frame-status')).toHaveText('Whole-model plane');
+  await page.locator('#app-mode-annotate').click();
+  await settled(page);
+  const text = await exportFolder(page);
+  expect(parseCsv(await text('frames.csv')).map((r) => [r.specimen_id, r.source])).toEqual([['a-box', ''], ['b-cone', 'vertices']]);
+  expect(JSON.parse(await text('manifest.json')).parameters).toMatchObject({ defaultFrame: 'vertices' });
+});
+
 test('a core’s edge angles: the same rows in its own export and in the folder’s summary', async ({ page }) => {
   const ply = { ...twoAnglePly(), name: 'two.ply' };
   await mockFolder(page, 'dig', { 'two.ply': ply.buffer, 'LithicAnalyst/projects/two.ply.lithicanalyst.json': projectOf(ply, 'core', null, 240) });
@@ -227,11 +243,7 @@ test('a core’s edge angles: the same rows in its own export and in the folder�
   await expect.poll(() => exported(page, 'two_edge_angles.csv')).not.toBeNull();
   expect(parseCsv((await folderText(page, (await exported(page, 'two_edge_angles.csv'))!))!)).toEqual(one);
 
-  await page.locator('#btn-export').click();
-  await page.locator('#export-scope-folder').click();
-  await page.locator('.modal [data-choice="export"]').click();
-  await expect.poll(() => exported(page, 'edge_angles.csv'), { timeout: 60_000 }).not.toBeNull();
-  const all = parseCsv((await folderText(page, (await exported(page, 'edge_angles.csv'))!))!);
+  const all = parseCsv(await (await exportFolder(page))('edge_angles.csv'));
   expect(all.map(({ annotator: _, ...r }) => r)).toEqual(one);
   expect((await folderPaths(page)).filter((p) => /edge_angle_means|edge_sharp|_sweep/.test(p))).toEqual([]);
 });

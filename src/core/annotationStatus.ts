@@ -4,8 +4,8 @@ import { gmInUse } from '../compute/gmTemplate';
 import { platformEndsOf } from '../compute/measuredLine';
 import { hasVector, type ProjectState } from './types';
 
-/** What a specimen may still lack; `retouch` and `gm` are optional (not every flake is retouched; the points have a count of their own). */
-export type StatusKey = 'unit' | 'axis' | 'edge' | 'platform_outline' | 'faces' | 'retouch' | 'scar_arrows' | 'core_edge' | 'gm';
+/** What a specimen may still lack; `retouch`, `scar_regions` and `gm` are optional (not every flake is retouched, nor every core's scars marked as regions; the points have a count of their own). */
+export type StatusKey = 'unit' | 'axis' | 'edge' | 'platform_outline' | 'faces' | 'retouch' | 'scar_arrows' | 'core_edge' | 'scar_regions' | 'gm';
 
 export interface StatusItem {
   key: StatusKey;
@@ -31,6 +31,9 @@ type StatusInput = Pick<ProjectState, 'specimen' | 'flake' | 'curves' | 'landmar
 
 /** How a specimen's points stand, as far as they are known. */
 type GmFound = { complete: boolean; flagged?: readonly number[] } | null;
+
+/** How many pieces of surface have no region and are no strips, as far as they are known. */
+type BlankFound = number | null;
 
 /** A region as found on the mesh (`area`: null when it found no piece of surface). */
 type RegionFound = { type: string; area: number | null };
@@ -67,8 +70,9 @@ const isDone = (key: StatusKey, st: StatusInput, found: readonly RegionFound[] |
       return st.scars.some(hasVector);
     case 'core_edge':
       return curveOfType('core_edge');
+    case 'scar_regions':
     case 'gm':
-      // (said by the caller, who knows the points)
+      // (said by the caller, who knows the pieces and the points)
       return false;
   }
 };
@@ -76,14 +80,17 @@ const isDone = (key: StatusKey, st: StatusInput, found: readonly RegionFound[] |
 /**
  * Which of what a specimen of its type is annotated with it has so far; from the project and the regions found on the mesh, which
  * a project file stores, so a folder's list needs no model. `found` null: not known (a file from before they were stored), the regions go by being there.
+ * `blank`: of the open model, for its scar regions (null: they are not said).
  */
-export function annotationStatus(st: StatusInput, found: readonly RegionFound[] | null = null, gm: GmFound = null): AnnotationStatus {
+export function annotationStatus(st: StatusInput, found: readonly RegionFound[] | null = null, gm: GmFound = null, blank: BlankFound = null): AnnotationStatus {
   const items = STATUS_ITEMS[st.specimen.type].map((key): StatusItem => {
     const done = isDone(key, st, found);
     const there = st.regions.some((r) => r.type === 'dorsal') && st.regions.some((r) => r.type === 'ventral');
     const notMeeting = key === 'edge' && !done && st.curves.some((c) => c.attributes.type === 'edge');
     return { key, done, optional: OPTIONAL.includes(key), ...(key === 'faces' && !done && there ? { notApart: true as const } : {}), ...(notMeeting ? { notMeeting: true as const } : {}) };
   });
+  // once a core has a scar region: whether every piece of its surface has one
+  if (blank !== null && st.specimen.type === 'core' && st.regions.some((r) => r.type === 'scar')) items.push({ key: 'scar_regions', done: blank === 0, optional: true });
   // only when the points have been asked for
   if (st.gm && gmInUse(st.gm, st.specimen.type)) {
     const flagged = gm?.flagged?.length ?? 0;

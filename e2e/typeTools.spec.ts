@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { boxPly, boxPoint, fineBoxPly, T4, twoAnglePly, type Vec3 } from './fixtures/meshes';
-import { addDistances, displayPanel, expect, exportFile, fileMenu, loadMesh, openApp, openSection, parseCsv, specimenPanel, state, test, viewFromTop } from './helpers';
+import { addDistances, addPlane, displayPanel, expect, exportFile, fileMenu, loadMesh, openApp, openSection, parseCsv, specimenPanel, state, test, viewFromTop } from './helpers';
 
 const offered = async (page: Page): Promise<string[]> => {
   await page.locator('#btn-export').click();
@@ -163,7 +163,7 @@ test('a generic specimen: edge angles of the curves ticked, no working edges; se
   expect(keys).toContain('edge-angles');
   for (const key of ['retouch-angles', 'flakes', 'flake-angles', 'working-edges']) expect(keys).not.toContain(key);
   await expect(page.locator('#sec-planes')).toBeVisible();
-  await page.locator('#plane-add').click();
+  await addPlane(page, 'all-vertices');
   await expect.poll(async () => (await state(page)).planes.length).toBe(1);
   await expect(page.locator('#sec-symmetry')).toBeVisible();
   await page.locator('#app-mode-present').click();

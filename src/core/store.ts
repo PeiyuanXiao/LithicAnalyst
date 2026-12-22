@@ -1,6 +1,6 @@
 import { CommandHistory } from './commands';
 import { nowIso } from './ids';
-import { defaultGmConfig, defaultSampling, type GmConfig, type ImportRecord, type ConfigCorrections, type Curve, type FlakeData, type Landmark, type Measurement, type MeshInfo, type Plane, type ProjectState, type Region, type Relation, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenInfo, type Sampling, type SymmetryRef, type WorkingEdge } from './types';
+import { defaultGmConfig, defaultSampling, type GmConfig, type ImportRecord, type ConfigCorrections, type Curve, type FlakeData, type Landmark, type Measurement, type MeshInfo, type Plane, type PlaneReference, type ProjectState, type Region, type Relation, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenInfo, type Sampling, type SymmetryRef, type WorkingEdge } from './types';
 import { distance } from './vec';
 
 export type ChangeKind = 'imports' | 'gm' | 'sampling' | 'flake' | 'scars' | 'curves' | 'workingEdges' | 'measurements' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'symmetry' | 'configuration' | 'specimen' | 'reset';
@@ -20,6 +20,7 @@ export function emptyProject(): ProjectState {
     workingEdges: [],
     measurements: [],
     planes: [],
+    planeReference: 'auto',
     sections: [],
     regions: [],
     relations: [],
@@ -236,6 +237,10 @@ export class ProjectStore {
 
   _setNextPlaneNumber(n: number): void {
     this._state.nextPlaneNumber = n;
+  }
+
+  _setPlaneReference(r: PlaneReference): void {
+    this._state.planeReference = r;
   }
 
   _insertSection(s: Section, index?: number): void {

@@ -2,8 +2,9 @@ import type { FlakeEmptyReason, FlakeMeasure } from '../compute/flake';
 import type { GmResult } from '../compute/gm';
 import type { RetouchAngleResult } from '../compute/retouchAngle';
 import type { SnapMode } from '../compute/surfacePath';
-import type { PlaneResult } from '../compute/planes';
+import type { PlaneChoice, PlaneResult } from '../compute/planes';
 import type { FigureLayout, FigureSettings } from '../render/figure';
+import type { FillReason } from '../compute/fillRegions';
 import type { RegionResult, RegionTotals } from '../compute/regions';
 import type { AutoMeasurements } from '../core/derived';
 import type { ProjectStore } from '../core/store';
@@ -133,7 +134,8 @@ export interface AppApi {
   measuringBusy(): boolean;
   formatMeasurement(m: Measurement): string;
   planeResults(): PlaneResult[];
-  addPlane(): void;
+  /** A new plane, or a group of them, of what the menu offered. */
+  addPlane(choice: PlaneChoice): void;
   viewAlongPlane(id: string): void;
   /**
    * Specimen frame: front view from the current view or a plane's normal, the model file's axes, or by the surface normals;
@@ -163,6 +165,20 @@ export interface AppApi {
   /** Surface regions as found on the mesh (null before it is partitioned). */
   regionInfo(): { results: RegionResult[]; totals: RegionTotals } | null;
   setRegionType(id: string, type: string): void;
+  /**
+   * The pieces of surface without a region: how many can be filled at once, are left to the user, are strips; and of those left the
+   * current one (`at`, from 1), why it is left, the labels of the arrows in it, whether it is being looked at (highlighted, the number
+   * keys its own). Null: not known yet.
+   */
+  fillInfo(): { fill: number; pending: number; strips: number; current: { at: number; piece: number; reason: FillReason; arrows: string[]; active: boolean } | null } | null;
+  /** Fill those that can be, in one undo step. */
+  fillRegions(): Promise<void>;
+  /** Show on the model what would be filled, and what is left to the user. */
+  previewFill(on: boolean): void;
+  /** Turn the view to the current one of those left to the user, or to the one `step` further. */
+  showPending(step?: number): void;
+  /** Give the one being looked at a region of this type, and go on to the next. */
+  setPendingType(type: string): Promise<void>;
   /** Whether a region has triangles to export (its seed on the mesh). */
   regionHasFaces(id: string): boolean;
   /** Whether a back ridge parts a back from the dorsal face (null: not known yet, or no back follows it). */

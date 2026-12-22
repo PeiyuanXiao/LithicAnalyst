@@ -163,6 +163,10 @@ export const isBoundaryCurve = (type: AttributeValue | undefined, specimen: Spec
 export const backRidges = <T extends { attributes: Readonly<Record<string, AttributeValue>>; retouchSide?: string }>(st: { specimen: { type: SpecimenType } }, curves: readonly T[]): T[] =>
   st.specimen.type === 'flake' ? curves.filter((c) => c.attributes.type === BACK_RIDGE && c.retouchSide !== 'off') : [];
 
+/** The regions that count on a project's type of specimen: those that follow a flake's annotations belong to the flake, and on another type stay in the file unseen. */
+export const regionsInUse = <T extends { auto?: boolean }>(st: { specimen: { type: SpecimenType }; regions: readonly T[] }): readonly T[] =>
+  st.specimen.type === 'flake' ? st.regions : st.regions.filter((r) => !r.auto);
+
 /** The number key of the i-th choice (from 0): 1 to 9, then 0 for the tenth; none after that. */
 export const optionKey = (i: number): string | undefined => (i < 9 ? String(i + 1) : i === 9 ? '0' : undefined);
 

@@ -5,7 +5,7 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import type { Polyline } from '../compute/meshGeometry';
-import { planeShape, roundedRectOutline, type PlaneShape, type PlaneShapeInput } from '../compute/planeShape';
+import { PLANE_SHAPE, planeShape, roundedRectOutline, type PlaneShape, type PlaneShapeInput } from '../compute/planeShape';
 import type { PlaneResult } from '../compute/planes';
 import type { Plane, Vec3 } from '../core/types';
 import { CurveVisual } from './curveLayer';
@@ -25,13 +25,14 @@ export function planeColor(label: string): string {
   return PLANE_COLORS[(Math.max(1, n) - 1) % PLANE_COLORS.length];
 }
 
-/** How a plane is drawn: not selected, selected, and in the present mode (a figure: no selection). */
-export type PlaneLook = 'idle' | 'selected' | 'figure';
+/** How a plane is drawn: not selected, selected, of a group that is selected (each stays in the background: no grid, no normal), and in the present mode (a figure: no selection). */
+export type PlaneLook = 'idle' | 'selected' | 'group' | 'figure';
 
 /** The opacities of the fill, the outline, the grid and the normal in each look (0: not drawn). */
 export const PLANE_LOOKS: Record<PlaneLook, { fill: number; edge: number; grid: number; normal: number }> = {
   idle: { fill: 0.06, edge: 0.5, grid: 0, normal: 0 },
   selected: { fill: 0.12, edge: 0.95, grid: 0.28, normal: 1 },
+  group: { fill: 0.06, edge: 0.95, grid: 0, normal: 0 },
   figure: { fill: 0.1, edge: 0.9, grid: 0.25, normal: 0 },
 };
 
@@ -132,7 +133,7 @@ export class PlaneVisual {
    * (the section arriving changes it at once, without a fade).
    */
   setShape(input: PlaneShapeInput, origin: Vec3): void {
-    const key = JSON.stringify([input.point, input.normal, input.box, input.frameX, origin]);
+    const key = JSON.stringify([input.point, input.normal, input.box, input.frameX, input.margin, origin]);
     if (key === this.shapeKey && input.lines === this.shapeLines) return;
     this.shapeKey = key;
     this.shapeLines = input.lines;
@@ -259,11 +260,22 @@ export class PlaneVisual {
   }
 }
 
-/** Draws fitted planes (measure and present modes). */
+/** The key of a group's plane among the drawings: its group and its region. */
+const inGroup = (planeId: string, regionId: string): string => `${planeId}|${regionId}`;
+
+/**
+ * Draws fitted planes (measure and present modes), and in the measure mode the planes of a group, each no larger than its region; of those
+ * the one of the region pointed at or selected stands out.
+ */
 export class PlaneLayer {
   readonly group = new THREE.Group();
   private visuals = new Map<string, PlaneVisual>();
+  /** The groups' planes, by `inGroup`. */
+  private regional = new Map<string, PlaneVisual>();
+  /** The outlines as they were last drawn, as `PlaneVisual.setShape` takes them (it tells a new shape by the list itself). */
+  private outlines = new WeakMap<Vec3[], Array<{ points: Vec3[]; closed: boolean }>>();
   private origin: Vec3 = [0, 0, 0];
+  private pointed: string | null = null;
 
   constructor(private readonly viewer: Viewer) {
     this.group.name = 'planes';
@@ -313,26 +325,77 @@ export class PlaneLayer {
       v.setLook(present ? 'figure' : isSel ? 'selected' : 'idle', !fresh && shown);
       v.setSections(lines, color, isSel && !present, this.origin);
     }
-    for (const [id, v] of this.visuals) {
-      if (!seen.has(id)) {
-        v.dispose();
-        this.group.remove(v.root);
-        this.visuals.delete(id);
-      }
-    }
+    this.drop(this.visuals, seen);
     this.viewer.requestRender();
   }
 
-  /** What a plane's drawing shows now (tests); null when it is not drawn. */
-  info(id: string): PlaneStyleInfo | null {
-    return this.group.visible ? (this.visuals.get(id)?.info() ?? null) : null;
+  /**
+   * The groups' planes: `outline` gives the outline of a region in its plane (null until it is known), `selected` the group or the region
+   * selected. After `sync`, with the same results.
+   */
+  syncGroups(planes: readonly Plane[], results: readonly PlaneResult[], selected: string | null, shown: boolean, outline: (planeId: string, regionId: string) => Vec3[] | null, frameX: Vec3 | null): void {
+    const seen = new Set<string>();
+    if (shown)
+      for (const r of results) {
+        if (!r.regions || !planes.find((p) => p.id === r.id)?.visible) continue;
+        for (const f of r.regions) {
+          const points = f.valid ? outline(r.id, f.regionId) : null;
+          if (!points?.length) continue;
+          const key = inGroup(r.id, f.regionId);
+          seen.add(key);
+          let v = this.regional.get(key);
+          const fresh = !v;
+          if (!v) {
+            v = new PlaneVisual(this.viewer);
+            this.regional.set(key, v);
+            this.group.add(v.root);
+          }
+          let lines = this.outlines.get(points);
+          if (!lines) this.outlines.set(points, (lines = [{ points, closed: true }]));
+          v.setShape({ point: f.center!, normal: f.normal!, lines, box: null, frameX, margin: PLANE_SHAPE.REGION_MARGIN }, this.origin);
+          v.setColor(planeColor(r.label));
+          v.setLook(this.lookOf(r.id, f.regionId, selected), !fresh);
+        }
+      }
+    this.drop(this.regional, seen);
+    this.selected = selected;
+    this.viewer.requestRender();
+  }
+
+  /** The group or region selected at the last `syncGroups`. */
+  private selected: string | null = null;
+
+  private lookOf(planeId: string, regionId: string, selected: string | null): PlaneLook {
+    return regionId === (this.pointed ?? selected) ? 'selected' : planeId === selected ? 'group' : 'idle';
+  }
+
+  /** The region under the cursor: its planes stand out (null: none is). */
+  point(regionId: string | null): void {
+    if (regionId === this.pointed) return;
+    this.pointed = regionId;
+    for (const [key, v] of this.regional) {
+      const [plane, region] = key.split('|');
+      v.setLook(this.lookOf(plane, region, this.selected), true);
+    }
+  }
+
+  private drop(visuals: Map<string, PlaneVisual>, keep: ReadonlySet<string>): void {
+    for (const [id, v] of visuals) {
+      if (keep.has(id)) continue;
+      v.dispose();
+      this.group.remove(v.root);
+      visuals.delete(id);
+    }
+  }
+
+  /** What a plane's drawing shows now (tests); null when it is not drawn. `regionId`: the plane of that region in a group. */
+  info(id: string, regionId?: string): PlaneStyleInfo | null {
+    return this.group.visible ? ((regionId === undefined ? this.visuals.get(id) : this.regional.get(inGroup(id, regionId)))?.info() ?? null) : null;
   }
 
   clearAll(): void {
-    for (const v of this.visuals.values()) {
-      v.dispose();
-      this.group.remove(v.root);
-    }
-    this.visuals.clear();
+    this.pointed = null;
+    this.drop(this.visuals, new Set());
+    this.drop(this.regional, new Set());
   }
 }

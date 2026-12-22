@@ -1,5 +1,7 @@
 import type { Vec3 } from '../core/types';
 import { symmetricEigen3 } from './linalg';
+import type { PrincipalAxes } from './meshGeometry';
+import { planeFrame } from './planes';
 import { runSync, YIELD_EVERY, type Steps } from './steps';
 
 /**
@@ -38,6 +40,25 @@ const scale = (a: Vec3, s: number): Vec3 => [s * a[0], s * a[1], s * a[2]];
 function tieSign(v: Vec3): 1 | -1 {
   for (const c of v) if (Math.abs(c) > NORMAL_FRAME.COMPONENT) return c > 0 ? 1 : -1;
   return 1;
+}
+
+/** The area facing `z` less the area facing the other way, as a share of the whole `area`. An open mesh encloses no volume, but its sign still tells which way its triangles are wound (taken about the surface's `centroid`, where the open part adds least). */
+function* facingSteps(positions: ArrayLike<number>, index: ArrayLike<number>, z: Vec3, area: number, centroid: Vec3): Steps<number> {
+  let facing = 0;
+  let about = 0;
+  const n = Math.floor(index.length / 3);
+  for (let f = 0; f < n; f++) {
+    if (f % YIELD_EVERY === 0) yield;
+    const a = 3 * index[3 * f], b = 3 * index[3 * f + 1], c = 3 * index[3 * f + 2];
+    const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2];
+    const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = positions[c + 2] - positions[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz);
+    const d = nx * z[0] + ny * z[1] + nz * z[2];
+    if (Math.abs(d) > NORMAL_FRAME.EDGE_ON * len) facing += (d > 0 ? len : -len) / 2;
+    about += (positions[a] - centroid[0]) * nx + (positions[a + 1] - centroid[1]) * ny + (positions[a + 2] - centroid[2]) * nz;
+  }
+  return facing / (about < 0 ? -area : area);
 }
 
 /**
@@ -116,23 +137,8 @@ export function* normalTensorFrameSteps(positions: ArrayLike<number>, index: Arr
   }
   const below = hi > lo ? ((lo + hi) / 2 - (m[0] * y0[0] + m[1] * y0[1] + m[2] * y0[2])) / (hi - lo) : 0;
 
-  // the area on either side of Z; an open mesh encloses no volume, but its sign still tells which way its triangles are wound
-  // (taken about the surface's centroid, where the open part adds least)
-  let facing = 0;
-  let about = 0;
   const [gx, gy, gz] = scale(surface, 1 / area);
-  for (let f = 0; f < n; f++) {
-    if (f % YIELD_EVERY === 0) yield;
-    const a = 3 * index[3 * f], b = 3 * index[3 * f + 1], c = 3 * index[3 * f + 2];
-    const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2];
-    const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = positions[c + 2] - positions[a + 2];
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    const len = Math.hypot(nx, ny, nz);
-    const d = nx * z0[0] + ny * z0[1] + nz * z0[2];
-    if (Math.abs(d) > NORMAL_FRAME.EDGE_ON * len) facing += (d > 0 ? len : -len) / 2;
-    about += (positions[a] - ox - gx) * nx + (positions[a + 1] - oy - gy) * ny + (positions[a + 2] - oz - gz) * nz;
-  }
-  facing /= about < 0 ? -area : area;
+  const facing = yield* facingSteps(positions, index, z0, area, [ox + gx, oy + gy, oz + gz]);
 
   const tie = { y: Math.abs(below) < NORMAL_FRAME.CENTROID_TIE, z: Math.abs(facing) < NORMAL_FRAME.AREA_TIE };
   const sy = tie.y ? tieSign(y0) : Math.sign(below);
@@ -143,3 +149,29 @@ export function* normalTensorFrameSteps(positions: ArrayLike<number>, index: Arr
 }
 
 export const normalTensorFrame = (positions: ArrayLike<number>, index: ArrayLike<number>, closed: boolean): NormalTensorFrame | null => runSync(normalTensorFrameSteps(positions, index, closed));
+
+/**
+ * The frame of the plane fitted to all the vertices, as a matrix (`planeFrame`: the origin at the vertices' mean, X the longest principal
+ * axis, along the plane), Z to the side with more area as above, a tie included. `vertices`: the principal axes; the matrix is from the
+ * coordinates their mean is in. Null: no surface.
+ */
+export function* vertexPlaneFrameSteps(positions: ArrayLike<number>, index: ArrayLike<number>, vertices: PrincipalAxes): Steps<number[] | null> {
+  let area = 0;
+  const centroid: Vec3 = [0, 0, 0];
+  const n = Math.floor(index.length / 3);
+  for (let f = 0; f < n; f++) {
+    if (f % YIELD_EVERY === 0) yield;
+    const a = 3 * index[3 * f], b = 3 * index[3 * f + 1], c = 3 * index[3 * f + 2];
+    const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2];
+    const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = positions[c + 2] - positions[a + 2];
+    const s = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+    area += s;
+    for (let k = 0; k < 3; k++) centroid[k] += (s * (positions[a + k] + positions[b + k] + positions[c + k])) / 3;
+  }
+  if (!(area > 0)) return null;
+  const z = vertices.axes[2];
+  const facing = yield* facingSteps(positions, index, z, area, scale(centroid, 1 / area));
+  return planeFrame(vertices.mean, scale(z, Math.abs(facing) < NORMAL_FRAME.AREA_TIE ? tieSign(z) : Math.sign(facing)), vertices.axes);
+}
+
+export const vertexPlaneFrame = (positions: ArrayLike<number>, index: ArrayLike<number>, vertices: PrincipalAxes): number[] | null => runSync(vertexPlaneFrameSteps(positions, index, vertices));

@@ -262,7 +262,7 @@ export class SelectTool implements Tool {
     if (this.down && Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) <= CLICK_PX && e.button === 0) {
       const id = this.pick(e.clientX, e.clientY)?.id ?? null;
       if (id) this.ctx.selection.set(id);
-      if (!this.ctx.clickEdge(e.clientX, e.clientY, id) && !id) this.ctx.selection.set(null);
+      if (!this.ctx.clickEdge(e.clientX, e.clientY, id) && !id) this.ctx.selection.set(this.ctx.regionAt(e.clientX, e.clientY));
     }
     this.down = null;
   }
@@ -377,7 +377,11 @@ export class SelectTool implements Tool {
       d.seeded = true;
     }
     const v0 = snap.vertexOfHit(h);
-    const v = d.mode === 'off' ? v0 : snap.snap(v0, this.ctx.viewer.worldPerPixel(h.point) * SNAP_PX, d.mode);
+    const v1 = d.mode === 'off' ? v0 : snap.snap(v0, this.ctx.viewer.worldPerPixel(h.point) * SNAP_PX, d.mode);
+    // on another curve near it, and the stretches on those they run along, as when drawing
+    const rails = d.mode === 'off' ? null : this.ctx.rails();
+    const near = rails?.nearest(snap.point(v1), d.id);
+    const v = near ? snap.nearestVertex(near) : v1;
     if (v === d.prevV || v === d.nextV) return;
     const segments = d.segments.slice();
     let prev: Uint32Array | null = null;
@@ -386,13 +390,13 @@ export class SelectTool implements Tool {
       const s = snap.search(1)!;
       if (!s.reach(v, DRAG_BUDGET)) return;
       prev = s.path(v)!;
-      segments[d.prevK] = snap.points(prev);
+      segments[d.prevK] = snap.line(prev, d.mode, false, rails, d.id);
     }
     if (d.nextK >= 0) {
       const s = snap.search(2)!;
       if (!s.reach(v, DRAG_BUDGET)) return;
       next = s.path(v)!.reverse();
-      segments[d.k] = snap.points(next);
+      segments[d.k] = snap.line(next, d.mode, false, rails, d.id);
     }
     const anchors = d.anchors.slice();
     anchors[d.k] = snap.point(v);
@@ -411,8 +415,9 @@ export class SelectTool implements Tool {
       const snap = this.ctx.snap();
       const segments = curveSegments(d.shape);
       if (snap) {
-        if (d.chains.prev && d.prevK >= 0) segments[d.prevK] = snap.refine(d.chains.prev, d.mode);
-        if (d.chains.next && d.nextK >= 0) segments[d.k] = snap.refine(d.chains.next, d.mode);
+        const rails = d.mode === 'off' ? null : this.ctx.rails();
+        if (d.chains.prev && d.prevK >= 0) segments[d.prevK] = snap.line(d.chains.prev, d.mode, true, rails, d.id);
+        if (d.chains.next && d.nextK >= 0) segments[d.k] = snap.line(d.chains.next, d.mode, true, rails, d.id);
       }
       const { points, anchorIndex } = assembleCurve(segments, d.closed);
       setCurveShape(this.ctx.store, d.id, { anchors: d.shape.anchors, points, anchorIndex, closed: d.closed });

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { CurveRails } from '../compute/curveFollow';
 import type { SnapMode } from '../compute/surfacePath';
 import { addCurve, addCurveOfType } from '../core/actions';
 import { assembleCurve } from '../core/curveGeometry';
@@ -31,7 +32,7 @@ const vec = (p: Vec3) => new THREE.Vector3(p[0], p[1], p[2]);
 /**
  * Trace a curve on the surface: each click adds a point (snapped onto the
  * nearest ridge or valley), and the stretch between points follows that
- * feature. Double-click, Enter or Esc finishes (a single point is dropped);
+ * feature, or a curve there already is where it runs along one. Double-click, Enter or Esc finishes (a single point is dropped);
  * clicking the first point closes the curve; Backspace removes the last
  * point; holding Shift places points without snapping. Dragging still turns
  * the view.
@@ -165,8 +166,17 @@ export class DrawCurveTool implements Tool {
     // (an existing curve along the outline is taken even where the ray just misses the model)
     if (!h) return null;
     const v0 = snap.vertexOfHit(h);
-    const v = mode === 'off' ? v0 : snap.snap(v0, this.ctx.viewer.worldPerPixel(h.point) * SNAP_PX, mode);
+    if (mode === 'off') return { v: v0, p: snap.point(v0), closing: false };
+    const v1 = snap.snap(v0, this.ctx.viewer.worldPerPixel(h.point) * SNAP_PX, mode);
+    // as near a curve as a line goes on it: on it
+    const near = this.ctx.rails()?.nearest(snap.point(v1));
+    const v = near ? snap.nearestVertex(near) : v1;
     return { v, p: snap.point(v), closing: false };
+  }
+
+  /** The curves the line goes on where it runs along them (none while it keeps to nothing). */
+  private rails(mode: SnapMode): CurveRails | null {
+    return mode === 'off' ? null : this.ctx.rails();
   }
 
   /** The mesh vertex under the nearest point of an existing curve near (x, y), if any. */
@@ -250,7 +260,8 @@ export class DrawCurveTool implements Tool {
       return;
     }
     if (search.reach(t.v, FRAME_BUDGET)) {
-      this.ctx.curves.setLive(this.ctx.snap()!.points(search.path(t.v)!));
+      const mode = this.searchMode ?? this.ctx.snapMode();
+      this.ctx.curves.setLive(this.ctx.snap()!.line(search.path(t.v)!, mode, false, this.rails(mode)));
     } else if (search.unreachable(t.v)) {
       this.ctx.curves.setLive(null);
     } else {
@@ -311,7 +322,7 @@ export class DrawCurveTool implements Tool {
         this.ctx.notify('toast.curveUnreachable', 'warn');
         return;
       }
-      this.segments.push(snap.refine(search.path(t.v)!, this.searchMode ?? mode));
+      this.segments.push(snap.line(search.path(t.v)!, this.searchMode ?? mode, true, this.rails(this.searchMode ?? mode)));
       if (t.closing) {
         this.finish(true);
         return;

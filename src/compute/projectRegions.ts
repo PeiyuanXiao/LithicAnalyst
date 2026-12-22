@@ -1,13 +1,13 @@
-import { backRidges, isBoundaryCurve, isUpperRegion, layerCurves, PLATFORM_OUTLINE } from '../core/fields';
-import type { Curve, ProjectState, Vec3 } from '../core/types';
+import { backRidges, isBoundaryCurve, isUpperRegion, layerCurves, PLATFORM_OUTLINE, regionsInUse } from '../core/fields';
+import type { Curve, ProjectState, ScarVector, Vec3 } from '../core/types';
 import { buildAdjacency } from './curvature';
 import { gmSteps, type GmRegionSource, type GmResult } from './gm';
 import { buildEdgesSteps, type EdgeTable } from './meshGeometry';
-import { regionPlaneSteps } from './planes';
+import { regionPlaneSteps, type RegionFit } from './planes';
 import { assignBands, bandPiecesSteps, mergePieces, retouchSideSteps } from './retouchBand';
 import type { RetouchPiece } from './retouchAngle';
 import { faceCodeOf } from './retouchIndex';
-import { backPiece, facesOfPiecesSteps, flakeFacePieces, joinOpenEndsSteps, JOIN_REACH_EDGES, overPiecesSteps, piecesBesideSteps, polylineEdgesSteps, regionsSteps, smallerPieceSteps, type Partition } from './regions';
+import { backPiece, facesByPieceSteps, facesOfPiecesSteps, flakeFacePieces, joinOpenEndsSteps, JOIN_REACH_EDGES, overPiecesSteps, piecesBesideSteps, polylineEdgesSteps, regionsSteps, smallerPieceSteps, type Partition } from './regions';
 import { runSync, type Steps } from './steps';
 import { PathSearch } from './surfacePath';
 import { triangleBvhSteps, type TriangleBvh } from './triangleBvh';
@@ -177,8 +177,8 @@ export function* meshFinderSteps(mesh: RegionMesh): Steps<MeshFinder> {
   return { edges, meanEdge, faceAt, nearestVertex, path };
 }
 
-/** A project's layers on its mesh, and the upper piece each lower one lies in. */
-export type ProjectLayers = RegionLayers & { upper: Partition; over: Int32Array };
+/** A project's layers on its mesh, the upper piece each lower one lies in, and the vertices of the curves that part the upper layer. */
+export type ProjectLayers = RegionLayers & { upper: Partition; over: Int32Array; upperBoundary: ReadonlySet<number> };
 
 /** A project's regions on a mesh, as the app finds them: its curves as mesh edges, cut into two layers, its retouch bands one piece each, and each region's piece. */
 export function* projectLayersSteps(st: RegionInput, mesh: RegionMesh, finder: MeshFinder | null = null): Steps<ProjectLayers> {
@@ -232,27 +232,69 @@ export function* projectLayersSteps(st: RegionInput, mesh: RegionMesh, finder: M
     lower,
     upper,
     over,
+    upperBoundary: new Set(boundary),
     lowerComponent: st.regions.map((r) => (!inLowerLayer(st, r) ? -1 : r.curveId ? (bandPiece.get(r.id) ?? -1) : pieceAt(lower, r.seed))),
     upperComponent: upperComponentsOf(st, upper, platformSeed, pieceAt, ridges),
   };
 }
 
-/** The planes fitted to surface regions (`method: 'region'`), each to the triangles its regions lie on, by the plane's id; none for a plane without any. */
-export function* regionFitsSteps(st: Pick<ProjectState, 'planes' | 'regions'>, layers: RegionLayers, mesh: RegionMesh): Steps<Map<string, { centroid: Vec3; normal: Vec3; count: number }>> {
-  const out = new Map<string, { centroid: Vec3; normal: Vec3; count: number }>();
+/** The region of the upper layer (a core's platforms and flaking surfaces, a flake's faces) an arrow starts in. */
+export interface StartRegion {
+  scarId: string;
+  regionId: string;
+}
+
+/** That of each arrow that starts in one, in the order of the scars; none of a generic specimen, whose regions make one layer. `pieceOf`: the upper piece an arrow starts in (`startPiece`). */
+export function startRegionsOf(st: Pick<ProjectState, 'scars' | 'regions' | 'specimen'>, upperComponent: readonly number[], pieceOf: (v: ScarVector) => number): StartRegion[] {
+  const { type } = st.specimen;
+  if (type === 'generic') return [];
+  const used = new Set(regionsInUse(st));
+  const at = new Map<number, string>();
+  st.regions.forEach((r, i) => {
+    const piece = upperComponent[i] ?? -1;
+    if (piece >= 0 && used.has(r) && isUpperRegion(r.type, type) && !at.has(piece)) at.set(piece, r.id);
+  });
+  if (!at.size) return [];
+  return st.scars.flatMap((s) => {
+    const regionId = s.vector ? at.get(pieceOf(s.vector)) : undefined;
+    return regionId ? [{ scarId: s.id, regionId }] : [];
+  });
+}
+
+/**
+ * The planes fitted to surface regions, by the plane's id: one of all the regions ticked, together (`region`; none without any on the mesh),
+ * or one of each region of a type, with its outline for the drawing (`each_region`). `sign`: −1 when the mesh's triangles are wound inward.
+ */
+export function* regionFitsSteps(st: Pick<ProjectState, 'planes' | 'regions' | 'specimen'>, layers: RegionLayers, mesh: RegionMesh, sign: 1 | -1): Steps<Map<string, RegionFit[]>> {
+  const out = new Map<string, RegionFit[]>();
+  const scratch = new Float64Array(st.planes.some((p) => p.method === 'region' || p.method === 'each_region') ? Math.floor(mesh.positions.length / 3) : 0);
   for (const p of st.planes) {
-    if (p.method !== 'region') continue;
-    const lower = new Set<number>(), upper = new Set<number>();
-    for (const id of p.regionIds) {
-      const i = st.regions.findIndex((r) => r.id === id);
-      if ((layers.lowerComponent[i] ?? -1) >= 0) lower.add(layers.lowerComponent[i]);
-      if ((layers.upperComponent[i] ?? -1) >= 0) upper.add(layers.upperComponent[i]);
+    if (p.method === 'region') {
+      const lower = new Set<number>(), upper = new Set<number>();
+      for (const id of p.regionIds) {
+        const i = st.regions.findIndex((r) => r.id === id);
+        if ((layers.lowerComponent[i] ?? -1) >= 0) lower.add(layers.lowerComponent[i]);
+        if ((layers.upperComponent[i] ?? -1) >= 0) upper.add(layers.upperComponent[i]);
+      }
+      if (!lower.size && !upper.size) continue;
+      const below = yield* facesOfPiecesSteps(layers.lower, lower);
+      const above = layers.upper && upper.size ? yield* facesOfPiecesSteps(layers.upper, upper) : [];
+      const fit = yield* regionPlaneSteps(mesh.positions, mesh.index, above.length ? Uint32Array.from(new Set([...below, ...above])) : below, mesh.offset, { sign, scratch });
+      if (fit) out.set(p.id, [{ regionId: null, ...fit }]);
+    } else if (p.method === 'each_region') {
+      const up = isUpperRegion(p.regionType ?? '', st.specimen.type);
+      const part = up ? layers.upper : layers.lower, component = up ? layers.upperComponent : layers.lowerComponent;
+      const of = st.regions.flatMap((r, i) => (r.type === p.regionType && (component[i] ?? -1) >= 0 ? [{ id: r.id, piece: component[i] }] : []));
+      if (!part || !of.length) continue;
+      const faces = yield* facesByPieceSteps(part, new Set(of.map((x) => x.piece)));
+      const fits: RegionFit[] = [];
+      for (const { id, piece } of of) {
+        // (its area as the regions' own table has it)
+        const fit = yield* regionPlaneSteps(mesh.positions, mesh.index, faces.get(piece)!, mesh.offset, { sign, scratch, outline: true });
+        if (fit) fits.push({ regionId: id, ...fit, area: part.areas[piece] });
+      }
+      out.set(p.id, fits);
     }
-    if (!lower.size && !upper.size) continue;
-    const below = yield* facesOfPiecesSteps(layers.lower, lower);
-    const above = layers.upper && upper.size ? yield* facesOfPiecesSteps(layers.upper, upper) : [];
-    const fit = yield* regionPlaneSteps(mesh.positions, mesh.index, Uint32Array.from(new Set([...below, ...above])), mesh.offset);
-    if (fit) out.set(p.id, fit);
   }
   return out;
 }

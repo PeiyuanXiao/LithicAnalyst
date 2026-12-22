@@ -47,8 +47,8 @@ export interface SpecimenFrame {
   normals?: { centroid: 'volume' | 'surface'; parameters: Record<string, number> };
 }
 
-/** The frame a folder gives a core or generic specimen without one when it is opened: none, by the surface normals, or the model file's axes. */
-export const DEFAULT_FRAMES = ['none', 'normals', 'model'] as const;
+/** The frame a folder gives a core or generic specimen without one when it is opened: none, by the surface normals, by the plane fitted to all its vertices, or the model file's axes. */
+export const DEFAULT_FRAMES = ['none', 'normals', 'vertices', 'model'] as const;
 export type DefaultFrame = (typeof DEFAULT_FRAMES)[number];
 
 export interface SpecimenInfo {
@@ -165,11 +165,12 @@ export interface Measurement {
   modifiedAt: string;
 }
 
-export type PlaneMethod = 'all_vertices' | 'scar_directions' | 'scar_starts' | 'curves' | 'region';
+/** `region`: one plane of all the regions ticked, together; `each_region`: a group, one plane for each region of a type. */
+export type PlaneMethod = 'all_vertices' | 'scar_directions' | 'scar_starts' | 'curves' | 'region' | 'each_region';
 
 /**
- * A fitted plane. Only its inputs are stored here; the plane itself is
- * derived from them (core/planes.ts) and recomputed whenever they change.
+ * A fitted plane, or a group of them (`each_region`: a plane for each region of a type, made, shown and deleted together). Only its
+ * inputs are stored here; the plane itself is derived from them (compute/planes.ts) and recomputed whenever they change.
  */
 export interface Plane {
   /** Stable unique id (UUID). Never reused. */
@@ -183,12 +184,20 @@ export interface Plane {
   curveIds: string[];
   /** region: the surface regions used. */
   regionIds: string[];
-  /** The normal is taken on the side of this direction (toward the viewer when created; flipping negates it). */
+  /** each_region: the type of the regions, each fitted a plane of its own (null for the other methods). */
+  regionType: RegionType | null;
+  /** The normal is taken on the side of this direction (toward the viewer when created; flipping negates it); a group's planes face out of the model instead. */
   upHint: Vec3;
   visible: boolean;
   createdAt: string;
   modifiedAt: string;
 }
+
+/**
+ * What the exported angles of the planes are taken against (`planes.csv`): `none`, a single plane by its id, or `auto`: the plane fitted to
+ * core-edge curves alone, when there is one (compute/planes.ts `referencePlane`).
+ */
+export type PlaneReference = 'auto' | 'none' | (string & {});
 
 /** Where a symmetry reference's plane comes from: a fitted plane, a closed curve (which also parts the two sides), or a frame's mid-plane. */
 export type SymmetrySource =
@@ -609,6 +618,8 @@ export interface ProjectState {
   workingEdges: WorkingEdge[];
   measurements: Measurement[];
   planes: Plane[];
+  /** The plane the exported angles of the others are taken against. */
+  planeReference: PlaneReference;
   sections: Section[];
   regions: Region[];
   relations: Relation[];

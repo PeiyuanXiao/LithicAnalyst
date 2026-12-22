@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { BICONE, biconePly, biconePoint, type Vec3 } from './fixtures/meshes';
-import { curveClick, displayPanel, dragArrow, expect, exportFile, fileMenu, loadMesh, nextFrames, openApp, parseCsv, state, test, toScreen } from './helpers';
+import { addPlane, curveClick, displayPanel, dragArrow, expect, exportFile, fileMenu, loadMesh, nextFrames, openApp, parseCsv, state, test, toScreen } from './helpers';
 
 const bicone = (page: Page) => page.evaluate(() => window.lithicanalyst.bicone());
 /** The symmetry reference the bicone stands on. */
@@ -95,7 +95,7 @@ test('a discoid core as a bicone: a symmetry reference on the core edge, two tra
 
   // a symmetry reference on the curve: side A toward the side with more scars (above)
   await page.keyboard.press('Shift+M');
-  await page.locator('#plane-add').click();
+  await addPlane(page, 'all-vertices');
   await page.locator('#symmetry-add').click();
   await expect(page.locator('#symmetry-add-menu .menu-item')).toHaveText(['P1', 'C1', 'Specimen X', 'Specimen Y', 'Specimen Z']);
   await page.locator(`#symmetry-add-curve-${curve.id}`).click();

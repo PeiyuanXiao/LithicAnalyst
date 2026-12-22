@@ -79,7 +79,7 @@ export const rotateFrame = (m: readonly number[], deg: number): number[] => rota
 export const flipFrame = (m: readonly number[]): number[] => rotateFrameAbout(m, 'y', 180);
 
 /** Frame sources computed from the model or its annotations alone, so that their code says how to make the matrix again. */
-export const COMPUTED_FRAME_SOURCES = ['technological_axis', 'model', 'normals'] as const;
+export const COMPUTED_FRAME_SOURCES = ['technological_axis', 'model', 'normals', 'vertices'] as const;
 
 /**
  * The source of a frame turned by hand about `axis`: `; turned` is added (once) when the turn makes the source no longer say

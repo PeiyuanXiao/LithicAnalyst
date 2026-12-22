@@ -124,8 +124,8 @@ describe('comparing observers', () => {
     arrow(c, [0, 20, 0], [10, 20, 0]);
 
     // (planes are computed from the annotations: not compared, 34d)
-    addPlane(a, 'all_vertices', [0, 0, 1]);
-    addPlane(b, 'all_vertices', [0, 0, 1]);
+    addPlane(a, { method: 'all_vertices' }, [0, 0, 1]);
+    addPlane(b, { method: 'all_vertices' }, [0, 0, 1]);
     const rows = compareObservers([observer('A', a), observer('B', b), observer('C', c)], { gate: 5, faceArea: null });
     const get = (type: string, key: string, metric: string, x = 'A', y = 'B') => rows.find((r) => r.itemType === type && r.itemKey === key && r.metric === metric && r.a === x && r.b === y)?.value;
     expect(get('arrow', 'S1|S2', 'angle_deg')).toBeCloseTo(45, 9);

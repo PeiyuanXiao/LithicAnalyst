@@ -6,7 +6,9 @@ import { runSync, YIELD_EVERY, type Steps } from './steps';
 /**
  * Mesh edges along a traced line, as vertex pairs (a0, b0, a1, b1, …): each
  * point goes to its nearest vertex, and consecutive vertices that are not
- * neighbours are joined by the shortest path over mesh edges (`path`).
+ * neighbours are joined by the shortest path over mesh edges (`path`), found from
+ * the higher-numbered of the two: of several equally short ones it is then the same
+ * whichever way the line runs, and two lines with a stretch in common share its edges.
  */
 export function* polylineEdgesSteps(
   points: Vec3[],
@@ -30,16 +32,19 @@ export function* polylineEdgesSteps(
       out.push(a, b);
       continue;
     }
-    const chain = path(a, b);
+    const chain = path(Math.max(a, b), Math.min(a, b));
     yield;
     if (!chain) continue;
-    for (let k = 1; k < chain.length; k++) out.push(chain[k - 1], chain[k]);
+    if (a > b) for (let k = 1; k < chain.length; k++) out.push(chain[k - 1], chain[k]);
+    else for (let k = chain.length - 1; k > 0; k--) out.push(chain[k], chain[k - 1]);
   }
   return out;
 }
 
 /** An open curve's end this near another curve (in mean edge lengths) meets it. */
 export const JOIN_REACH_EDGES = 4;
+/** Open ends that lie near each other meet in one vertex from this many on; fewer go to the nearest curve, each for itself. */
+export const MEETING_ENDS = 3;
 
 /** An arrow's start in no piece (on a boundary curve, as on a core's edge) is walked toward its end at most this share of its length… */
 export const START_WALK_SHARE = 0.1;
@@ -105,15 +110,42 @@ export interface JoinedCurves {
 }
 
 /**
+ * The open ends that are to meet in one point: those within `reach` of each other, and of each other's neighbours, as long as no two
+ * of a group lie more than twice as far apart; the nearest are put together first. Only groups of `MEETING_ENDS` and more.
+ * `at`: each end's vertex. Indices into `at`.
+ */
+function meetingEnds(at: readonly number[], reach: number, distance: (a: number, b: number) => number): number[][] {
+  const pairs: Array<{ a: number; b: number; d: number }> = [];
+  for (let a = 0; a < at.length; a++)
+    for (let b = a + 1; b < at.length; b++) {
+      const d = distance(at[a], at[b]);
+      if (d <= reach) pairs.push({ a, b, d });
+    }
+  pairs.sort((x, y) => x.d - y.d || x.a - y.a || x.b - y.b);
+  const group = at.map((_, i) => [i]);
+  for (const { a, b } of pairs) {
+    const g = group[a], other = group[b];
+    if (g === other || g.some((i) => other.some((j) => distance(at[i], at[j]) > 2 * reach))) continue;
+    g.push(...other);
+    for (const j of other) group[j] = g;
+  }
+  return [...new Set(group)].filter((g) => g.length >= MEETING_ENDS);
+}
+
+/**
  * Open curves that stop a little short of another curve are joined to it, or the two sides of them would run into
  * each other through the gap: `chains` the curves' mesh edges (vertex pairs), `positions` the mesh's.
+ * Where several stop short of the point they should meet in (`meetingEnds`), they all go to one vertex: the end with the least sum of
+ * distances to the others, or, where a curve of none of them passes within reach of one, that curve's vertex with the least sum
+ * (none further than two of them may lie apart).
  * `boundary`: the curves that also cut the upper layer. An end of one of them goes to another of them when one is within reach,
  * whatever lies nearer: the upper layer is cut along these alone, and a join to any other curve would leave it open.
  * `toBoundary`: the curves that go to them first (these, and a curve that needs to close off a stretch of a face against them).
  * Each open end says whether it is joined and how far the nearest curve it would go to lies, within reach or not (`CurveEnd`).
  */
 export function* joinOpenEndsSteps(chains: readonly number[][], open: readonly boolean[], positions: ArrayLike<number>, reach: number, path: (from: number, to: number) => ArrayLike<number> | null, boundary: readonly boolean[] = [], toBoundary: readonly boolean[] = boundary): Steps<JoinedCurves> {
-  const out = chains.map((c) => [...c]);
+  /** The ways the curves get from their two ends (start, end). */
+  const links = chains.map((): [number[], number[]] => [[], []]);
   const ends: JoinedCurves['ends'] = chains.map(() => null);
   /** Among these curves: whether the end lies on one, the vertex of one nearest it within reach, and the nearest of them at all (its distance, its curve). */
   const nearest = (i: number, end: number, among: (j: number) => boolean): { there: boolean; best: number; bestCurve: number; least: number; curve: number } => {
@@ -141,31 +173,84 @@ export function* joinOpenEndsSteps(chains: readonly number[][], open: readonly b
     }
     return { there, best, bestCurve, least, curve };
   };
+  /** One of a curve's two ends, at a vertex. */
+  interface End {
+    i: number;
+    which: 0 | 1;
+    v: number;
+    at: CurveEnd;
+  }
+  /** The curve gets the way over the mesh from its end to `to`; false when there is none. */
+  const link = function* (e: End, to: number): Steps<boolean> {
+    if (e.v === to) return true;
+    const way = path(e.v, to);
+    yield;
+    if (!way) return false;
+    for (let k = 1; k < way.length; k++) links[e.i][e.which].push(way[k - 1], way[k]);
+    return true;
+  };
+  /** An end that lies on no curve yet and goes to no boundary curve: where it would go for itself, and whether it is judged by that. */
+  interface Free extends End {
+    best: number;
+    bestCurve: number;
+    judged: boolean;
+  }
+  const free: Free[] = [];
   for (let i = 0; i < chains.length; i++) {
     yield;
     const chain = chains[i];
     if (!open[i] || chain.length < 2) continue;
     const pair: CurveEnd[] = [];
-    for (const end of [chain[0], chain[chain.length - 1]]) {
-      const first = toBoundary[i] ? nearest(i, end, (j) => !!boundary[j]) : null;
-      const any = first && (first.there || first.best >= 0) ? first : nearest(i, end, () => true);
+    for (const which of [0, 1] as const) {
+      const v = which === 0 ? chain[0] : chain[chain.length - 1];
+      const first = toBoundary[i] ? nearest(i, v, (j) => !!boundary[j]) : null;
+      const any = first && (first.there || first.best >= 0) ? first : nearest(i, v, () => true);
       // what it is judged by: the boundary curves for a curve that goes to them first (none of them: any curve)
       const judge = first && first.curve >= 0 ? first : any;
       const at: CurveEnd = { joined: judge.there, distance: judge.curve >= 0 ? Math.sqrt(judge.least) : null, curve: judge.curve };
       pair.push(at);
-      if (any.there || any.best < 0) continue;
-      const link = path(end, any.best);
-      yield;
-      if (!link) continue;
-      for (let k = 1; k < link.length; k++) out[i].push(link[k - 1], link[k]);
-      if (any === judge) {
+      if (any.there) continue;
+      if (any !== first) free.push({ i, which, v, at, best: any.best, bestCurve: any.bestCurve, judged: any === judge });
+      else if (yield* link({ i, which, v, at }, any.best)) {
         at.joined = true;
         at.curve = any.bestCurve;
       }
     }
     ends[i] = [pair[0], pair[1]];
   }
-  return { chains: out, ends };
+  const distance = (a: number, b: number) => Math.sqrt((positions[3 * a] - positions[3 * b]) ** 2 + (positions[3 * a + 1] - positions[3 * b + 1]) ** 2 + (positions[3 * a + 2] - positions[3 * b + 2]) ** 2);
+  const groups = meetingEnds(free.map((e) => e.v), reach, distance).map((g) => g.map((k) => free[k]));
+  for (const g of groups) {
+    yield;
+    const mine = new Set(g.map((e) => e.i));
+    const sum = (v: number) => g.reduce((s, e) => s + distance(e.v, v), 0);
+    let to = -1, least = Infinity, passing = -1;
+    const offer = (v: number, curve: number) => {
+      const s = sum(v);
+      if (s < least) {
+        least = s;
+        to = v;
+        passing = curve;
+      }
+    };
+    // (within reach of one of them, and no further from any than two of them may lie apart)
+    const near = (v: number) => g.some((e) => distance(e.v, v) <= reach) && g.every((e) => distance(e.v, v) <= 2 * reach);
+    for (let j = 0; j < chains.length; j++) if (!mine.has(j)) for (const v of new Set(chains[j])) if (near(v)) offer(v, j);
+    if (to < 0) for (const e of g) offer(e.v, -1);
+    for (const e of g) {
+      if (!(yield* link(e, to))) continue;
+      // a curve judged by the boundary curves has to meet one of them there
+      e.at.joined = e.judged || (passing >= 0 && !!boundary[passing]) || g.some((o) => o !== e && boundary[o.i]);
+      if (e.at.joined && passing >= 0) e.at.curve = passing;
+    }
+  }
+  const met = new Set(groups.flat());
+  for (const e of free) {
+    if (met.has(e) || e.best < 0 || !(yield* link(e, e.best)) || !e.judged) continue;
+    e.at.joined = true;
+    e.at.curve = e.bestCurve;
+  }
+  return { chains: chains.map((c, i) => [...c, ...links[i][0], ...links[i][1]]), ends };
 }
 
 /** The same at once (tests, small meshes). */
@@ -318,6 +403,16 @@ export function* facesOfPiecesSteps(partition: Partition, pieces: ReadonlySet<nu
     if (pieces.has(partition.region[t])) out.push(t);
   }
   return Uint32Array.from(out);
+}
+
+/** The triangles of each of these pieces, in one pass over the mesh. */
+export function* facesByPieceSteps(partition: Partition, pieces: ReadonlySet<number>): Steps<Map<number, Uint32Array>> {
+  const lists = new Map<number, number[]>([...pieces].map((p) => [p, []]));
+  for (let t = 0; t < partition.region.length; t++) {
+    if (t % YIELD_EVERY === 0) yield;
+    lists.get(partition.region[t])?.push(t);
+  }
+  return new Map([...lists].map(([p, l]) => [p, Uint32Array.from(l)]));
 }
 
 export interface RegionResult {

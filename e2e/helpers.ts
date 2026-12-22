@@ -113,6 +113,8 @@ export interface LithicApi {
   /** How many triangles a region's piece has. */
   regionFaceCount(id: string): Promise<number>;
   annotationStatus(): import('../src/core/annotationStatus').AnnotationStatus;
+  /** The pieces of surface without a region: as the card says, what each would be filled with, and which are painted now. */
+  fill(): { info: ReturnType<import('../src/ui/appApi').AppApi['fillInfo']>; pieces: import('../src/compute/fillRegions').FillPiece[]; painted: import('../src/render/regionLayer').RegionPaint[] };
   nextCurveType(): string | null;
   placePlatformEnd(point: Vec3): void;
   landmarkDiameter(id: string): number | null;
@@ -127,8 +129,8 @@ export interface LithicApi {
   curveDraft(): Vec3[] | null;
   measureDraft(): Vec3[] | null;
   planes(): import('../src/compute/planes').PlaneResult[];
-  /** How a fitted plane (by its id) or a symmetry reference's plane (by the reference's id, while its row is pointed at) is drawn now; null: not drawn. */
-  planeStyle(id: string): import('../src/render/planeLayer').PlaneStyleInfo | null;
+  /** How a fitted plane (by its id; one of a group: and its region's) or a symmetry reference's plane (by the reference's id, while its row is pointed at) is drawn now; null: not drawn. */
+  planeStyle(id: string, regionId?: string): import('../src/render/planeLayer').PlaneStyleInfo | null;
   planeSectionCount(id: string): number | null;
   exportPlanesCsvText(): string;
   towardViewer(): Vec3 | null;
@@ -472,6 +474,21 @@ export async function exportFile(page: Page, key: string): Promise<{ name: strin
   return download(page, () => page.locator('.modal [data-choice="export"]').click());
 }
 
+/** Add a plane in the measure mode by the menu: `what`, the end of the item's id (`plane-add-…`), or a type of regions, one plane for each of them. */
+export async function addPlane(page: Page, what: 'core-edge' | 'all-vertices' | 'curves' | 'region' | 'scar-directions' | 'scar-starts' | { each: string }): Promise<void> {
+  await page.locator('#plane-add').click();
+  await page.locator(typeof what === 'string' ? `#plane-add-${what}` : `#plane-add-menu [data-region-type="${what.each}"]`).click();
+}
+
+/** What the menu of a new plane offers, in words; it is closed again. */
+export async function planeChoicesShown(page: Page): Promise<string[]> {
+  await page.locator('#plane-add').click();
+  const items = await page.locator('#plane-add-menu .menu-item').allTextContents();
+  await page.locator('#plane-add').click();
+  await expect(page.locator('#plane-add-menu')).toBeHidden();
+  return items;
+}
+
 /** Whether the export dialog offers a file (it has data); the dialog is closed again. */
 export async function exportAvailable(page: Page, key: string): Promise<boolean> {
   await page.locator('#btn-export').click();
@@ -636,6 +653,21 @@ export const folderText = (page: Page, path: string): Promise<string | null> =>
     const f = (window as unknown as { __folder: Map<string, Uint8Array> }).__folder.get(p);
     return f ? new TextDecoder().decode(f) : null;
   }, path);
+
+/** The last file of this name among the exports in the mock folder; null: none yet. */
+export const exported = async (page: Page, name: string): Promise<string | null> => (await folderPaths(page)).filter((p) => p.startsWith('LithicAnalyst/exports/') && p.endsWith(`/${name}`)).at(-1) ?? null;
+
+/** Export the whole mock folder; what reads one of its files, by name. */
+export async function exportFolder(page: Page): Promise<(name: string) => Promise<string>> {
+  const manifests = async () => (await folderPaths(page)).filter((p) => p.startsWith('LithicAnalyst/exports/') && p.endsWith('/manifest.json'));
+  const before = await manifests();
+  await page.locator('#btn-export').click();
+  await page.locator('#export-scope-folder').click();
+  await page.locator('.modal [data-choice="export"]').click();
+  await expect.poll(async () => (await manifests()).length, { timeout: 60_000 }).toBe(before.length + 1);
+  const dir = (await manifests()).find((p) => !before.includes(p))!.replace(/manifest\.json$/, '');
+  return async (name) => (await folderText(page, dir + name))!;
+}
 
 /** Names and texts of the files in a stored (uncompressed) ZIP, as the app writes them. */
 export function unzip(buf: Buffer): Record<string, string> {

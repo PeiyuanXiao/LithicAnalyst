@@ -11,6 +11,8 @@ export const PLANE_SHAPE = {
   PLANE_ROUND_RATIO: 0.85,
   /** The margin round the section on each side, as a share of the section's longer side. */
   PLANE_MARGIN: 0.15,
+  /** The same round a region, for the plane fitted to it: a rectangle of the region's size. */
+  REGION_MARGIN: 0.05,
   /** The corners' radius, as a share of the rectangle's shorter side. */
   PLANE_CORNER: 0.1,
   /** The grid's step: the least of 1, 2, 5 × 10^k that cuts the longer side into at most this many cells. */
@@ -29,6 +31,8 @@ export interface PlaneShapeInput {
   box: { min: Vec3; max: Vec3 } | null;
   /** The specimen frame's x axis (null: no specimen frame), for the fallback direction. */
   frameX: Vec3 | null;
+  /** The margin on each side, as a share of the longer side (absent: PLANE_MARGIN). */
+  margin?: number;
 }
 
 export interface PlaneShape {
@@ -180,7 +184,7 @@ export function planeShape(input: PlaneShapeInput): PlaneShape | null {
       if (y < v0) v0 = y;
       if (y > v1) v1 = y;
     }
-  const margin = PLANE_SHAPE.PLANE_MARGIN * Math.max(u1 - u0, v1 - v0);
+  const margin = (input.margin ?? PLANE_SHAPE.PLANE_MARGIN) * Math.max(u1 - u0, v1 - v0);
   const halfWidth = (u1 - u0) / 2 + margin, halfHeight = (v1 - v0) / 2 + margin;
   const center = along(along(p0, u, (u0 + u1) / 2), v, (v0 + v1) / 2);
   const shorter = 2 * Math.min(halfWidth, halfHeight);

@@ -443,6 +443,22 @@ kbd {
   color: var(--ink-2);
 }
 
+.name-count {
+  display: flex;
+  min-width: 0;
+  white-space: pre;
+}
+
+.name-count > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#plane-add-menu {
+  max-width: 100%;
+  scroll-margin-block: 8px;
+}
+
 .hdr-sep {
   width: 1px;
   height: 22px;
@@ -3739,6 +3755,48 @@ input[type="checkbox"]:disabled {
 .checks-row.checks-wrap {
   flex-wrap: wrap;
   row-gap: 6px;
+}
+
+/* the pieces of surface without a region: how many of each kind */
+.fill-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 5px;
+  min-width: 0;
+  font-size: var(--step--1);
+  color: var(--ink-2);
+}
+
+.fill-counts > .btn {
+  min-height: 24px;
+  margin-inline: -5px;
+  padding: 2px 5px;
+  color: inherit;
+}
+
+.fill-row > .btn {
+  flex: none;
+}
+
+.fill-steps {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+
+.fill-steps .icon-btn {
+  width: 26px;
+  height: 26px;
+}
+
+.fill-steps .icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+#region-pending-type:empty {
+  display: none;
 }
 
 .problem-toggle.is-warn {

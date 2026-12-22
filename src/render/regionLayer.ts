@@ -79,10 +79,13 @@ export class RegionLayer {
     parent.add(this.group);
   }
 
-  /** `region[t]` is the piece of triangle t; `position` the scan's (re-centred) vertices at `offset`. */
-  sync(position: THREE.BufferAttribute | null, index: ArrayLike<number> | null, region: Uint32Array | null, paints: RegionPaint[], offset: Vec3): void {
+  /** `region[t]` is the piece of the scan's triangle t; its vertices are re-centred, at `offset`. */
+  sync(scan: THREE.BufferGeometry | null, region: Uint32Array | null, paints: RegionPaint[], offset: Vec3): void {
     this.clear();
-    if (!position || !index || !region || !paints.length) return;
+    const index = scan?.index?.array;
+    if (!scan || !index || !region || !paints.length) return;
+    // the pieces share the scan's vertices, and so its sphere: three.js would go through all the vertices for it, once for each piece
+    if (!scan.boundingSphere) scan.computeBoundingSphere();
     this.region = region;
     this.group.position.set(offset[0], offset[1], offset[2]);
     this.group.updateMatrixWorld(true);
@@ -98,8 +101,9 @@ export class RegionLayer {
     for (const [c, idx] of lists) {
       const p = wanted.get(c)!;
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', position);
+      g.setAttribute('position', scan.getAttribute('position'));
       g.setIndex(idx);
+      g.boundingSphere = scan.boundingSphere;
       const common = { depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 };
       // in the view the colour multiplies the shading, so the relief of the scars shows through
       const tint = new THREE.Color(1, 1, 1).lerp(new THREE.Color(p.color), p.selected ? 0.72 : this.dimmed || p.faded ? 0.2 : this.faint ? 0.3 : 0.5);
@@ -134,9 +138,10 @@ export class RegionLayer {
       for (let t = 0; t < light.source.length; t++) lists.get(region[light.source[t]])?.push(light.index[3 * t], light.index[3 * t + 1], light.index[3 * t + 2]);
       for (const m of this.meshes) {
         (m.userData.light as THREE.BufferGeometry | undefined)?.dispose();
-        const g = new THREE.BufferGeometry();
-        g.setAttribute('position', (m.userData.full as THREE.BufferGeometry).getAttribute('position'));
+        const g = new THREE.BufferGeometry(), full = m.userData.full as THREE.BufferGeometry;
+        g.setAttribute('position', full.getAttribute('position'));
         g.setIndex(lists.get(m.userData.piece as number)!);
+        g.boundingSphere = full.boundingSphere;
         m.userData.light = g;
       }
     }

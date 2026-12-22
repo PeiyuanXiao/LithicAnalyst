@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { boxPly, boxPoint } from './fixtures/meshes';
-import { dragArrow, expect, loadMesh, nextFrames, openApp, state, test } from './helpers';
+import { addPlane, dragArrow, expect, loadMesh, nextFrames, openApp, state, test } from './helpers';
 
 type V = [number, number, number];
 const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -18,7 +18,7 @@ test('sets the specimen frame from the view, a plane and an arrow; turns it; len
   await page.keyboard.press('a');
   await dragArrow(page, boxPoint(-10, 0, 5), boxPoint(10, 0, 5));
   await page.keyboard.press('Shift+M');
-  await page.locator('#plane-add').click();
+  await addPlane(page, 'all-vertices');
   await expect.poll(async () => (await auto(page))?.length ?? null).not.toBeNull();
   const before = await auto(page);
 

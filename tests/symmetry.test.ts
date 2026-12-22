@@ -249,7 +249,7 @@ describe('the references', () => {
     const s = new ProjectStore(emptyProject());
     const ring: Vec3[] = Array.from({ length: 16 }, (_, k) => [10 * Math.cos((k * Math.PI) / 8), 10 * Math.sin((k * Math.PI) / 8), 5]);
     const c = addCurve(s, { anchors: ring, points: ring, anchorIndex: ring.map((_, i) => i), closed: true });
-    const planes = [{ id: 'p', label: 'P1', method: 'curves' as const, valid: true, center: [1, 2, 3] as Vec3, normal: [0, 1, 0] as Vec3, matrix: null, inputCount: 3 }];
+    const planes = [{ id: 'p', label: 'P1', method: 'curves' as const, valid: true, center: [1, 2, 3] as Vec3, normal: [0, 1, 0] as Vec3, matrix: null, inputCount: 3, rms: 0, area: null }];
     const centroid: Vec3 = [4, 5, 6];
     const at = (source: Parameters<typeof addSymmetry>[1], up: Vec3 = [0, 0, 1]) => symmetrySource({ source, upHint: up }, s.state, planes, centroid);
     expect(at({ kind: 'plane', planeId: 'p' })).toEqual({ plane: { point: [1, 2, 3], normal: [0, 1, 0] }, curveId: null });
@@ -372,7 +372,7 @@ function scheduler() {
   const model: SymmetryModel = { positions: S2.positions, index: S2.index, offset: [0, 0, 0], closed: true, chainOf: async () => null };
   const s = new ProjectStore(emptyProject());
   const ref = addSymmetry(s, { kind: 'plane', planeId: 'p' }, [0, 0, 1]);
-  const plane = (normal: Vec3): PlaneResult[] => [{ id: 'p', label: 'P1', method: 'curves', valid: true, center: [0, 0, 0], normal, matrix: null, inputCount: 3 }];
+  const plane = (normal: Vec3): PlaneResult[] => [{ id: 'p', label: 'P1', method: 'curves', valid: true, center: [0, 0, 0], normal, matrix: null, inputCount: 3, rms: 0, area: null }];
   const tasks = () => sent.filter((m) => m.type === 'task') as Array<Extract<SymmetryRequest, { type: 'task' }>>;
   const settled = async () => {
     for (let i = 0; i < 2000 && runner.busy; i++) await new Promise((r) => setTimeout(r, 5));

@@ -768,3 +768,71 @@ export function reordered<T extends Mesh>(m: T): T {
   const n = m.index.length / 3, stride = [7919, 7907].find((p) => n % p !== 0)!;
   return { ...m, index: Uint32Array.from({ length: 3 * n }, (_, i) => m.index[3 * ((n - 1 + stride * Math.floor(i / 3)) % n) + (i % 3)]) };
 }
+
+// ---------------------------------------------------------------- the discoid core
+
+/** `scars` triangular scars a side, from the rim (radius `r`, in the plane z = 0) to a pole; `steps` mesh edges along each side of a scar. */
+export const DISCOID = { r: 30, scars: 9, steps: 40 };
+
+export interface DiscoidScar {
+  side: 'up' | 'down';
+  /** Its outline: along the rim, up to the pole, back down (closed, the start not repeated). */
+  outline: Vec3[];
+  /** The ridge between it and the scar before it, from the pole down to the rim (both ends included). */
+  ridge: Vec3[];
+  /** A point inside it. */
+  seed: Vec3;
+  /** Its arrow: from the rim toward the pole. */
+  start: Vec3;
+  end: Vec3;
+}
+
+export type Discoid = Mesh & { rim: Vec3[]; scars: DiscoidScar[] };
+
+/**
+ * A discoid core: its scars inclined to the plane of the rim by `up` degrees above it and `down` below, hollowed by `depth` in the
+ * middle and by `bulb` more near the rim, where the blow fell (both 0: plane scars). The ridges between them are straight, whatever the hollow.
+ * From a `bulb` of about 1 on, the two faces pass through each other in the middle of each edge of the rim, for its outermost millimetre or
+ * two: an arrow that starts there starts on the wrong face (the scars' own `start` lies further in). 0.3 leaves an edge of 26 degrees.
+ */
+export function discoid(up: number, down: number, depth = 0, bulb = 0, steps = DISCOID.steps, scarsASide = DISCOID.scars): Discoid {
+  const { r } = DISCOID;
+  const at = (a: Vec3, b: Vec3, c: Vec3, u: number, v: number): Vec3 => [0, 1, 2].map((k) => a[k] + (b[k] - a[k]) * u + (c[k] - a[k]) * v) as Vec3;
+  const corners = Array.from({ length: scarsASide }, (_, i): Vec3 => [r * Math.cos((2 * Math.PI * i) / scarsASide), r * Math.sin((2 * Math.PI * i) / scarsASide), 0]);
+  const apothem = r * Math.cos(Math.PI / scarsASide);
+  const tris: Array<[Vec3, Vec3, Vec3]> = [];
+  const scars: DiscoidScar[] = [];
+  /** From `p` to `q`, `q` left out. */
+  const line = (p: Vec3, q: Vec3): Vec3[] => Array.from({ length: steps }, (_, j) => at(p, q, p, j / steps, 0));
+  for (const side of ['up', 'down'] as const) {
+    const s = side === 'up' ? 1 : -1;
+    const pole: Vec3 = [0, 0, s * apothem * Math.tan(((side === 'up' ? up : down) * Math.PI) / 180)];
+    for (let i = 0; i < scarsASide; i++) {
+      const a = corners[i], b = corners[(i + 1) % scarsASide];
+      // the scar's outward normal: (b − a) × (pole − a), turned to its side (the rim lies in z = 0)
+      const cross = [(b[1] - a[1]) * pole[2], -(b[0] - a[0]) * pole[2], a[0] * b[1] - a[1] * b[0]];
+      const n = cross.map((x) => (s * x) / Math.hypot(...cross));
+      // u toward the rim's next corner, v toward the pole; the hollow is zero on the three edges
+      const on = (u: number, v: number): Vec3 => {
+        const w = 1 - u - v;
+        const h = depth * 27 * u * v * w + bulb * 60 * u * v * w * Math.max(0, 1 - 3 * v) ** 2;
+        const p = at(a, b, pole, u, v);
+        return [p[0] - n[0] * h, p[1] - n[1] * h, p[2] - n[2] * h];
+      };
+      const face = (p: Vec3, q: Vec3, t: Vec3) => tris.push(s > 0 ? [p, q, t] : [p, t, q]);
+      for (let x = 0; x < steps; x++)
+        for (let y = 0; x + y < steps; y++) {
+          face(on(x / steps, y / steps), on((x + 1) / steps, y / steps), on(x / steps, (y + 1) / steps));
+          if (x + y < steps - 1) face(on((x + 1) / steps, y / steps), on((x + 1) / steps, (y + 1) / steps), on(x / steps, (y + 1) / steps));
+        }
+      scars.push({ side, outline: [...line(a, b), ...line(b, pole), ...line(pole, a)], ridge: [...line(pole, a), a], seed: on(0.34, 0.3), start: on(0.48, 0.04), end: on(0.05, 0.85) });
+    }
+  }
+  return { ...welded(tris), rim: corners.flatMap((p, i) => line(p, corners[(i + 1) % scarsASide])), scars };
+}
+
+/** A generated specimen moved: its mesh and every point given with it. */
+export function movedDiscoid(c: Discoid, f: (p: Vec3) => Vec3): Discoid {
+  const scar = (k: DiscoidScar): DiscoidScar => ({ side: k.side, outline: k.outline.map(f), ridge: k.ridge.map(f), seed: f(k.seed), start: f(k.start), end: f(k.end) });
+  return { ...mapped({ positions: c.positions, index: c.index }, f), rim: c.rim.map(f), scars: c.scars.map(scar) };
+}

@@ -4,7 +4,7 @@ import { frameMatrix } from '../src/core/frame';
 import { symmetryS1, symmetryS2 } from '../tests/meshes';
 import { S_CENTRE, s1Ply, s1Point, s2Ply, t1Ply } from './fixtures/meshes';
 import { annotate } from './flakeSetup';
-import { displayPanel, expect, fileMenu, loadMesh, nextFrames, openApp, parseCsv, state, test } from './helpers';
+import { addPlane, displayPanel, expect, fileMenu, loadMesh, nextFrames, openApp, parseCsv, state, test } from './helpers';
 
 /** Stages 34 and 34a: symmetry about a plane the user chooses, on S1 and S2 (tests/meshes.ts): three symmetries, computed in the background. */
 
@@ -65,7 +65,7 @@ test('the symmetry card: three symmetries from a fitted plane, a closed curve an
   expect((await page.evaluate(() => window.lithicanalyst.symmetry())).worker).toBe(true);
 
   // the sources, grouped: valid fitted planes, closed curves, the frames' mid-planes (a core: the specimen frame's)
-  await page.locator('#plane-add').click();
+  await addPlane(page, 'all-vertices');
   const plane = (await state(page)).planes[0].id;
   await page.locator('#symmetry-add').click();
   await expect(page.locator('#symmetry-add-menu .menu-group')).toHaveText(['Fitted planes', 'Closed curves', 'Mid-planes of the frames']);

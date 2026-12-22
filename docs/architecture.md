@@ -74,6 +74,18 @@ off the interaction path (after loading, in idle time or a worker), never per po
   the feature from `snapToFeature`, then the nearest vertex of its band, then goes uphill across it only.
 * `tools/surfaceSnap.ts` ties these to one loaded mesh: adjacency and curvature come from the
   `CurvatureService` at the shading scale (what you see is what snaps), closest points from the BVH.
+* `compute/curveFollow.ts` (pure): a line drawn along a curve there already is goes on that curve, point for point, so that both take the same mesh edges; two
+  neighbouring scars, each outlined along the ridge they share, would otherwise leave slivers of surface between their lines. `CurveRails` finds the curves' points
+  by place; `followCurves` takes a traced chain of mesh vertices and says which stretches go on a curve and which their own way; `followedPoints` makes the points. A
+  stretch goes on a curve when it is no further from it than `CURVE_FOLLOW_EDGES` (2) mean edge lengths or `CURVE_FOLLOW_SIZE_PCT` (3) % of the specimen's size S
+  (`specimenSize`), whichever is more: a hand strays as far on a fine mesh, where two edges are next to nothing, as on a coarse one. The other lengths are given for
+  two edges and grow with that distance (`CurveRails.unit`). It has to stay that near for three times as long (`CURVE_FOLLOW_MIN_EDGES`, 6), along the line and along
+  the curve: a line that only crosses keeps its way. One that goes from a point of the curve to another and never leaves its side goes on it however short. It comes
+  to the curve and leaves it over half as much again as the distance (`EASE_EDGES`, 3), sooner where they meet, and the nearest place on the curve may not jump by
+  more than three times it (`JUMP_EDGES`, 6) from one point to the next (the curve's other side is another run). A mesh that is not closed has no S: two edges alone
+  hold. `SurfaceSnap.line` does this for the segments clicked, the one that follows the cursor (so the preview shows it) and the two traced again while a point is
+  dragged, which do not follow their own curve. `App.curveRails` makes the rails once until a curve changes, and none on a flake, whose retouch curves run close
+  beside its edge; with snapping off nothing is followed. On 460,000 triangles that adds a millisecond or two to a segment, 5 at most.
 * `tools/drawCurveTool.ts` places points and shows the live stretch. A click is never dropped unsaid:
   one made while another is placed (the snap getting ready) is queued and placed after it; one that misses
   the model but lies by a curve (along the outline, say) takes that curve's point; one that misses both
@@ -189,7 +201,7 @@ turn and comes back to this one. Planes keep their own `visible`, which is data.
 
 ## Annotation status
 
-`core/annotationStatus.ts` is pure: `annotationStatus(state, found)` gives the items of the specimen's type, done or not, and the count without the optional ones. All go by the project but the faces, whose regions come as soon as there are an axis and an edge: those take `found`, the regions as found on the mesh (`area` null: no piece, so the two are not apart, `notApart`). The open model hands in `App.regions`; the folder's list (`App.workspaceInfo().completion`) the states and `derived.regions` in `ProjectIndex`, read in the background when the folder opens, with no model; a file that stored none goes by the regions being there. The edge counts when its ends reach a closed platform outline (`platformEndsOf`, kept per state of the list: `notMeeting` otherwise, and the pill selects that edge). `App.updateStatus` runs after each store change and redraws the pills (`#annotation-status`, `.viewport-ui`) only when the key changes; a change of the count also refreshes the folder's list. `App.goToStatus` is the click. `App.nextCurveType` is view state: `ToolContext.takeNextCurveType` hands it to `DrawCurveTool.finish`, which calls `addCurveOfType`: one `CompoundCommand` with what `setCurveType` would do (`typeChanges`: the outline it replaces, the regions that follow). Changing tool drops it. `App.fitStatus` follows the view's width by a `ResizeObserver` (`STATUS_COLLAPSE_PX`); a click on the count opens or closes the pills unless the pointer already holds them open.
+`core/annotationStatus.ts` is pure: `annotationStatus(state, found, gm, blank)` gives the items of the specimen's type, done or not, and the count without the optional ones. All go by the project but the faces, whose regions come as soon as there are an axis and an edge: those take `found`, the regions as found on the mesh (`area` null: no piece, so the two are not apart, `notApart`). The open model hands in `App.regions`; the folder's list (`App.workspaceInfo().completion`) the states and `derived.regions` in `ProjectIndex`, read in the background when the folder opens, with no model; a file that stored none goes by the regions being there. A core with a scar region also has the optional item `scar_regions`, done when no piece of its surface is without a region: `blank`, how many are, slivers aside (`App.fillInfo`; null while they are not known, and in the folder's list, which has no model: no item then); a click goes to the first piece left to the user (see "Surface regions"). The edge counts when its ends reach a closed platform outline (`platformEndsOf`, kept per state of the list: `notMeeting` otherwise, and the pill selects that edge). `App.updateStatus` runs after each store change and redraws the pills (`#annotation-status`, `.viewport-ui`) only when the key changes; a change of the count also refreshes the folder's list. `App.goToStatus` is the click. `App.nextCurveType` is view state: `ToolContext.takeNextCurveType` hands it to `DrawCurveTool.finish`, which calls `addCurveOfType`: one `CompoundCommand` with what `setCurveType` would do (`typeChanges`: the outline it replaces, the regions that follow). Changing tool drops it. `App.fitStatus` follows the view's width by a `ResizeObserver` (`STATUS_COLLAPSE_PX`); a click on the count opens or closes the pills unless the pointer already holds them open.
 
 ## Generic specimens
 
@@ -198,7 +210,7 @@ The type is one code in `SPECIMEN_TYPES`, and what it means is said where each t
 * `core/fields.ts`: `offeredOptions` leaves a field that takes free text with nothing else, so `keyedOptions` gives `['custom']`, and `customValue` keeps what was typed; `isUpperRegion(type, specimen)` and `isBoundaryCurve` say there is no upper layer, `layerCurves` that the lower layer is cut by all the curves. `isCustomValue` knows nothing of the type: a preset code from another type keeps its label and is shown, not offered (`customField`), as older codes are.
 * `hasEdgeAngles` (`core/fields.ts`) is true of all three types, `hasWorkingEdges` of a flake alone. `measuresEdgeAngle` says which curves are measured: as the user said (`curve.edgeAngle`), else a `core_edge` on a core or a flake and an `edge` on a flake; none of a generic specimen's, whose types are free text. `takesWorkingEdges` is narrower: a flake's `edge` curves, while measured. Working edges (the W tool, E1…), the retouch layers and the retouch indices go by it, so ticking another curve gives that curve its angles and nothing else. On a core, a generic specimen and a flake's other curves the tables' `working_edge` is empty (`edgeLabels`). What a type does not have stays in the state and the file (`workingEdges`), and comes back with the type. They are called edge angles, 边缘角度 in Chinese, on every type; EPA is a flake's angle at the platform alone. `batchSpecimen` leaves out what a file stored under another type, so the tables say the same as the open model. The symmetry references are every type's.
 * `core/actions.ts`: `isScarRegion` keeps "scar" a word, with no scar made; `setSpecimenType` moves frames only across `flake`, so `core` and `generic` share one, and `updateSpecimen` clears a core's corrections by face whichever of the two turned it.
-* `App.isCore`, `isGeneric` and the sections' `visible` choose tools, panels and exports (`App.exportables`, `batchOutputs`, whose kinds may name who they are for). `compute/planes.ts` holds `planeMethodsOf`. `arrowColorModeOf` falls back to one colour without changing the user's display setting, which comes back with the type. `App.inLowerLayer` keeps out the regions with `auto: true` that a flake left, which on a core go by being upper.
+* `App.isCore`, `isGeneric` and the sections' `visible` choose tools, panels and exports (`App.exportables`, `batchOutputs`, whose kinds may name who they are for). `compute/planes.ts` says what planes can be fitted to on each type (`planeChoices`). `arrowColorModeOf` falls back to one colour without changing the user's display setting, which comes back with the type. `App.inLowerLayer` keeps out the regions with `auto: true` that a flake left, which on a core go by being upper.
 
 Nothing else needs to know the type: flake-only code already stops at `isFlake`. No field definition file: that was the removed "recording scheme".
 
@@ -278,7 +290,9 @@ the workspace but loading, and the 3D view asks for frames only while a tween ru
 * **Axis colours** (`--axis-x`, `--axis-y`, `--axis-z`): red, green and blue for X, Y and Z in the view's corner, one
   set per theme so that both read on the view's ground.
 * **Fitted planes** (`render/planeLayer.ts`, see "Fitted planes"): a rounded rectangle fitted to the plane's section, a thin
-  outline, a translucent fill; the selected plane shows a sparse grid and a slim normal.
+  outline, a translucent fill; the selected plane shows a sparse grid and a slim normal. A group's planes, one for each region of
+  a type, are no larger than their regions and stay in the background, the outline and the faint fill alone; the one of the
+  region pointed at or selected is drawn as a selected plane.
 * **Measures in the sidebar** (`ui/sidebar.ts`, `styles.css`): a group's title (`.measure-group-title`) is in the
   interface's own type (12 px, 500, `--ink-2`), a fine line above every group but the first; a small table's heads are
   monospaced (11 px, `--ink-3`, no letter spacing) and its corner says what the table measures and its unit
@@ -367,7 +381,7 @@ turnFrame / flipFrame`; each button press is one undo step, a fine-turn drag is 
 camera on the frame (looking along −Z, +Y up); nothing transforms the model or stored coordinates.
 
 * **Sources.** `view`, `plane:P1` (with `; vertical:S1` from an arrow), `technological_axis` (a flake's),
-  `model` and `normals`. `model` (`modelFileFrame`) is the file's own x, y, z as X, Y, Z (an orientation made in
+  `model`, `normals` and `vertices`. `model` (`modelFileFrame`) is the file's own x, y, z as X, Y, Z (an orientation made in
   other software), the origin at the centre of the bounding box. `normals` is `compute/normalFrame.ts`
   (`normalTensorFrameSteps`, pure, in slices; the app keeps the result per model): the normal tensor
   T = Σ aᵢ nᵢ nᵢᵀ over the triangles (aᵢ the area, nᵢ the unit normal); the eigenvector of the largest eigenvalue
@@ -389,7 +403,11 @@ camera on the frame (looking along −Z, +Y up); nothing transforms the model or
 
   The constants are `NORMAL_FRAME`, written with the frame and into the manifest. The mesh's closedness comes from the
   measure pass, so `App.frameByNormals` waits for it. A frame turned afterwards keeps its `normals`.
-* **A folder's default frame** (`App.defaultFrame`, `LithicAnalyst/default-frame.json`; none, `normals` or `model`; none
+
+  `vertices` ("Whole-model plane") is the frame of the plane fitted to all the vertices (`vertexPlaneFrameSteps`, same file): that of a fitted
+  plane (`planeFrame`: the origin at the vertices' mean, X along their first principal axis), Z to the side with the larger area by the rule above,
+  its tie included. Only a folder's default frame sets it (`App.frameByVertices`).
+* **A folder's default frame** (`App.defaultFrame`, `LithicAnalyst/default-frame.json`; `DEFAULT_FRAMES`: none, `normals`, `vertices` or `model`; none
   at first): shared in the folder like the settings of the measurements. At the end of `openWorkspaceMesh`, `giveDefaultFrame` sets
   it (`applyDefaultFrame`, one undo step) on a core or a generic specimen that has no frame and never was given one
   (`wantsDefaultFrame`), and notes `specimen.defaultFrameApplied`. The note is in the step's *before* state too, so that
@@ -401,7 +419,7 @@ camera on the frame (looking along −Z, +Y up); nothing transforms the model or
   +Y sends the right side back (swivel right); `flipFrame` is 180° about Y (up stays up, the other face comes
   forward). Buttons turn by 90°, the sliders up to ±45° from where they started (one undo step) and go back to 0.
   `turnedSource` adds `; turned` once when the source no longer says how the matrix was made: any turn of a
-  computed source (`COMPUTED_FRAME_SOURCES`: `technological_axis`, `model`, `normals`), and any turn about X or
+  computed source (`COMPUTED_FRAME_SOURCES`: `technological_axis`, `model`, `normals`, `vertices`), and any turn about X or
   Y of a view or a plane (a turn on the page about Z is part of setting those up).
 * **The axes in the view's corner** (`render/axisGizmo.ts`, `AxisGizmo`): an SVG in `.vp-stack`, over the lower left,
   drawn after each frame of the main view (`Viewer.onAfterRender`; nothing when the pose has not changed). About 60 px
@@ -490,9 +508,14 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
   each seed's piece, flags two seeds in one piece and totals the areas by type.
 * The app repartitions when curves change and re-resolves when regions or scars change. Seeds
   are located with the BVH (closest triangle). `render/regionLayer.ts` paints the pieces with
-  one mesh each, sharing the scan's vertex buffer; it sits in the scene (not the annotation
+  one mesh each, sharing the scan's vertex buffer and its bounding sphere (three.js would work out
+  one for each piece, over all the scan's vertices); it sits in the scene (not the annotation
   overlay), so figures can include the colours.
-* `App.curveChains` joins open curves to others they stop just short of (`joinOpenEndsSteps`), or the two sides would run together through the gap. An end of a boundary curve goes to another boundary curve when one is within reach, whatever lies nearer, or the upper layer would stay open; with none in reach it goes to what is, for the lower layer. Each chain keeps its links, and the lower layer takes them all, so it still holds all that the upper does.
+* `App.curveChains` finds the mesh edges along all the curves in one sliced job (each curve by itself is too short ever to give way) and joins open curves to others they stop just short of (`joinOpenEndsSteps`), or the two sides would run together through the gap. An end of a boundary curve goes to another boundary curve when one is within reach, whatever lies nearer, or the upper layer would stay open; with none in reach it goes to what is, for the lower layer. Each chain keeps its links, and the lower layer takes them all, so it still holds all that the upper does.
+  Three open ends or more (`MEETING_ENDS`) that stop short of the point they should meet in, as where three scars come together, all go to one vertex
+  (`meetingEnds`, within the same reach; no two of them more than twice as far apart): the end with the least sum of distances to the others, or the nearest
+  vertex of a curve passing there. Joined two by two, they left a hole in the middle, and the pieces round it were one. A path between two vertices is always found
+  from the one with the higher number, so that it is the same from either end.
 * **Open ends**: `joinOpenEndsSteps` returns `JoinedCurves`, the chains and, per open curve, its two ends (`CurveEnd`: joined, the distance to the nearest curve it is judged against and which; null for a closed curve). An end is judged against the boundary curves when the curve goes to them (a boundary curve, a flake's retouch curve) and there are any, else against every curve; it is joined when it lies on that curve or was linked to it within `JOIN_REACH_EDGES` mean edges. `App.updatePartition` keeps them by curve id (`curveEndsOf`, view state, never in the file) for `App.curveEnds`, which the curve's details read: a back ridge that parts off no back says per end how far the nearest boundary curve is, the reach and whether it joined (`backWhy`), in the declared unit or coordinate units. In the annotate mode `CurveLayer.setEnds` draws each open curve's ends (`EndRings`: points the anchors' size in the curve's colour, filled joined, hollow not; hidden curves and ends behind the model are left out).
 * **Two layers**: the type says the layer (`isUpperRegion`). `App.updatePartition` cuts twice: the lower layer along all the curves' mesh edges,
   the upper along those of the boundary curves (`isBoundaryCurve`, by the specimen's type), kept while they do not change. Since one set of edges holds
@@ -529,6 +552,21 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
   or sequence has it. A click on a core's whole face (the lower piece is the upper piece, the edge has cut the
   surface, no region there) makes a flaking surface with no scar. The region type list sets the upper types
   apart with a thin line before and after (`.opt-sep`).
+* **Filling** (`compute/fillRegions.ts`, pure): every piece of the lower layer without a region gets a verdict at once, and the regions card shows how many of each
+  there are. `fillPlan` goes by the first rule that holds. A strip, twice its area over its border's length no more than `FILL_STRIP_EDGES` (2) mean edge lengths or
+  `FILL_STRIP_SIZE_PCT` (3) % of S, whichever is more, and no arrow starting in it (one in which one does is a narrow scar): left alone, only counted. Within a
+  closed curve of the type cortex or joint, the innermost of them (`surfaceOutlines`, `piecesWithin`: what the curve parts off, less the largest part): that type.
+  One arrow starts in it (`startPiece`), of a scar with no region yet, and it is no larger than `FILL_MAX_AREA_RATIO` (4) times the square of the arrow's length:
+  that scar. Else the user says, with the reason (`many_arrows`, `too_large`, `arrow_linked`: its scar has a region elsewhere, `no_arrow`). `piecesLeftOut` are not
+  asked about: those with a region, a part of the specimen not divided further that has one, a flake's ventral face and platform. Where the pieces meet
+  (`pieceBordersSteps`) is found once per partition, in slices; the verdicts are cheap and follow every change (`App.updateFill`, `planFill`). "Fill" makes all the
+  regions in one undo step (`fillRegions` → `AddRegionsCommand`), each with its seed in the middle of the piece's triangle furthest from its border over the surface,
+  so that it stays there when a curve is moved a little (`pieceSeedsSteps`, for all pieces at once, in slices, started as the button is hovered). While the button is
+  hovered or focused the pieces are painted, those that would be filled fainter than regions, those left to the user grey. "Undecided" and the buttons beside it go
+  through the latter (`App.showPending`: the view turns to it, `pieceView`), and the type chosen there makes that region and goes on to the next (`setPendingType`;
+  of several arrows, once the scar is chosen).
+* **Where an arrow starts**: `startRegionsOf` (`compute/projectRegions.ts`) gives the region of the upper layer each arrow starts in, by `startPiece` on that layer, for
+  `derived.startRegions` and `scar_vectors.csv`.
 * **Notes**: regions, fixed landmarks and working edges have a `note` (`setRegionNote`, `setLandmarkNote`, `setWorkingEdgeNote`;
   typing merges into one step by a merge key, as scars' and curves' notes do: `UpdateRegionCommand`, `SetLandmarksCommand`,
   `SetWorkingEdgesCommand`). A generic specimen's arrows show the note field alone. `landmarks.csv` takes the fixed landmarks' notes by
@@ -1009,7 +1047,9 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   `?worker&inline` into the single file; `io/meshJobs.ts` is the shared work, `io/meshMeasurer.ts`
   the client); where no worker can be made or it does not answer, the same jobs run on the page in
   slices. The open model uses what is on screen. What goes by the settings of the measurements and was stored with others than the
-  folder's now is measured again after that, with every sweep (`App.resultsOfFolder`, see "Settings of the measurements").
+  folder's now is measured again after that, with every sweep (`App.resultsOfFolder`, see "Settings of the measurements"). So is what goes by the
+  regions (`ResultsAsked.regions`) where a file has a region plane without its `rms`, or arrows and regions of the upper layer but not which of these the arrows
+  start in (`derived.startRegions`): one written before they were stored, or after an IGES import into a folder's files, whose models are not opened.
 * **Figures for the whole folder** (`App.batchFigures`, "whole folder" in the figure section)
   open each model in the viewer, wait until regions and sections are computed (`App.settled`) and
   render the figure with the current settings. They need the page in front: a wake lock keeps the
@@ -1118,10 +1158,20 @@ sections on the views (see "Figures"). The label ("X1", …) can be changed in t
 
 ## Fitted planes
 
-* A `Plane` stores only its inputs (method, completeness filter, curves, `upHint`);
-  `compute/planes.ts` (`computePlane`) derives centre, normal and frame matrix from them. The
+* A `Plane` stores only its inputs (method, completeness filter, curves, regions or their type, `upHint`);
+  `compute/planes.ts` (`computePlane`) derives centre, normal, frame matrix, `rms` and `area` from them. The
   app recomputes all planes on every change of scars, curves or planes (cheap), and stores the
   results under `derived.planes` when saving.
+* What a plane is fitted to is chosen as it is added: `planeChoices` lists what the specimen has (the core's edge, the whole model, one line for each
+  type of its regions with their number, curves and regions to choose, the arrows' directions and starts), and what it has not is not listed.
+* Regions are fitted on the mesh: `regionFitsSteps` (`compute/projectRegions.ts`), in slices, once the regions are known and only when they are others than before
+  (`App.updateRegionFits`). `region` is one plane of all its regions; `each_region` a **group**, one `Plane` with a `regionType` and a plane for each region of that type
+  (`PlaneResult.regions`), which follows the regions. A group's normals face out of the model, by the triangles' own (area-weighted, `orientationSign`), with no `upHint` and no
+  flip; a group is offered for no specimen frame, symmetry reference or bicone. Each fit has the region's outline in its plane (`planarHullSteps`) for the drawing.
+* **The angle reference** (`ProjectState.planeReference`: `auto`, `none` or a plane; `SetPlaneReferenceCommand`): the plane whose angles with the others go into
+  `planes.csv`. `referencePlane` says which it is: `auto` is the first plane through curves that are all core edges (`onCoreEdge`). `againstReference` gives the angle and the side:
+  for a group's planes with the reference's normal turned to the side the plane's centre lies on (0–180°), for a plane whose normal says nothing of in and out the acute one. A
+  centre nearer to the reference than `REFERENCE_SIDE_TOLERANCE` of the model's size is on neither side. The angles are only exported, not shown (design principle 22).
 * The `all_vertices` plane and the plane frames use the vertex PCA computed with the other
   mesh measurements. Sections of the model by each plane (`intersectPlaneSteps`, using the
   edge table kept from that pass) run in slices and are cached per plane position.
@@ -1131,14 +1181,17 @@ sections on the views (see "Figures"). The label ("X1", …) can be changed in t
   a nearly round section (λ₂ / λ₁ > `PLANE_ROUND_RATIO`) or none takes the specimen frame's x in the plane, else the world axis
   furthest from the normal; the extent of the points along u and v with a margin of `PLANE_MARGIN` × the longer side, corners of
   `PLANE_CORNER` × the shorter side; with no section (not computed yet, or no cut) the box's eight corners stand for its points, and
-  the section arriving changes the shape at once. Its grid: the least step of 1, 2, 5 × 10^k with at most `GRID_MAX_CELLS` cells
+  the section arriving changes the shape at once. A group's plane goes by its region's outline in place of the section, with a margin
+  of `REGION_MARGIN` (0.05). Its grid: the least step of 1, 2, 5 × 10^k with at most `GRID_MAX_CELLS` cells
   along the longer side, lines through the centre cut to the rounded rectangle (no numbers: no scale). A symmetry reference's
   rectangle is fitted to its plane's section, or to its curve's points.
 * `PlaneVisual` draws the fill (a fan, double-sided, no depth writes), the grid (`LineSegments2`, 1 px), the outline (`Line2`,
   1.2 px, no halo), the normal (a 1.5 px line from the centre, 0.4 × the shorter side, ending in a 6 px dot) and the section, in that
   render order; no line writes depth, so none flickers against the fill. Its looks (`PLANE_LOOKS`): not selected (fill 0.06,
-  outline 0.5, no grid, no normal), selected (0.12, 0.95, grid 0.28, the normal) and the present mode's (0.10, 0.9, grid 0.25, no
-  normal; no selection there). Another look fades in `PLANE_STYLE.FADE_MS` by `Viewer.tween`; a plane coming into view, a button
+  outline 0.5, no grid, no normal), selected (0.12, 0.95, grid 0.28, the normal), of a selected group (0.06, 0.95, no grid, no
+  normal) and the present mode's (0.10, 0.9, grid 0.25, no
+  normal; no selection there). `PlaneLayer.syncGroups` draws the groups' planes, in the measure mode alone; `PlaneLayer.point` makes that of the region under the cursor
+  stand out (`App.groupRegionAt`, which also lets a click select the region). Another look fades in `PLANE_STYLE.FADE_MS` by `Viewer.tween`; a plane coming into view, a button
   held on the view (`Viewer.pressed`) or reduced motion give the end at once.
 
 ## Data model

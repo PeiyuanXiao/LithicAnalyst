@@ -98,6 +98,7 @@ describe('the default frame of a folder', () => {
     expect(classify(DEFAULT_FRAME_FILE)).toBeNull();
     expect(parseDefaultFrame({ source: 'normals' })).toBe('normals');
     expect(parseDefaultFrame({ source: 'model' })).toBe('model');
+    expect(parseDefaultFrame({ source: 'vertices' })).toBe('vertices');
     for (const x of [null, {}, { source: 'view' }, 'model']) expect(parseDefaultFrame(x)).toBe('none');
   });
 });

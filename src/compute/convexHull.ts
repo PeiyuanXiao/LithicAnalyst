@@ -209,3 +209,25 @@ function leftovers(alive: boolean[], fv: number[], outside: number[][], skip: nu
 }
 
 export const convexHull = (positions: ArrayLike<number>): Uint32Array => runSync(convexHullSteps(positions));
+
+/**
+ * The outline of points in a plane (their convex hull, monotone chain): the points on it going round, the first again at the end. Each point
+ * is [x, y, what it stands for]; the points are sorted in place.
+ */
+export function* planarHullSteps(points: Array<[number, number, number]>): Steps<Array<[number, number, number]>> {
+  points.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  yield;
+  const side = (o: readonly number[], p: readonly number[], q: readonly number[]) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+  const outline: Array<[number, number, number]> = [];
+  for (const p of points) {
+    while (outline.length >= 2 && side(outline[outline.length - 2], outline[outline.length - 1], p) <= 0) outline.pop();
+    outline.push(p);
+  }
+  const lower = outline.length + 1;
+  for (let i = points.length - 2; i >= 0; i--) {
+    const p = points[i];
+    while (outline.length >= lower && side(outline[outline.length - 2], outline[outline.length - 1], p) <= 0) outline.pop();
+    outline.push(p);
+  }
+  return outline;
+}

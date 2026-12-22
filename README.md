@@ -81,7 +81,7 @@ Requires Node.js ≥ 20.
 |:-----------------------|:-----------------------|:-----------------------|
 | Draw arrow | A | Direction of a flake scar, from the point of percussion to the termination; completeness and termination type |
 | Draw curve | P | Polyline on the surface that follows ridges and valleys: scar outlines, edges, platform outlines, back ridges |
-| Region | R | Surfaces bounded by curves: scar, cortex, joint, damage, retouch; a flake’s platform, ventral and dorsal faces and back; each can be exported as a PLY mesh |
+| Region | R | Surfaces bounded by curves: scar, cortex, joint, damage, retouch; a flake’s platform, ventral and dorsal faces and back; the pieces the curves leave can be filled all at once, scars by their arrows; each can be exported as a PLY mesh |
 | Relation, Sequence | B, Q | Which scar cuts which, and removal sequences, with a live Harris matrix |
 | Landmark | K | Named fixed landmarks; curve semilandmarks along curves |
 | Technological axis | T | A flake’s axis from the point of percussion, which sets its coordinate system |
@@ -95,6 +95,7 @@ Requires Node.js ≥ 20.
 | Surface area, volume | Of the whole model (volume on closed meshes only) |
 | Platform and bulb | Width and depth (straight and along the surface), area; exterior platform angle (EPA; Grosman et al., 2022), interior platform angle (IPA) and platform surface interior angle (PSIA; McPherron et al., 2020); bulb angle (Li et al., 2022); bulb surface angle (BSA) and vertical interval (VI) of the bulb (Nagai, 2026). The EPA is taken at the distances of the edge angles, the bulb angle at its own, set by the user as a percentage of specimen size (the cube root of its volume), also as a continuous series |
 | Edge angles | Of a flake’s edge, a core’s edge or any curve the user ticks, on flakes, cores and generic specimens, every 1 mm along it, at distances from it the user sets as a percentage of specimen size (the cube root of its volume), also as a continuous series; by three methods: three points, two lines (Schunk et al., 2023) and surface average (Valletta et al., 2020, Artifact3-D) |
+| Fitted planes | Least-squares planes of a core’s edge or other curves, of the whole model, of chosen regions together, or of every region of a type by itself (such as each scar); `planes.csv` has each plane’s angle with a reference plane, such as that of a discoid core’s edge |
 | Volumetric configuration | Cores: faciality, flaking surfaces and their relations, platforms and polarity, on a box or bicone model, drawing on the Logical Analytical System |
 | Symmetry | About a plane the user chooses (a fitted plane, a closed curve or a frame’s mid-plane): volume, area and shape symmetry (shape as mirror overlap, the flip test in 3D; Hardaker & Dunn, 2005), the two sides’ volumes and areas and, as a supplement, mirror deviation |
 | Manual | Distances (straight and along the surface), angles, sections |

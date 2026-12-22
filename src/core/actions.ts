@@ -2,7 +2,9 @@ import {
   AddCurveCommand,
   AddMeasurementCommand,
   AddPlaneCommand,
+  SetPlaneReferenceCommand,
   AddRegionCommand,
+  AddRegionsCommand,
   AddSectionCommand,
   AddScarCommand,
   CompoundCommand,
@@ -43,7 +45,7 @@ import { backRidges, curveFieldByKey, defaultAttributes, defaultCurveAttributes,
 import { curveLabelForNumber, labelForNumber, nowIso, uuid } from './ids';
 import { landmarkData, symmetryData, type LandmarkData, type ProjectStore, type SymmetryData } from './store';
 import { retouchSettingsOf, type RetouchAxisChoice, type RetouchSettings } from './types';
-import type { GmConfig, ImportRecord, Sampling, SamplingKind, SamplingSet, SamplingSweep, AttributeValue, ConfigCorrections, Curve, CurveCompletion, Landmark, Measurement, MeasureType, Plane, PlaneMethod, ProjectState, Region, RegionType, Relation, RelationKind, Scar, ScarWithVector, Section, SemilandmarkSet, Sequence, SpecimenFrame, SpecimenInfo, SymmetryRef, SymmetrySource, TechnologicalAxis, Vec3, WorkingEdge } from './types';
+import type { GmConfig, ImportRecord, Sampling, SamplingKind, SamplingSet, SamplingSweep, AttributeValue, ConfigCorrections, Curve, CurveCompletion, Landmark, Measurement, MeasureType, Plane, PlaneReference, ProjectState, Region, RegionType, Relation, RelationKind, Scar, ScarWithVector, Section, SemilandmarkSet, Sequence, SpecimenFrame, SpecimenInfo, SymmetryRef, SymmetrySource, TechnologicalAxis, Vec3, WorkingEdge } from './types';
 import { copy, distance } from './vec';
 
 /** High-level, undoable operations. UI code calls these, never the store's "_" methods. */
@@ -508,17 +510,21 @@ export function deleteMeasurement(store: ProjectStore, id: string): void {
 
 // ---------------------------------------------------------------- planes
 
-/** A new plane; `upHint` is the direction toward the viewer at the time. */
-export function addPlane(store: ProjectStore, method: PlaneMethod, upHint: Vec3): Plane {
+/** What a new plane is fitted to: the method, the curves it starts with, the type of regions of a group. */
+export type NewPlane = Pick<Plane, 'method'> & Partial<Pick<Plane, 'curveIds' | 'regionType'>>;
+
+/** A new plane (or a group of them); `upHint` is the direction toward the viewer at the time. */
+export function addPlane(store: ProjectStore, input: NewPlane, upHint: Vec3): Plane {
   const n = store.state.nextPlaneNumber;
   const t = nowIso();
   const plane: Plane = {
     id: uuid(),
     label: `P${n}`,
-    method,
+    method: input.method,
     excludeCompleteness: [],
-    curveIds: [],
+    curveIds: [...(input.curveIds ?? [])],
     regionIds: [],
+    regionType: input.method === 'each_region' ? (input.regionType ?? null) : null,
     upHint: copy(upHint),
     visible: true,
     createdAt: t,
@@ -542,11 +548,6 @@ function updatePlane(store: ProjectStore, id: string, labelKey: string, change: 
   after.modifiedAt = nowIso();
   store.history.execute(new UpdatePlaneCommand(labelKey, structuredClone(before), after));
 }
-
-export const setPlaneMethod = (store: ProjectStore, id: string, method: PlaneMethod): void =>
-  updatePlane(store, id, 'cmd.editPlane', (p) => {
-    p.method = method;
-  });
 
 /** Leave a completeness category out of (or back into) a scar_starts plane. */
 export const setPlaneExclusion = (store: ProjectStore, id: string, code: string, excluded: boolean): void =>
@@ -582,6 +583,12 @@ export const setPlaneVisible = (store: ProjectStore, id: string, visible: boolea
   updatePlane(store, id, 'cmd.editPlane', (p) => {
     p.visible = visible;
   });
+
+/** What the planes' exported angles are taken against: a single plane's id, `none`, or `auto`. */
+export function setPlaneReference(store: ProjectStore, reference: PlaneReference): void {
+  const before = store.state.planeReference;
+  if (before !== reference) store.history.execute(new SetPlaneReferenceCommand(before, reference));
+}
 
 // ---------------------------------------------------------------- sections
 
@@ -654,6 +661,16 @@ export function addRegion(store: ProjectStore, seed: Vec3, type: RegionType, sca
   parts.push(new AddRegionCommand(region, n));
   store.history.execute(parts.length === 1 ? parts[0] : new CompoundCommand('cmd.addRegion', parts));
   return region;
+}
+
+/** Regions in several pieces of surface at once (`compute/fillRegions.ts`), in one undo step; a scar's goes to the scar given. */
+export function fillRegions(store: ProjectStore, pieces: ReadonlyArray<{ seed: Vec3; type: RegionType; scarId: string | null }>): Region[] {
+  if (!pieces.length) return [];
+  const n = store.state.nextRegionNumber;
+  const t = nowIso();
+  const regions = pieces.map((p, i): Region => ({ id: uuid(), label: `R${n + i}`, seed: copy(p.seed), type: p.type, scarId: p.scarId, note: '', createdAt: t, modifiedAt: t }));
+  store.history.execute(new AddRegionsCommand(regions, n + regions.length));
+  return regions;
 }
 
 /** A region that has a scar: on a generic specimen "scar" would be the user's own word, with no scar to it. */
