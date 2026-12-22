@@ -2577,6 +2577,23 @@ input[type="checkbox"]:disabled {
   color: var(--ink-3);
 }
 
+/* one that a setting is lacking for: a press goes to it */
+.measure-unset {
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease);
+}
+
+.measure-unset:hover {
+  background-color: var(--hint-hover);
+}
+
 /* a row that is no measure of the specimen: it recedes */
 .num-grid .is-quiet {
   color: var(--ink-3);
@@ -4327,6 +4344,11 @@ input[type="checkbox"]:disabled {
   grid-template-columns: auto auto auto minmax(0, 1fr);
 }
 
+/* (what a summary writes anyway: no boxes) */
+#export-folder-files .export-item {
+  grid-template-columns: auto auto minmax(0, 1fr);
+}
+
 .export-item.is-empty {
   color: var(--ink-2);
   cursor: default;
@@ -5390,40 +5412,16 @@ input[type="checkbox"]:disabled {
   opacity: 0.55;
 }
 
-.edge-chart-band {
-  fill: var(--ink);
-  opacity: 0.08;
+/* no angle in view: the reason in the chart's place */
+.edge-chart.is-empty .edge-chart-legend,
+.edge-chart.is-empty .edge-chart-plot {
+  display: none;
 }
 
-.edge-chart-threshold {
-  stroke-width: 1.5px;
-  stroke-dasharray: 5 3;
-  pointer-events: none;
-}
-
-/* the mean of the cell under the pointer */
-.edge-chart-mean {
-  stroke-width: 1.2px;
-  stroke-dasharray: 2 2;
-  pointer-events: none;
-}
-
-.edge-mean-box {
-  margin-block: 6px 10px;
-}
-
-/* the method and distances the chart and the colours show: as a fixed cell */
+/* the distance the chart and the colours show, in a table of its values: as a fixed cell */
 .measure-table td.is-chosen {
   background: var(--accent-soft);
   color: var(--accent-text);
-}
-
-.edge-chart-threshold-grip {
-  stroke: transparent;
-  pointer-events: stroke;
-  stroke-width: 10px;
-  cursor: ns-resize;
-  touch-action: none;
 }
 
 .gm-items {
@@ -5602,30 +5600,6 @@ input[type="checkbox"]:disabled {
   padding-left: 16px;
   font-size: var(--step--1);
   color: var(--ink-2);
-}
-
-.sharp-rule {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.sharp-rule .ctl-select {
-  flex: 1 1 88px;
-  min-width: 0;
-}
-
-.sharp-rule input[type='number'] {
-  flex: 1 1 68px;
-  min-width: 0;
-}
-
-.edge-legend-swatch {
-  display: inline-block;
-  width: 14px;
-  height: 8px;
-  border-radius: 999px;
 }
 
 .edge-chart-cross {
@@ -5877,69 +5851,43 @@ input[type="checkbox"]:disabled {
   box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 
+/* the fitted length, on one line; the folder's mark at its end, there too when a warning takes a second */
 .retouch-fit-row {
   display: flex;
-  align-items: center;
   gap: 6px;
 }
 
-.retouch-fit-row .ctl-range {
-  flex: 1 1 auto;
+.retouch-fit-line {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.retouch-fit-row .ctl-input {
+  width: 52px;
+  height: 26px;
   min-width: 0;
+  padding: 0 6px;
+  font-size: 12px;
 }
 
-.retouch-fit-box {
-  flex: 0 0 58px;
-  width: 58px;
+/* (no higher than the box: the card keeps its height when it comes) */
+.retouch-fit-row .btn {
+  height: 26px;
+  min-height: 0;
 }
 
-/* the volume removed along the fitted lengths: what and its unit at the top left, its range and the lengths' at the axes' ends */
-.retouch-fit-curve {
-  display: block;
-  width: 100%;
-  min-width: 260px;
-  height: auto;
+.retouch-fit-row .ctl-input.is-invalid {
+  border-color: var(--danger);
+}
+
+.retouch-fit-row .sampling-shared {
+  align-self: flex-start;
   margin-top: 6px;
-  overflow: visible;
-}
-
-.fit-plot-title {
-  font: 400 11px var(--font-ui);
-  fill: var(--ink-2);
-}
-
-.fit-plot-num {
-  font: 400 11px var(--font-data);
-  font-variant-numeric: tabular-nums;
-  fill: var(--ink-3);
-}
-
-.fit-plot-axis {
-  fill: none;
-  stroke: var(--line);
-  stroke-width: 1;
-}
-
-.fit-plot-line {
-  fill: none;
-  stroke: var(--ink-2);
-  stroke-width: 1.25;
-}
-
-.fit-plot-w {
-  stroke: var(--accent-line);
-  stroke-width: 1;
-  stroke-dasharray: 3 3;
-}
-
-.fit-plot-dot {
-  fill: var(--accent);
-  stroke: var(--ink);
-  stroke-width: 0.75;
-}
-
-.fit-plot-wlabel {
-  fill: var(--ink);
 }
 
 .retouch-table {

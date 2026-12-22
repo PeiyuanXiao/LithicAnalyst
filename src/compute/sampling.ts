@@ -1,12 +1,16 @@
-import type { SamplingSet, SamplingSweep } from '../core/types';
+import type { SamplingKind, SamplingSet, SamplingSweep } from '../core/types';
 
 /**
- * Where the angles taken at a distance are taken: d = k × S, with S the specimen's size (the cube root of its volume, in the coordinate
- * unit) and k a percentage the user gives. Edge angles, a flake's exterior platform angle and its bulb angle each have their own set of
- * values (`Sampling`, core/types.ts), and a sweep beside it: a run of values at a step, worked out only when it is exported.
+ * Lengths that go by the specimen's size: d = k × S, with S the cube root of its volume (in the coordinate unit) and k a percentage the
+ * user gives (`Sampling`, core/types.ts). The angles taken at a distance along the section have two sets of them, one for the edge angles
+ * and a flake's exterior platform angle, one for its bulb angle; beside each a sweep: a run of values at a step, worked out only when it
+ * is exported. The length the retouch indices fit the original surface lines to is another.
  */
 
-/** The most values added one by one, for each of the three. */
+/** The set of distances each of a flake's angles is taken at: EPA is the angle of the edge between the platform and the dorsal face, so it takes the edges'. */
+export const FLAKE_ANGLE_SAMPLING = { epa: 'edge', bulb: 'bulb' } as const satisfies Record<string, SamplingKind>;
+
+/** The most values added one by one, for either set. */
 export const SAMPLING_MAX_VALUES = 4;
 /** The most values of a sweep: a longer one takes none. */
 export const SWEEP_MAX_VALUES = 50;
@@ -45,4 +49,4 @@ export function sweepValues(s: SamplingSweep): number[] {
 }
 
 /** Every distance a set asks for, as percentages: the values added and the sweep's. */
-export const allPcts = (s: SamplingSet): number[] => [...new Set([...s.values, ...sweepValues(s.sweep)])].sort((a, b) => a - b);
+export const allPcts = (s: Readonly<SamplingSet>): number[] => [...new Set([...s.values, ...sweepValues(s.sweep)])].sort((a, b) => a - b);

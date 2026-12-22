@@ -7,7 +7,6 @@ import type { GmResult } from '../compute/gm';
 import { gmConfigSummary, gmInUse } from '../compute/gmTemplate';
 import type { RetouchAngleResult } from '../compute/retouchAngle';
 import type { RetouchIndices } from '../compute/retouchIndex';
-import { SHARP_EDGE_PARAMETERS, sharpOfCurve, sharpRuleLack, type SharpSegment } from '../compute/sharpEdge';
 import { FLAKE_PARAMETERS, type FlakeAngles, type FlakeGeometry, type FlakeMeasures, type FlakeResult } from '../compute/flake';
 import { WORKING_EDGE_PARAMETERS, type WorkingEdgeRow, type WorkingEdgesDerived } from '../compute/workingEdge';
 import { MEASURED_LINE_PARAMETERS, measuredLine } from '../compute/measuredLine';
@@ -15,11 +14,9 @@ import { computePlane, type PlaneResult } from '../compute/planes';
 import type { RegionResult, RegionTotals } from '../compute/regions';
 import { landmarkTable, type LandmarkTable } from '../compute/landmarks';
 import { relationResults, type RelationResults } from '../compute/relations';
-import type { SphereFit } from '../compute/sphere';
 import { SYMMETRY_PARAMETERS, type SymmetryDerived, type SymmetryValues } from '../compute/symmetry';
-import { takesWorkingEdges } from './fields';
 import { measurementUnit, measurementValue } from './measurements';
-import type { MeasureType, ProjectState, SharpEdgeRule, Vec3 } from './types';
+import type { MeasureType, ProjectState, Vec3 } from './types';
 
 /**
  * Size and shape of the whole model, measured automatically when it is opened. Length, width and thickness whatever the
@@ -60,6 +57,8 @@ export interface FlakeDerived {
   ipaBand: IpaBand | null;
   /** The BSA's reference plane as fitted: its reach round P and the surface's robust deviation from it (coordinate units); null: none. */
   bsaReference: { radius: number; noise: number } | null;
+  /** The level of the bulb's outline these measures were taken at (mm): the BSA, the vertical intervals and IPA go by it. */
+  bsaLevel: number;
 }
 
 /** One curve's edge angles. */
@@ -69,12 +68,17 @@ export type EdgeAngleCurve = EdgeAngleResult & { curveId: string };
 
 /**
  * Results computed from the annotations and the mesh (later features add
- * fitted planes, fitted spheres, volumes …). They are recomputed whenever their
+ * fitted planes, volumes …). They are recomputed whenever their
  * inputs change; the project file stores the latest values next to the inputs
  * so external programs can read them without recomputing. On reading a file
  * the stored values are ignored and recomputed.
  */
 export interface DerivedResults {
+  /**
+   * There (and true) when the file was written before everything here had been computed from its annotations: some of the rest may be
+   * missing, or be what it was before the last change. None of it is relied on when the file is read (`upgradeDerived`).
+   */
+  unfinished?: true;
   /** Null until the mesh has been measured. */
   measurements: AutoMeasurements | null;
   /** Principal axes of all vertices (original coordinates; the `all_vertices` plane and the plane frames use them), null until measured. */
@@ -85,8 +89,6 @@ export interface DerivedResults {
   regions: RegionResult[];
   /** Areas by region type and the cortex ratio; null until the mesh is partitioned. */
   regionTotals: RegionTotals | null;
-  /** Sphere fitted to the chosen cortex regions (null without cortex, or before the mesh is partitioned). */
-  nodule: (SphereFit & { regions: string[] }) | null;
   /** Each symmetry reference's planes, sides and mirror deviation, and the parameters (null: no references, or not yet computed). */
   symmetry: SymmetryDerived | null;
   /** Checks of the relations and sequences (scar ids), and the direct relations. */
@@ -105,8 +107,6 @@ export interface DerivedResults {
   retouchAngles: { curves: RetouchAngleCurve[] } | null;
   /** A flake's retouch indices (absent for a core, or before they are computed). */
   retouchIndices?: RetouchIndices;
-  /** The sharp stretches of the curves measured, under the rule (null without a threshold, or without edge angles). */
-  sharpEdge: { rule: SharpEdgeRule; parameters: typeof SHARP_EDGE_PARAMETERS; curves: Array<{ curveId: string; length: number; segments: SharpSegment[] }> } | null;
   /** A flake's points for geometric morphometrics, and the configuration they were made by (null for a core, or before they are computed). */
   gm: GmDerived | null;
   /** The working edges of the curves measured, and the whole of each curve without any (absent: nothing measured). */
@@ -115,11 +115,12 @@ export interface DerivedResults {
 
 /** What derived results need from the mesh (null before it is measured). */
 export interface MeshResults {
+  /** Some of it is still to be computed from the annotations as they are now. */
+  unfinished?: boolean;
   measurements: AutoMeasurements | null;
   /** Principal axes of all vertices, original coordinates. */
   vertices: PrincipalAxes | null;
   regions?: { results: RegionResult[]; totals: RegionTotals } | null;
-  nodule?: (SphereFit & { regions: string[] }) | null;
   /** The symmetry references' results, in the order of the references. */
   symmetry?: readonly SymmetryValues[] | null;
   /** The model's box along the specimen frame or the principal axes (volumetric configuration). */
@@ -148,22 +149,6 @@ export const frameSource = (state: Pick<ProjectState, 'specimen'>): string => st
 /** A curve's edge angles as they are stored: without the points they were taken at, and without the slab, which is with the parameters. */
 const storedEdgeAngles = ({ slab_mm: _slab, ...r }: EdgeAngleCurve): Omit<EdgeAngleCurve, 'slab_mm'> => ({ ...r, stations: r.stations.map(({ at: _at, ...s }) => s) });
 
-/** The sharp stretches of these curves under the project's rule; null without a threshold, without its distance among the edge angles', or without edge angles. */
-function sharpDerived(state: Readonly<ProjectState>, curves: readonly EdgeAngleCurve[]): DerivedResults['sharpEdge'] {
-  const rule = state.sharpEdge;
-  // (of a flake's edge alone: any other curve measured has its angles and no more)
-  const edges = curves.flatMap((r) => state.curves.filter((c) => c.id === r.curveId && takesWorkingEdges(c, state.specimen.type)).map((c) => ({ r, c })));
-  if (sharpRuleLack(rule, state.sampling.edge.values) || !edges.length) return null;
-  return {
-    rule: { ...rule },
-    parameters: SHARP_EDGE_PARAMETERS,
-    curves: edges.flatMap(({ r, c }) => {
-      const s = sharpOfCurve(r, measuredLine(c, state).closed, rule, state.specimen.unit);
-      return s ? [{ curveId: r.curveId, length: s.length, segments: s.segments }] : [];
-    }),
-  };
-}
-
 /** The edges not measured along all of their curve, and where that part of them ends (nothing when there are none). */
 function measuredLines(state: Readonly<ProjectState>): Pick<DerivedResults, 'measuredLines'> {
   const curves = state.curves.flatMap((c) => {
@@ -176,6 +161,7 @@ function measuredLines(state: Readonly<ProjectState>): Pick<DerivedResults, 'mea
 export function computeDerived(state: Readonly<ProjectState>, mesh: MeshResults | null = null): DerivedResults {
   const auto = mesh?.measurements ?? null;
   return {
+    ...(!mesh || mesh.unfinished ? { unfinished: true as const } : {}),
     measurements: auto ? { ...auto } : null,
     vertices: mesh?.vertices ? structuredClone(mesh.vertices) : null,
     manualMeasurements: state.measurements.map((m) => ({
@@ -188,16 +174,14 @@ export function computeDerived(state: Readonly<ProjectState>, mesh: MeshResults 
     planes: state.planes.map((p) => computePlane(p, state, mesh?.vertices ?? null, mesh?.regionFits?.get(p.id) ?? null)),
     regions: mesh?.regions?.results ?? [],
     regionTotals: mesh?.regions?.totals ?? null,
-    nodule: mesh?.nodule ?? null,
     symmetry: mesh?.symmetry?.length ? { parameters: SYMMETRY_PARAMETERS, refs: structuredClone([...mesh.symmetry]) } : null,
     relations: relationResults(state),
     landmarks: landmarkTable(state),
     configuration: state.specimen.type === 'core' ? coreConfiguration(state, mesh?.box ?? null, biconeVolumes(state, mesh?.symmetry)) : null,
-    flake: state.specimen.type === 'flake' && mesh?.flake ? { parameters: FLAKE_PARAMETERS, frameSource: frameSource(state), measures: mesh.flake.measures, geometry: mesh.flake.geometry, angles: mesh.flakeAngles ?? null, ipaBand: mesh.flake.ipaBand, bsaReference: mesh.flake.bsaReference } : null,
+    flake: state.specimen.type === 'flake' && mesh?.flake ? { parameters: FLAKE_PARAMETERS, frameSource: frameSource(state), measures: mesh.flake.measures, geometry: mesh.flake.geometry, angles: mesh.flakeAngles ?? null, ipaBand: mesh.flake.ipaBand, bsaReference: mesh.flake.bsaReference, bsaLevel: mesh.flake.bsaLevel } : null,
     edgeAngles: mesh?.edgeAngles?.length ? { parameters: { ...EDGE_ANGLE_PARAMETERS, slab_mm: mesh.edgeAngles[0].slab_mm }, curves: mesh.edgeAngles.map(storedEdgeAngles) } : null,
     retouchAngles: mesh?.retouchAngles?.length ? { curves: [...mesh.retouchAngles] } : null,
     ...(state.specimen.type === 'flake' && mesh?.retouchIndices ? { retouchIndices: mesh.retouchIndices } : {}),
-    sharpEdge: sharpDerived(state, mesh?.edgeAngles ?? []),
     gm: mesh?.gm && (state.specimen.type === 'flake' || gmInUse(state.gm, state.specimen.type)) ? { config: structuredClone(gmConfigSummary(state.gm)), ...mesh.gm } : null,
     ...(mesh?.workingEdges?.length ? { workingEdges: { parameters: WORKING_EDGE_PARAMETERS, edges: [...mesh.workingEdges] } } : {}),
     ...measuredLines(state),

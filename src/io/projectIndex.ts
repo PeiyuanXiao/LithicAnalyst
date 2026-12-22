@@ -8,7 +8,7 @@ export interface IndexedProject {
   /** Checksum of the model it was made on (null when the file has none). */
   sha256: string | null;
   state: ProjectState;
-  /** The results it stored (`derived`), as written. */
+  /** The results it stored (`derived`), as `upgradeDerived` reads them. */
   derived: Record<string, unknown>;
   /** Version of the app that wrote it. */
   appVersion: string;

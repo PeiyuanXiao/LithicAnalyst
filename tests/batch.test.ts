@@ -29,7 +29,6 @@ function specimen(id: string, size: [number, number, number], observers: Record<
     configuration: null,
     regions: [],
     regionTotals: null,
-    nodule: null,
     symmetry: [],
     flake: null,
     edgeAngles: [], retouchAngles: [], gm: null,
@@ -48,7 +47,7 @@ describe('batch outputs', () => {
     expect(out.map((f) => f.suffix)).toEqual(['measurements.csv', 'frames.csv', 'scar_vectors.csv', 'landmarks.csv', 'landmarks.tps']);
     const rows = out[0].text.trim().split('\n');
     expect(rows).toHaveLength(3);
-    expect(rows[0].endsWith(',nodule_fit_rms,file')).toBe(true);
+    expect(rows[0].endsWith(',cortex_ratio,file')).toBe(true);
     // length, width and thickness: the longest measure (a box's space diagonal) and the widths across it, no frame column; the
     // annotator after the specimen (34d)
     const cells = (row: string) => row.split(',');
@@ -187,7 +186,7 @@ describe('batch outputs', () => {
     expect(one).toHaveLength(1);
     const drop = (t: string) => t.split('\n').map((l) => l.split(',').filter((_, i) => i !== 1).join(',')).join('\n');
     const single = batchOutputs(one, { excelBom: false }).find((f) => f.suffix === 'measurements.csv')!.text;
-    expect(drop(single)).toBe(measurementsCsv(own.state, auto, { excelBom: false }, null, null, 'box.ply'));
+    expect(drop(single)).toBe(measurementsCsv(own.state, auto, { excelBom: false }, null, 'box.ply'));
   });
 });
 

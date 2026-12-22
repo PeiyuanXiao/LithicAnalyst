@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { type Vec3 } from './fixtures/meshes';
 import { addDistances, expect, exportFile, nextFrames, openApp, openSection, parseCsv, state, test, toScreen } from './helpers';
-import { annotatedTool, look, retouch } from './retouchSetup';
+import { annotatedDome, annotatedTool, look, retouch } from './retouchSetup';
 
 const rim = (deg: number): Vec3 => [30 * Math.cos((deg * Math.PI) / 180), 30 * Math.sin((deg * Math.PI) / 180), 0];
 
@@ -26,10 +26,10 @@ async function dragRim(page: Page, from: number, to: number): Promise<void> {
   await page.mouse.up();
 }
 
-/** The stepped tool as a flake, and two working edges by the tool: half the rim each. */
+/** The dome as a flake, and two working edges by the tool: half the rim each. */
 async function twoHalves(page: Page): Promise<{ edge: string; first: string; second: string }> {
   await openApp(page);
-  const a = await annotatedTool(page);
+  const a = await annotatedDome(page);
   await look(page, [0, 0, 1], [0, 1, 0]);
   await page.keyboard.press('w');
   await expect(page.locator('#mode-working-edge')).toHaveAttribute('aria-checked', 'true');
@@ -65,9 +65,11 @@ test('two halves by the tool: their rows, the columns of the files, the charts a
     expect(Math.abs(r.edge_curvature! - 0.5)).toBeLessThan(0.02);
     expect(Math.abs(r.edge_curvature_chord! - 60)).toBeLessThan(2);
     expect(Math.abs(r.edge_curvature_depth! - 30)).toBeLessThan(1);
-    expect(Math.abs(r.giur! - 0.941)).toBeLessThan(0.01);
+    // (the dome's height at the end of the second tier over that at its middle)
+    expect(Math.abs(r.giur! - 0.769)).toBeLessThan(0.01);
     expect(Math.abs(r.retouch_perimeter! - 1)).toBeLessThan(0.005);
   }
+  expect(whole.erp).toBeGreaterThan(0.2);
   expect(a.removed_volume! + b.removed_volume!).toBeCloseTo(whole.removed_volume!, 6);
   expect(a.erp! + b.erp!).toBeCloseTo(whole.erp!, 9);
 
@@ -79,34 +81,21 @@ test('two halves by the tool: their rows, the columns of the files, the charts a
   expect((await page.evaluate(() => window.lithicanalyst.workingEdges().drawn))?.lines).toBe(4);
   await addDistances(page, 'edge', [10]);
   const out = await exportFile(page, 'working-edges');
-  expect(out.name).toBe('tool_working_edges.csv');
-  expect(out.text.split('\n')[0]).toBe('specimen_id,working_edge,name,curve_id,start_position,end_position,length,sharp_length,retouched_length,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,removed_volume,erp,erp_filled_share,giur,giur_stations,edge_curvature,edge_curvature_chord,edge_curvature_depth,note');
+  expect(out.name).toBe('dome_working_edges.csv');
+  expect(out.text.split('\n')[0]).toBe('specimen_id,working_edge,name,curve_id,start_position,end_position,length,retouched_length,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,removed_volume,erp,erp_filled_share,giur,giur_stations,edge_curvature,edge_curvature_chord,edge_curvature_depth,note');
   const table = parseCsv(out.text);
   expect(table.map((r) => r.working_edge)).toEqual(['E1', 'E2']);
   expect(Math.abs(Number(table[0].edge_curvature) - 0.5)).toBeLessThan(0.02);
   expect(Number(table[0].giur_stations) + Number(table[1].giur_stations)).toBe(whole.giur_stations);
-  for (const key of ['edge-angles', 'retouch-angles', 'retouch-sections', 'retouch-segments']) {
+  for (const key of ['edge-angles', 'retouch-angles', 'retouch-stations', 'retouch-regions']) {
     const f = await exportFile(page, key);
     const lines = parseCsv(f.text);
     expect(Object.keys(lines[0]).at(-1), key).toBe('working_edge');
-    expect(new Set(lines.map((r) => r.working_edge)), key).toEqual(new Set(key === 'retouch-segments' ? [lines[0].working_edge] : ['E1', 'E2']));
+    expect(new Set(lines.map((r) => r.working_edge)), key).toEqual(new Set(key === 'retouch-regions' ? [lines[0].working_edge] : ['E1', 'E2']));
   }
-  // the sharp stretches are cut where a working edge begins or ends
+  // the chart of the measure mode: all of the curve, or one working edge
   await page.evaluate((id) => window.lithicanalyst.selectForTest(id), st.curves[0].id);
   await openSection(page, 'edge-angle');
-  await page.locator('#sharp-distance').selectOption('10');
-  await page.locator('#sharp-threshold').fill('170');
-  await page.locator('#sharp-threshold').press('Enter');
-  await expect.poll(() => page.evaluate((id) => window.lithicanalyst.sharpEdge(id)?.segments.length ?? 0, st.curves[0].id)).toBeGreaterThan(0);
-  const sharp = await page.evaluate((id) => window.lithicanalyst.sharpEdge(id)!, st.curves[0].id);
-  const pieces = parseCsv((await exportFile(page, 'edge-sharp')).text);
-  expect(Object.keys(pieces[0]).at(-1)).toBe('working_edge');
-  expect(pieces.length).toBeGreaterThan(sharp.segments.length);
-  expect(pieces.reduce((s, r) => s + Number(r.length), 0)).toBeCloseTo(sharp.length, 3);
-  const sharpRows = parseCsv((await exportFile(page, 'working-edges')).text);
-  expect(sharpRows.reduce((s, r) => s + Number(r.sharp_length), 0)).toBeCloseTo(sharp.length, 3);
-
-  // the chart of the measure mode: all of the curve, or one working edge
   const stations = (id: string) => page.locator(id).getAttribute('data-stations');
   const all = Number(await stations('#edge-chart'));
   await expect(page.locator('#edge-chart-edge-E1')).toBeVisible();
@@ -141,7 +130,7 @@ test('two halves by the tool: their rows, the columns of the files, the charts a
   await expect(page.locator('#retouch-plan-edge')).toHaveCount(0);
   await expect(page.locator('#retouch-plan-chord')).toHaveCount(0);
   expect(r3!.width + r3!.height).toBeGreaterThan(20);
-  // the table of retouch regions: region, layer, face, length (the working edge is in retouch_segments.csv)
+  // the table of retouch regions: region, layer, face, length (the working edge is in retouch_regions.csv)
   await expect(page.locator('#retouch-segment-table th')).toHaveText(['Region', 'Layer', 'Face', 'Length']);
   expect(pageErrors).toEqual([]);
 });

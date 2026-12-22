@@ -4,7 +4,7 @@ import { addFlakeDistances, annotate, drawAxis, drawEdge, drawOutline, placeEnds
 import { curveClick, displayPanel, dragArrow, expect, exportFile, folderPaths, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, specimenPanel, state, test, toScreen } from './helpers';
 
 const FLAKES_HEADER =
-  'specimen_id,unit,frame_source,tech_length,tech_width,tech_thickness,morph_length,morph_width,morph_thickness,morph_tech_angle_deg,platform_width_chord,platform_width_path,platform_depth_chord,platform_depth_path,platform_area,ipa,retouch_axis,retouch_fit_length,removed_volume,erp,erp_filled_share,giur,giur_stations,invasiveness,invasiveness_continuous,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,edge_curvature,edge_curvature_chord,edge_curvature_depth,psia,bsa,bsa_level_mm,bsa_ends_moved,vi_0_5mm,vi_1_0mm,vi_1_5mm,pop_mesh_edge';
+  'specimen_id,unit,frame_source,tech_length,tech_width,tech_thickness,morph_length,morph_width,morph_thickness,morph_tech_angle_deg,platform_width_chord,platform_width_path,platform_depth_chord,platform_depth_path,platform_area,ipa,retouch_axis,retouch_fit_pct,retouch_fit_length,removed_volume,erp,erp_filled_share,giur,giur_stations,invasiveness,invasiveness_continuous,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,edge_curvature,edge_curvature_chord,edge_curvature_depth,psia,bsa,bsa_level_mm,bsa_ends_moved,vi_0_5mm,vi_1_0mm,vi_1_5mm,pop_mesh_edge';
 
 const flake = (page: Page) => page.evaluate(() => window.lithicanalyst.flake());
 const measures = async (page: Page) => (await flake(page))?.measures ?? null;
@@ -118,6 +118,40 @@ test('a flake: technological axis, platform outline and ends give the measuremen
   expect(row.frame_source).toBe('technological_axis');
   expect(row.unit).toBe('mm');
   expect(Number(row.tech_length)).toBeCloseTo(60, 0);
+});
+
+test('the profile panel is not in the present mode, nor its switch; back in the others as it was, open or closed', async ({ page }) => {
+  await setType(page, 'flake');
+  await annotate(page);
+  const shown = page.locator('#profile-panel'), box = page.locator('#profile-show');
+  const mode = (m: string) => page.locator(`#app-mode-${m}`).click();
+  await mode('measure');
+  await displayPanel(page);
+  await box.check();
+  await page.keyboard.press('Escape');
+  await expect(shown).toBeVisible();
+  await mode('present');
+  await expect(shown).toBeHidden();
+  await displayPanel(page);
+  await expect(page.locator('#display-body')).toBeVisible();
+  await expect(box).toBeHidden();
+  await page.keyboard.press('Escape');
+  await page.screenshot({ path: 'test-results/34l/present-no-profile.png' });
+  for (const m of ['measure', 'annotate']) {
+    await mode(m);
+    await expect(shown).toBeVisible();
+    await mode('present');
+    await expect(shown).toBeHidden();
+  }
+  await mode('measure');
+  await displayPanel(page);
+  await expect(box).toBeChecked();
+  await box.uncheck();
+  await page.keyboard.press('Escape');
+  await expect(shown).toBeHidden();
+  await mode('present');
+  await mode('measure');
+  await expect(shown).toBeHidden();
 });
 
 test('switching to a core and back: nothing lost, each shows its own', async ({ page }) => {

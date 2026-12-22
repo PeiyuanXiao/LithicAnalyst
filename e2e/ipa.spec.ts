@@ -41,7 +41,7 @@ test('IPA: the band\'s marks on the profile, what it was fitted to and what left
   await page.locator('#profile-page-bulb').click();
   await page.locator('#bulb-level').fill('0.3');
   await page.locator('#bulb-level').press('Enter');
-  await expect.poll(async () => (await state(page)).flake.bsa?.level).toBe(0.3);
+  await expect.poll(async () => (await state(page)).sampling.bsa_level_mm).toBe(0.3);
   await expect.poll(async () => (await flake(page))!.ipaBand!.from).toBeLessThan(first.ipaBand!.from - 0.1);
   expect((await flake(page))!.measures!.ipa).not.toBe(first.measures!.ipa);
   await page.locator('#profile-page-section').click();
@@ -49,7 +49,7 @@ test('IPA: the band\'s marks on the profile, what it was fitted to and what left
 
   // undo: the level, the band, IPA and the mark as they were
   await page.locator('#btn-undo').click();
-  await expect.poll(async () => (await state(page)).flake.bsa?.level ?? 0.1).toBe(0.1);
+  await expect.poll(async () => (await state(page)).sampling.bsa_level_mm).toBe(0.1);
   await expect.poll(async () => (await flake(page))!.ipaBand!.from).toBeCloseTo(first.ipaBand!.from, 9);
   expect((await flake(page))!.measures!.ipa).toBeCloseTo(first.measures!.ipa!, 9);
   await expect.poll(() => markAt(page, '#profile-ipa-from')).toBeCloseTo(from, 3);

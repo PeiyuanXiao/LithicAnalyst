@@ -134,29 +134,65 @@ export function* meshMomentsSteps(positions: ArrayLike<number>, index: ArrayLike
 const R2 = [0.7548776662466927, 0.5698402909980532];
 
 /**
- * SYM_DEVIATION_SAMPLES points on the surface: systematic sampling along the running sum of the triangles' areas, each point's
- * place within its triangle from R2 (the same every time).
+ * The triangles in the order of their vertices: by the smallest of the three, then the next, then the last. The order they come in is not the model's
+ * own (the view's tree sorts them its way, the batch worker leaves them as the file has them), and samples laid along it would not be the same ones.
+ */
+function* trianglesInOrderSteps(index: ArrayLike<number>, vertices: number): Steps<Uint32Array> {
+  const nt = Math.floor(index.length / 3);
+  const first = new Uint32Array(vertices + 1);
+  const least = (t: number) => Math.min(index[3 * t], index[3 * t + 1], index[3 * t + 2]);
+  for (let t = 0; t < nt; t++) {
+    if (t % YIELD_EVERY === 0) yield;
+    first[least(t) + 1]++;
+  }
+  for (let v = 0; v < vertices; v++) first[v + 1] += first[v];
+  const next = first.slice(0, vertices), out = new Uint32Array(nt);
+  for (let t = 0; t < nt; t++) {
+    if (t % YIELD_EVERY === 0) yield;
+    out[next[least(t)]++] = t;
+  }
+  const most = (t: number) => Math.max(index[3 * t], index[3 * t + 1], index[3 * t + 2]);
+  const sum = (t: number) => index[3 * t] + index[3 * t + 1] + index[3 * t + 2];
+  // (of two with the same least vertex the middle one is less where the sum less the largest is)
+  const before = (a: number, b: number) => sum(a) - most(a) - (sum(b) - most(b)) || most(a) - most(b);
+  for (let v = 0; v < vertices; v++) {
+    if (v % YIELD_EVERY === 0) yield;
+    // (a handful each)
+    for (let i = first[v] + 1; i < first[v + 1]; i++) {
+      const t = out[i];
+      let j = i;
+      for (; j > first[v] && before(t, out[j - 1]) < 0; j--) out[j] = out[j - 1];
+      out[j] = t;
+    }
+  }
+  return out;
+}
+
+/**
+ * SYM_DEVIATION_SAMPLES points on the surface: systematic sampling along the running sum of the triangles' areas (in the order of
+ * their vertices), each point's place within its triangle from R2 (the same every time).
  */
 function* surfaceSamplesSteps(positions: ArrayLike<number>, index: ArrayLike<number>, total: number, count: number, progress?: Progress): Steps<Float64Array> {
   const nt = Math.floor(index.length / 3);
   const out = new Float64Array(total > 0 && nt ? 3 * count : 0);
   const n = out.length / 3;
-  let run = 0, t = 0;
+  const order = n ? yield* trianglesInOrderSteps(index, Math.floor(positions.length / 3)) : new Uint32Array(0);
+  let run = 0, k = 0;
   const areaOf = (t: number) => {
     const a = 3 * index[3 * t], b = 3 * index[3 * t + 1], d = 3 * index[3 * t + 2];
     const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2];
     const wx = positions[d] - positions[a], wy = positions[d + 1] - positions[a + 1], wz = positions[d + 2] - positions[a + 2];
     return Math.hypot(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx) / 2;
   };
-  let here = nt ? areaOf(0) : 0;
+  let here = n ? areaOf(order[0]) : 0;
   let walked = 0;
   for (let i = 0; i < n; i++) {
     const at = ((i + 0.5) / n) * total;
-    while (t < nt - 1 && run + here < at) {
+    while (k < nt - 1 && run + here < at) {
       run += here;
-      here = areaOf(++t);
+      here = areaOf(order[++k]);
       if (++walked % YIELD_EVERY === 0) {
-        progress?.(t / nt);
+        progress?.(k / nt);
         yield;
       }
     }
@@ -165,8 +201,9 @@ function* surfaceSamplesSteps(positions: ArrayLike<number>, index: ArrayLike<num
       u = 1 - u;
       v = 1 - v;
     }
+    const t = order[k];
     const a = 3 * index[3 * t], b = 3 * index[3 * t + 1], d = 3 * index[3 * t + 2];
-    for (let k = 0; k < 3; k++) out[3 * i + k] = positions[a + k] + u * (positions[b + k] - positions[a + k]) + v * (positions[d + k] - positions[a + k]);
+    for (let x = 0; x < 3; x++) out[3 * i + x] = positions[a + x] + u * (positions[b + x] - positions[a + x]) + v * (positions[d + x] - positions[a + x]);
   }
   return out;
 }

@@ -1,6 +1,6 @@
 import { pointAtArc } from '../compute/landmarks';
 import type { StationSection } from '../compute/retouchAngle';
-import { stretchOf, type LongestStretch, type RetouchStationDetail } from '../compute/retouchIndex';
+import { stretchOf, type LongestStretch, type OriginalFit, type RetouchStationDetail } from '../compute/retouchIndex';
 import type { P2, PlanLoops, PlanShape } from '../compute/retouchPlan';
 import { fmtNum } from '../core/format';
 import type { Vec3 } from '../core/types';
@@ -23,6 +23,8 @@ export interface Palette {
   accent: string;
   accentSoft: string;
   accentLine: string;
+  /** The stretches of a length being typed. */
+  accentTyped: string;
   series3: string;
   layers: string[];
   halo: string;
@@ -38,6 +40,7 @@ export const SCREEN_PALETTE: Palette = {
   accent: 'var(--accent)',
   accentSoft: 'var(--accent-soft)',
   accentLine: 'var(--accent-line)',
+  accentTyped: 'color-mix(in srgb, var(--accent) 55%, transparent)',
   series3: 'var(--series-3)',
   layers: ['var(--layer-1)', 'var(--layer-2)', 'var(--layer-3)', 'var(--layer-4)', 'var(--layer-5)'],
   halo: 'color-mix(in srgb, var(--accent) 35%, transparent)',
@@ -53,6 +56,7 @@ export const PRINT_PALETTE: Palette = {
   accent: '#e8a33a',
   accentSoft: '#f6dcae',
   accentLine: '#a8670f',
+  accentTyped: '#f3c983',
   series3: '#6250d6',
   layers: ['#6f1147', '#9a1c63', '#c0327f', '#d9559a', '#e77fb3'],
   halo: '#f6dcae',
@@ -243,13 +247,21 @@ function scaleBar(prims: Prim[], unit: string, scale: number, width: number, hei
 
 // ---------------------------------------------------------------- the section
 
+export interface FittedStretch {
+  points: P2[];
+  length: number;
+  face: 'dorsal' | 'ventral' | 'side';
+}
+
 /** A station's section on the page's plane: u to the right, away from the edge; v up, toward the dorsal side; A at the origin. */
 export interface SectionModel {
   section: { points: P2[]; closed: boolean };
   /** The retouch layers along the section, and their ends. */
   runs: Array<{ layer: number; points: P2[]; ends: boolean }>;
   /** Fitted stretches (dorsal first where told), with their length along the section. */
-  fits: Array<{ points: P2[]; length: number; face: 'dorsal' | 'ventral' | 'side' }>;
+  fits: FittedStretch[];
+  /** Those of a length still being typed, on the screen alone. */
+  typed: FittedStretch[];
   /** From the far end of each fitted stretch to where the lines meet. */
   lines: Array<[P2, P2]>;
   missing: P2[] | null;
@@ -271,8 +283,8 @@ export interface SectionFaces {
   depths: [number, number];
 }
 
-/** A station's section laid out for drawing. `layer`: a retouch layer shown on it, with its points. */
-export function sectionModel(sec: StationSection, detail: RetouchStationDetail | null, faces: SectionFaces, layer: number | null = null): SectionModel {
+/** A station's section laid out for drawing. `layer`: a retouch layer shown on it, with its points. `typed`: the stretches of a length being typed. */
+export function sectionModel(sec: StationSection, detail: RetouchStationDetail | null, faces: SectionFaces, layer: number | null = null, typed: readonly [OriginalFit, OriginalFit] | null = null): SectionModel {
   const { A, normal: n } = sec;
   const d = faces.dorsal < 0 ? 0 : faces.dorsal;
   const dorsalWay = sec.ways[d], ventralWay = sec.ways[1 - d];
@@ -315,13 +327,14 @@ export function sectionModel(sec: StationSection, detail: RetouchStationDetail |
     return [dot(q, u), dot(q, v)];
   };
 
-  const points = sec.closed ? sec.ways[0].points.map(flat) : [...sec.ways[1].points.slice(1).reverse().map(flat), ...sec.ways[0].points.map(flat)];
+  const points = sec.closed ? sec.ways[0].points.slice(0, -1).map(flat) : [...sec.ways[1].points.slice(1).reverse().map(flat), ...sec.ways[0].points.map(flat)];
   const runs: SectionModel['runs'] = [];
   sec.ways.forEach((way, i) => {
     sec.runs[i].forEach((r, j) => runs.push({ layer: r.layer, points: stretchOf(way, r.from, r.to).map(flat), ends: j < sec.runs[i].length - 1 }));
   });
   const R = sec.ways.flatMap((way, i) => (sec.runs[i].length ? [flat(pointAtArc(way.points, false, way.cum, faces.depths[i]))] : []));
-  const fits: SectionModel['fits'] = [];
+  const stretch = (i: number, f: OriginalFit): FittedStretch => ({ points: stretchOf(sec.ways[i], f.from, f.to).map(flat), length: f.to - f.from, face: faces.dorsal < 0 ? 'side' : i === d ? 'dorsal' : 'ventral' });
+  const fits: FittedStretch[] = [];
   const lines: SectionModel['lines'] = [];
   let missing: P2[] | null = null;
   let A0: P2 | null = null;
@@ -329,7 +342,7 @@ export function sectionModel(sec: StationSection, detail: RetouchStationDetail |
     A0 = flat(surface.A0);
     for (const i of [d, 1 - d]) {
       const f = surface.fits[i], way = sec.ways[i];
-      fits.push({ points: stretchOf(way, f.from, f.to).map(flat), length: f.to - f.from, face: faces.dorsal < 0 ? 'side' : i === d ? 'dorsal' : 'ventral' });
+      fits.push(stretch(i, f));
       const end = pointAtArc(way.points, false, way.cum, f.to);
       const s = dot(minus(end, f.line.point), f.line.dir);
       lines.push([flat([f.line.point[0] + s * f.line.dir[0], f.line.point[1] + s * f.line.dir[1], f.line.point[2] + s * f.line.dir[2]]), A0]);
@@ -361,11 +374,12 @@ export function sectionModel(sec: StationSection, detail: RetouchStationDetail |
   }
   const framed: P2[] = [[0, 0], ...R];
   if (A0) framed.push(A0);
-  for (const f of fits) framed.push(...f.points);
+  const asked = typed ? [d, 1 - d].map((i) => stretch(i, typed[i])) : [];
+  for (const f of [...fits, ...asked]) framed.push(...f.points);
   if (C) framed.push(C);
   for (const seg of [t, T]) if (seg) framed.push(...seg);
   const wholeBox = boxOf(points);
-  return { section: { points, closed: sec.closed }, runs, fits, lines, missing, A0, R, C, t, T, overlay, box: fits.length ? boxOf(framed) : wholeBox, wholeBox };
+  return { section: { points, closed: sec.closed }, runs, fits, typed: asked, lines, missing, A0, R, C, t, T, overlay, box: fits.length + asked.length ? boxOf(framed) : wholeBox, wholeBox };
 }
 
 export interface SectionOptions {
@@ -424,7 +438,10 @@ export function sectionDrawing(m: SectionModel, o: SectionOptions): Drawing {
     }
   });
   m.lines.forEach((l, i) => prims.push({ kind: 'path', rings: [pages(l)], stroke: c.ink, width: 1, dash: '4 3', id: `retouch-section-line-${i}` }));
-  m.fits.forEach((f, i) => prims.push({ kind: 'path', rings: [pages(f.points)], stroke: c.accent, width: 3, round: true, id: `retouch-section-fit-${i}`, data: { length: Math.round(f.length * 1000) / 1000, face: f.face } }));
+  // (wider and under those in use: seen beside them whether it is the longer or the shorter)
+  const data = (f: FittedStretch) => ({ length: Math.round(f.length * 1000) / 1000, face: f.face });
+  m.typed.forEach((f, i) => prims.push({ kind: 'path', rings: [pages(f.points)], stroke: c.accentTyped, width: 8, dash: '5 3', id: `retouch-section-typed-${i}`, data: data(f) }));
+  m.fits.forEach((f, i) => prims.push({ kind: 'path', rings: [pages(f.points)], stroke: c.accent, width: 3, round: true, id: `retouch-section-fit-${i}`, data: data(f) }));
   const tick = (a: P2, e: P2, id: string): void => {
     const [p, q] = [page(a), page(e)];
     const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;

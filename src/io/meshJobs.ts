@@ -3,7 +3,7 @@ import type { ConfigBox } from '../compute/configuration';
 import type { GmResult } from '../compute/gm';
 import { autoMeasurementsSteps, frameMeasuresSteps, surfaceMeasuresSteps } from '../compute/measure';
 import type { PrincipalAxes } from '../compute/meshGeometry';
-import { projectAnglesSteps, type ProjectAngles } from '../compute/projectAngles';
+import { projectResultsSteps, type ProjectResults, type ResultsAsked } from '../compute/projectResults';
 import { gmOfProjectSteps } from '../compute/projectRegions';
 import type { Steps } from '../compute/steps';
 import type { AutoMeasurements } from '../core/derived';
@@ -93,10 +93,10 @@ export class MeshJobs {
     return this.run(gmOfProjectSteps(state, { positions: mesh.positions, index: mesh.index, offset: mesh.offset }, templateAvailable));
   }
 
-  /** A specimen's angles at the distances its state has, its sweeps' too, on its model: the model is read for this, and let go. */
-  async angles(file: File, state: ProjectState): Promise<ProjectAngles> {
+  /** A specimen's results with the settings its state has, on its model: the model is read for this, and let go. */
+  async results(file: File, state: ProjectState, asked: ResultsAsked): Promise<ProjectResults> {
     const mesh = centredMesh(parseMeshBuffer(file.name, file.size, await file.arrayBuffer(), ''));
-    return this.run(projectAnglesSteps(state, { positions: mesh.positions, index: mesh.index, offset: mesh.offset }));
+    return this.run(projectResultsSteps(state, { positions: mesh.positions, index: mesh.index, offset: mesh.offset }, asked));
   }
 }
 
@@ -107,7 +107,7 @@ export type JobRequest =
   | { seq: number; type: 'measure'; id: number; frames: Array<SpecimenFrame | null> }
   | { seq: number; type: 'drop'; id: number }
   | { seq: number; type: 'gm'; file: File; state: ProjectState; templateAvailable: boolean }
-  | { seq: number; type: 'angles'; file: File; state: ProjectState }
+  | { seq: number; type: 'results'; file: File; state: ProjectState; asked: ResultsAsked }
   | { seq: number; type: 'iges'; id: number; segments: Segment[]; fileFactor: number | null };
 
 export type JobReply = { seq: number; ok: true; value: unknown } | { seq: number; ok: false; error: string };

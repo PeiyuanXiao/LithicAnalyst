@@ -1,15 +1,15 @@
 import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { pngDpi } from '../src/io/png';
-import { openToolPly, t1Ply, toolPly, type Vec3 } from './fixtures/meshes';
+import { openToolPly, t1Ply, toolPly, type MeshFile, type Vec3 } from './fixtures/meshes';
 import { curveClick, expect, exportFile, loadMesh, nextFrames, openApp, openSection, parseCsv, state, test, toScreen } from './helpers';
-import { annotatedTool, drawLoop, look, onTool, regionAt, retouch, setType } from './retouchSetup';
+import { annotatedDome, annotatedTool, drawLoop, look, onTool, regionAt, retouch, setType } from './retouchSetup';
 
 const view = (page: Page) => page.evaluate(() => window.lithicanalyst.retouchView());
 
-/** The stepped tool in the retouch mode, every result in. */
-async function inRetouchMode(page: Page, file = toolPly()): Promise<{ edge: string; first: string; second: string }> {
-  const a = await annotatedTool(page, file);
+/** The dome in the retouch mode, or the stepped tool (`file`: a model of it), every result in. */
+async function inRetouchMode(page: Page, file?: MeshFile): Promise<{ edge: string; first: string; second: string }> {
+  const a = file ? await annotatedTool(page, file) : await annotatedDome(page);
   await page.locator('#app-mode-retouch').click();
   await expect.poll(async () => (await retouch(page))?.segments.length ?? 0).toBe(2);
   await look(page, [0, 0, 1], [0, 1, 0]);
@@ -97,7 +97,7 @@ test('the current station: where the missing area is largest; every way of movin
   await openSection(page, 'retouch-angles');
   // the largest missing area
   const r = (await retouch(page))!;
-  const largest = Math.max(...r.stations.filter((s) => !s.filled).map((s) => s.removed_area!));
+  const largest = Math.max(...r.stations.filter((s) => s.filled === false).map((s) => s.removed_area!));
   const start = (await view(page)).station!;
   expect(r.stations.find((s) => s.station === start.station)!.removed_area).toBe(largest);
   await expectStation(page, start.station);
@@ -190,53 +190,83 @@ test('the current station: where the missing area is largest; every way of movin
   await page.keyboard.press('Escape');
 });
 
-test('the fitted length: previewed while dragged, written on letting go; undone; back to the default', async ({ page }) => {
+test('the fitted length: as it is typed only the section shows what it would take; Enter writes it, Esc lets it go; undone; back to the default', async ({ page }) => {
   await openApp(page);
   await inRetouchMode(page);
   await openSection(page, 'retouch-params');
-  await expect(page.locator('#retouch-fit-value')).toHaveValue('5');
-  await expect(page.locator('#retouch-fit-own')).toBeHidden();
+  const box = page.locator('#retouch-fit-value'), length = page.locator('#retouch-fit-length'), byDefault = page.locator('#retouch-fit-default');
+  const size = (await page.evaluate(() => window.lithicanalyst.sampling().size))!;
+  const mm = (pct: number) => `= ${((pct / 100) * size).toFixed(2)} mm`;
+  const drawn = (id: string) => page.locator(`#retouch-section-${id}`);
+  const long = async (id: string) => Number(await drawn(id).getAttribute('data-length'));
+  await expect(box).toHaveValue('15');
+  await expect(length).toHaveText(mm(15));
+  await expect(byDefault).toBeHidden();
+  // shared in the folder: the mark says so
+  await page.locator('#retouch-fit-shared').hover();
+  await expect(page.locator('.tip')).toHaveText('Shared in the folder');
+  // one row: no slider, no curve of the volume over it, no mark of a value of the piece's own
+  for (const id of ['retouch-fit', 'retouch-fit-curve', 'retouch-fit-dot', 'retouch-fit-own']) await expect(page.locator(`#${id}`)).toHaveCount(0);
   const base = (await retouch(page))!;
-  const length = async () => Number(await page.locator('#retouch-section-fit-0').getAttribute('data-length'));
-  await expect.poll(length).toBeCloseTo(5, 1);
-  // the small curve: over a range of lengths, a mark at this one
-  await expect.poll(async () => (await view(page)).fitCurve?.length ?? 0).toBe(9);
-  await expect(page.locator('#retouch-fit-dot')).toBeAttached();
+  await expect.poll(() => long('fit-0')).toBeCloseTo(0.15 * size, 1);
+  await expect(drawn('typed-0')).toHaveCount(0);
 
-  // press, drag, and nothing is written yet
-  const box = (await page.locator('#retouch-fit').boundingBox())!;
-  const at = (mm: number) => box.x + 8 + ((mm - 1) / 19) * (box.width - 16);
-  await page.mouse.move(at(5), box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(at(12), box.y + box.height / 2, { steps: 5 });
-  await expect.poll(async () => (await retouch(page))?.fitLength).toBeGreaterThan(9);
-  await expect.poll(length).toBeGreaterThan(8);
-  expect((await state(page)).flake.retouch).toBeUndefined();
-  await page.mouse.up();
-  await expect.poll(async () => (await state(page)).flake.retouch?.fitLength ?? null).not.toBeNull();
-  const w = (await state(page)).flake.retouch!.fitLength!;
-  await expect.poll(async () => (await retouch(page))?.fitLength).toBe(w);
-  expect((await retouch(page))!.erp).not.toBe(base.erp);
-  await expect(page.locator('#retouch-fit-own')).toBeVisible();
-  await expect(page.locator('#retouch-fit-value')).toHaveValue(String(w));
+  // typed: both stretches, dashed, beside those in use; the length in mm; not a value moves
+  await box.fill('30');
+  await expect.poll(async () => (await view(page)).typed).toBe(30);
+  await expect(length).toHaveText(mm(30));
+  for (const id of ['typed-0', 'typed-1']) await expect(drawn(id)).toHaveAttribute('stroke-dasharray', /\d/);
+  await expect.poll(() => long('typed-0')).toBeCloseTo(0.3 * size, 1);
+  expect(await long('fit-0')).toBeCloseTo(0.15 * size, 1);
+  await expect(drawn('fit-0')).not.toHaveAttribute('stroke-dasharray', /\d/);
+  await nextFrames(page, 10);
+  expect((await retouch(page))!).toMatchObject({ fitPct: 15, erp: base.erp, removed_volume: base.removed_volume });
+  expect((await state(page)).sampling.retouch_fit_pct).toBe(15);
+  await page.locator('#retouch-section-panel').screenshot({ path: 'test-results/34l/typed-fit.png' });
 
-  // undone
-  await page.locator('#btn-undo').click();
-  await expect.poll(async () => (await retouch(page))?.fitLength).toBe(5);
-  await expect.poll(length).toBeCloseTo(5, 1);
-  expect((await retouch(page))!.erp).toBeCloseTo(base.erp!, 9);
-  await expect(page.locator('#retouch-fit-own')).toBeHidden();
+  // one shorter than three mean edges of the mesh says so
+  const coarse = page.locator('#retouch-fit-coarse');
+  await expect(coarse).toBeHidden();
+  await box.fill('3');
+  await expect(coarse).toHaveText('⚠ mesh too coarse');
 
-  // by the box; then the default
-  await page.locator('#retouch-fit-value').fill('8');
+  // Esc: what was
+  await page.keyboard.press('Escape');
+  await expect(coarse).toBeHidden();
+  await expect(box).toHaveValue('15');
+  await expect(length).toHaveText(mm(15));
+  await expect(drawn('typed-0')).toHaveCount(0);
+  // no percentage: marked, and nothing written; left, the box says what is
+  await box.fill('0');
   await page.keyboard.press('Enter');
-  await expect.poll(async () => (await retouch(page))?.fitLength).toBe(8);
-  await expect(page.locator('#retouch-fit-own')).toBeVisible();
-  await page.locator('#retouch-fit-default').click();
-  await expect.poll(async () => (await retouch(page))?.fitLength).toBe(5);
-  await expect(page.locator('#retouch-fit-own')).toBeHidden();
-  expect((await state(page)).flake.retouch).toBeUndefined();
-  await expect(page.locator('#retouch-fit')).toHaveValue('5');
+  await expect(box).toHaveClass(/is-invalid/);
+  await box.blur();
+  await expect(box).toHaveValue('15');
+  expect((await state(page)).sampling.retouch_fit_pct).toBe(15);
+
+  // Enter writes it: measured by it, in one undo step
+  await box.fill('30');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await retouch(page))?.fitPct).toBe(30);
+  expect((await state(page)).sampling.retouch_fit_pct).toBe(30);
+  expect((await retouch(page))!.erp! / base.erp!).toBeGreaterThan(1.05);
+  await expect.poll(() => long('fit-0')).toBeCloseTo(0.3 * size, 1);
+  await expect(drawn('typed-0')).toHaveCount(0);
+  await expect(byDefault).toBeVisible();
+  await page.locator('#btn-undo').click();
+  await expect.poll(async () => (await retouch(page))?.fitPct).toBe(15);
+  expect((await retouch(page))!.erp).toBeCloseTo(base.erp!, 9);
+  await expect(box).toHaveValue('15');
+
+  // leaving the box writes it too, a decimal comma read as a point; then the default
+  await box.fill('22,5');
+  await box.blur();
+  await expect.poll(async () => (await retouch(page))?.fitPct).toBe(22.5);
+  await expect(box).toHaveValue('22.5');
+  await byDefault.click();
+  await expect.poll(async () => (await retouch(page))?.fitPct).toBe(15);
+  await expect(byDefault).toBeHidden();
+  await expect(box).toHaveValue('15');
 });
 
 test('the frame and its direction: the ends exchanged on the plan and in invasiveness.csv; a segment shown from the grid', async ({ page }) => {
@@ -328,7 +358,7 @@ test('the previews export: SVG and PNG, named as they should be, to scale, on wh
     return { name: dl.suggestedFilename(), bytes: await readFile(await dl.path()) };
   };
   const section = await save('#retouch-section-svg');
-  expect(section.name).toBe(`tool_retouch_section_C1_${station.position}.svg`);
+  expect(section.name).toBe(`dome_retouch_section_C1_${station.position}.svg`);
   const text = section.bytes.toString('utf8');
   expect(text).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="[\d.]+mm" height="[\d.]+mm"/);
   expect(text).toContain('fill="#ffffff"');
@@ -336,12 +366,12 @@ test('the previews export: SVG and PNG, named as they should be, to scale, on wh
   expect(text).toContain('id="retouch-section-scale"');
 
   const png = await save('#retouch-section-png');
-  expect(png.name).toBe(`tool_retouch_section_C1_${station.position}.png`);
+  expect(png.name).toBe(`dome_retouch_section_C1_${station.position}.png`);
   expect(png.bytes.subarray(1, 4).toString()).toBe('PNG');
   expect(Math.round(pngDpi(new Uint8Array(png.bytes))!)).toBe(600);
 
   const plan = await save('#retouch-plan-svg');
-  expect(plan.name).toBe('tool_retouch_plan_dorsal.svg');
+  expect(plan.name).toBe('dome_retouch_plan_dorsal.svg');
   const planText = plan.bytes.toString('utf8');
   expect(planText).toMatch(/width="[\d.]+mm"/);
   expect(planText).not.toContain('var(--');
@@ -350,7 +380,7 @@ test('the previews export: SVG and PNG, named as they should be, to scale, on wh
 
   await page.locator('#retouch-plan-face-ventral').click();
   const planPng = await save('#retouch-plan-png');
-  expect(planPng.name).toBe('tool_retouch_plan_ventral.png');
+  expect(planPng.name).toBe('dome_retouch_plan_ventral.png');
   expect(Math.round(pngDpi(new Uint8Array(planPng.bytes))!)).toBe(600);
 
   // where the browser will not turn an SVG into an image: the same primitives, on a canvas
@@ -422,13 +452,18 @@ test('retouch on the ventral face alone: GIUR from the ventral line, t and T on 
   expect(d.trim().endsWith('Z')).toBe(true);
 });
 
-test('an empty value says why: an open mesh has no ERP', async ({ page }) => {
+test('an empty value says why: an open mesh has no size, so no fitted length and nothing that goes by it', async ({ page }) => {
   await openApp(page);
   await inRetouchMode(page, openToolPly());
   await openSection(page, 'retouch-indices');
   await expect.poll(async () => (await retouch(page))?.reasons.erp).toBe('mesh_open');
-  // the volume removed is still there
-  expect((await retouch(page))!.removed_volume).toBeGreaterThan(0);
+  const r = (await retouch(page))!;
+  expect([r.fitPct, r.fitLength, r.removed_volume, r.erp_filled_share]).toEqual([15, null, null, null]);
+  expect([r.reasons.removed_volume, r.reasons.erp_filled_share]).toEqual(['mesh_open', 'mesh_open']);
+  // what is measured on the section, or along the edge, is there
+  expect(r.giur).toBeGreaterThan(0.9);
+  expect(r.retouch_perimeter).toBeCloseTo(1, 6);
+  expect(r.invasiveness).toBe(0.5);
   const cell = page.locator('#retouch-erp');
   await expect(cell).toHaveText('—');
   // the row is out of view in the sidebar: scroll to it and let the scroll event go by first. hover() alone
@@ -440,5 +475,14 @@ test('an empty value says why: an open mesh has no ERP', async ({ page }) => {
   await page.mouse.move(5, 5);
   // the readings under the section too
   await nextFrames(page);
-  await expect(page.locator('#retouch-read-area')).not.toHaveText('—');
+  await expect(page.locator('#retouch-read-area')).toHaveText('—');
+  await expect(page.locator('#retouch-read-ratio')).not.toHaveText('—');
+  // the fitted length: a share of a size there is not; the dash says why
+  await openSection(page, 'retouch-params');
+  const length = page.locator('#retouch-fit-length');
+  await expect(length).toHaveText('= —');
+  await length.scrollIntoViewIfNeeded();
+  await nextFrames(page);
+  await length.hover();
+  await expect(page.locator('.tip')).toHaveText('Mesh not closed: no S');
 });

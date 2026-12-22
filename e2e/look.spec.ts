@@ -167,12 +167,12 @@ test('a flake: the measures in groups; platform width and depth 2 × 2, EPA 2 ×
   await expect(pw.locator('thead th')).toHaveText(['mm', 'Chord', 'Along surface']);
   await expect(pw.locator('tbody th')).toHaveText(['Width', 'Depth']);
   const epa = page.locator('#flake-epa-table');
-  // the EPA by the method shown, at each of its distances; the bulb angle by both, at its own
+  // by the method shown, both: the EPA at each of the edge's distances, the bulb angle at its own
   await expect(epa.locator('tbody tr')).toHaveCount(1);
   await expect(epa.locator('tbody td')).toHaveCount(3);
-  await expect(epa.locator('thead th')).toHaveText(['', '5 %', '10 %', '15 %']);
-  await expect(page.locator('#flake-bulb-table tbody tr')).toHaveCount(2);
-  await expect(page.locator('#flake-bulb-table tbody td')).toHaveCount(2);
+  await expect(epa.locator('thead th')).toHaveText(['EPA', '5 %', '10 %', '15 %']);
+  await expect(page.locator('#flake-bulb-table tbody tr')).toHaveCount(1);
+  await expect(page.locator('#flake-bulb-table tbody td')).toHaveCount(1);
   // the unit is in the head, not in the cells; the numbers right-aligned in the data face
   expect(await epa.locator('td').first().textContent()).not.toContain('°');
   expect(await epa.locator('td').first().evaluate((e) => getComputedStyle(e).textAlign)).toBe('right');

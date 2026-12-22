@@ -96,12 +96,21 @@ export class SymmetryRunner {
 
   /** Something is computed or waits to be (a reference's parts, or the deviation at the vertices asked for). */
   get busy(): boolean {
+    return this.lacks(true);
+  }
+
+  /** Of the values stored something is lacking: computed, or waiting to be, or it could not be. */
+  get valuesDue(): boolean {
+    return this.lacks(false);
+  }
+
+  private lacks(vertices: boolean): boolean {
     if (!this.model || !this.last) return false;
     for (const ref of this.last.state.symmetry) {
       const rs = this.refs.get(ref.id);
       if (!rs || rs.key === null) continue;
       const e = rs.key === WAIT ? null : this.cache.get(rs.key);
-      if (!e || (!e.failed && (!isComplete(e.computed) || (this.vertexRefs.includes(ref.id) && !e.vertices)))) return true;
+      if (!e || (vertices ? !e.failed && (!isComplete(e.computed) || (this.vertexRefs.includes(ref.id) && !e.vertices)) : !isComplete(e.computed))) return true;
     }
     return false;
   }

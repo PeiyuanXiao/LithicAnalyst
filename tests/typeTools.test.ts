@@ -24,18 +24,19 @@ function oldFile(type: SpecimenType): ReturnType<typeof serializeProject> {
     workingEdges: [{ id: 'e1', label: 'E1', name: 'left', curveId: 'rim', start: RIM[0], end: RIM[2], note: '', createdAt: T, modifiedAt: T }],
     nextWorkingEdgeNumber: 2,
     sampling: { ...defaultSampling(), edge: { ...defaultSampling().edge, values: [10] } },
-    sharpEdge: { method: 'three_points', distance_pct: 10, threshold: 45 },
   };
   st.specimen = { ...st.specimen, id: type, type, unit: 'mm' };
   // (before stage 34: a split, no symmetry references)
   const { symmetry: _symmetry, nextSymmetryNumber: _next, ...file } = serializeProject(st, '0.1.0');
-  return { ...file, split: { source: 'curve', id: 'rim', upHint: [0, 0, 1], swap: true } } as unknown as ReturnType<typeof serializeProject>;
+  // (and what it kept of tools there are no more)
+  return { ...file, split: { source: 'curve', id: 'rim', upHint: [0, 0, 1], swap: true }, sharpEdge: { method: 'three_points', distance_pct: 10, threshold: 45 }, nodule: { regions: ['r1'] } } as unknown as ReturnType<typeof serializeProject>;
 }
 
 const STORED = {
   regions: [],
   regionTotals: null,
-  nodule: null,
+  nodule: { regions: ['r1'], center: [0, 0, 0], radius: 40, rms: 0.1 },
+  sharpEdge: { rule: { method: 'three_points', distance_pct: 10, threshold: 45 }, curves: [{ curveId: 'rim', length: 10, segments: [{ start: 10, end: 20, length: 10 }] }] },
   split: { upper: 3, lower: 1, ratio: 3 },
   edgeAngles: { curves: [{ curveId: 'rim', size: 20, pcts: [10], distances: [2], length: 40, stations: [{ position: 0, point: [0, 0, 0], three_points: [30], two_lines: [31], surface_average: [32] }] }] },
   retouchAngles: { curves: [{ curveId: 'rim', distances: [2], length: 40, stations: [{ position: 0, point: [0, 0, 0], stretches: [{ region: 'r', layer: 1, side: 'dorsal', three_points: [10], two_lines: [11], layer_face: 12 }] }] }] },
@@ -74,13 +75,14 @@ describe('what each type of specimen has', () => {
       expect(after.symmetry).toHaveLength(1);
       expect(after.symmetry[0]).toMatchObject({ label: 'S1', source: { kind: 'curve', curveId: 'rim' }, upHint: [0, 0, 1], swap: true });
       expect(after.configuration.biconeRef).toBe(after.symmetry[0].id);
-      expect(after.sharpEdge).toEqual({ method: 'three_points', distance_pct: 10, threshold: 45 });
+      // what belonged to tools there are no more is let go
+      for (const key of ['split', 'sharpEdge', 'nodule']) expect(after).not.toHaveProperty(key);
     });
   }
 
   it('on another type and back: nothing is lost, and what a core measured shows on a flake', () => {
     const store = new ProjectStore(parseProjectFile(JSON.parse(JSON.stringify(oldFile('core')))));
-    const data = () => JSON.stringify([store.state.curves, store.state.workingEdges, store.state.symmetry, store.state.sharpEdge]);
+    const data = () => JSON.stringify([store.state.curves, store.state.workingEdges, store.state.symmetry]);
     const start = data();
     const measured = () => store.state.curves.filter((c) => measuresEdgeAngle(c, store.state.specimen.type)).map((c) => c.id);
     expect(measured()).toEqual(['rim', 'other']);
@@ -95,7 +97,7 @@ describe('what each type of specimen has', () => {
     setSpecimenType(store, 'core');
     expect(data()).toBe(start);
     expect(measured()).toEqual(['rim', 'other']);
-    // no working edge on a core, and no sharp edge, whatever its file keeps from a flake
+    // no working edge on a core, whatever its file keeps from a flake
     expect(edgeLabels(store.state)('rim', 0)).toBe('');
     expect(addWorkingEdge(store, { curveId: 'other', start: RIM[0], end: RIM[2] }).refused).toEqual({ reason: 'not_measured' });
     // nor on a flake while the curve is a core's edge: a working edge is a stretch of a flake's own
@@ -123,38 +125,22 @@ describe('the summary export by type', () => {
     for (const c of ['volume_upper', 'volume_lower', 'volume_ratio']) expect(m.split('\n')[0].split(',')).not.toContain(c);
   };
 
-  it('a core: its split as S1 in symmetry.csv, its edge angles, and no working edges, sharp edge or retouch, whatever the project stored', () => {
+  it('a core: its split as S1 in symmetry.csv, its edge angles, and no working edges or retouch, whatever the project stored', () => {
     const out = exported('core');
     const names = out.map((f) => f.suffix);
     expect(names).toContain('edge_angles.csv');
-    for (const name of ['retouch_angles.csv', 'edge_sharp.csv', 'working_edges.csv']) expect(names).not.toContain(name);
+    for (const name of ['retouch_angles.csv', 'retouch_stations.csv', 'working_edges.csv']) expect(names).not.toContain(name);
     expect(cell(out.find((f) => f.suffix === 'edge_angles.csv')!.text, 'working_edge')).toBe('');
     symmetryOf(out);
-  });
-
-  it('a core: the mean edge angles of each curve measured, by each method and distance', () => {
-    const whole = { ...STORED.workingEdges.edges[0], id: 'rim', label: '', name: '', end_position: 40, length: 40 };
-    const stations = [30, 40].map((a, k) => ({ position: k, point: [k, 0, 0], three_points: [a, a, a], two_lines: [a + 1, a + 1, null], surface_average: [a, a, a] }));
-    const derived = { ...STORED, edgeAngles: { curves: [{ curveId: 'rim', size: 20, pcts: [10, 25, 50], distances: [2, 5, 10], length: 40, stations }] }, workingEdges: { edges: [...STORED.workingEdges.edges, whole] } };
-    const csv = exported('core', derived).find((f) => f.suffix === 'edge_angle_means.csv')!.text;
-    const [head, ...rows] = csv.trim().split('\n').map((l) => l.split(','));
-    expect(head).toEqual(['specimen_id', 'annotator', 'curve_id', 'working_edge', 'method', 'distance_pct', 'distance', 'mean_deg']);
-    // (the flake's E1 that the file kept is not among them)
-    expect(rows.map((r) => r.slice(2))).toEqual([
-      ['C1', '', 'three_points', '10', '2', '35'], ['C1', '', 'three_points', '25', '5', '35'], ['C1', '', 'three_points', '50', '10', '35'],
-      ['C1', '', 'two_lines', '10', '2', '36'], ['C1', '', 'two_lines', '25', '5', '36'], ['C1', '', 'two_lines', '50', '10', ''],
-      ['C1', '', 'surface_average', '10', '2', '35'], ['C1', '', 'surface_average', '25', '5', '35'], ['C1', '', 'surface_average', '50', '10', '35'],
-    ]);
   });
 
   it('a generic specimen: the same columns, its split as S1, the edge angles of the curve asked for, and nothing else of an edge', () => {
     const out = exported('generic');
     const names = out.map((f) => f.suffix);
-    for (const name of ['edge_angles.csv', 'edge_angle_means.csv']) expect(names).toContain(name);
-    for (const name of ['flake_angles.csv', 'retouch_angles.csv', 'edge_sharp.csv', 'working_edges.csv']) expect(names).not.toContain(name);
+    expect(names).toContain('edge_angles.csv');
+    for (const name of ['flake_angles.csv', 'retouch_angles.csv', 'retouch_stations.csv', 'working_edges.csv']) expect(names).not.toContain(name);
     const angles = out.find((f) => f.suffix === 'edge_angles.csv')!.text;
     expect([cell(angles, 'curve_id'), cell(angles, 'method'), cell(angles, 'angle_deg'), cell(angles, 'working_edge')]).toEqual(['C1', 'three_points', '30', '']);
-    expect(cell(out.find((f) => f.suffix === 'edge_angle_means.csv')!.text, 'mean_deg')).toBe('30');
     const core = exported('core').find((f) => f.suffix === 'measurements.csv')!.text;
     const m = out.find((f) => f.suffix === 'measurements.csv')!.text;
     expect(m.split('\n')[0]).toBe(core.split('\n')[0]);
@@ -164,7 +150,15 @@ describe('the summary export by type', () => {
   it('a flake: its edge angles and working edges, and its split as S1', () => {
     const out = exported('flake');
     const names = out.map((f) => f.suffix);
-    for (const name of ['edge_angles.csv', 'edge_sharp.csv', 'working_edges.csv']) expect(names).toContain(name);
+    for (const name of ['edge_angles.csv', 'working_edges.csv']) expect(names).toContain(name);
     symmetryOf(out);
+  });
+
+  it('no type has a file or a column of what is gone: the sharp edge, the mean angles, the sweeps\' own files, the sphere of the cortex', () => {
+    for (const type of SPECIMEN_TYPES) {
+      const out = exported(type);
+      for (const name of ['edge_sharp.csv', 'edge_angle_means.csv', 'edge_angle_sweep.csv', 'flake_angle_sweep.csv', 'retouch_sections.csv', 'retouch_segments.csv']) expect(out.map((f) => f.suffix)).not.toContain(name);
+      for (const f of out) expect(f.text.split('\n')[0], f.suffix).not.toMatch(/nodule|sharp|mean_deg/);
+    }
   });
 });

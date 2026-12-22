@@ -13,9 +13,6 @@ export const EDGE_ANGLE_RAMP: readonly string[] = SEQUENTIAL_RAMP;
 /** Angles closer than this (degrees) are drawn in one colour: the ramp would make a pattern of the mesh's noise. */
 export const EDGE_ANGLE_FLAT_DEG = 1;
 
-/** The sharp stretches and the rest. */
-export const SHARP_COLORS = { sharp: '#1c5cab', other: '#b4b3ab' };
-
 /** How a value is drawn. */
 export type EdgePaint = (value: number, out: THREE.Color) => THREE.Color;
 
@@ -33,9 +30,6 @@ export function rampPaint(lo: number, hi: number): EdgePaint {
   const span = hi - lo < EDGE_ANGLE_FLAT_DEG ? 0 : hi - lo;
   return (v, out) => rampColor(span > 0 ? (v - lo) / span : 0.5, out);
 }
-
-/** 1: sharp, 0: not. */
-export const sharpPaint: EdgePaint = (v, out) => out.set(v > 0 ? SHARP_COLORS.sharp : SHARP_COLORS.other);
 
 /**
  * A curve coloured by its edge angle, broken where a station has no value.

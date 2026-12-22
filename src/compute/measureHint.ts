@@ -2,7 +2,6 @@ import { fmtQuantity, quantityUnit, type Quantity } from '../core/format';
 import type { Vec3 } from '../core/types';
 import { onPlane } from './bulb';
 import { angleDeg, VI_MEASURES, type BulbConstruction, type EpaMethod, type FlakeAngleKind, type FlakeAngles, type FlakeMeasure, type FlakeResult, type IpaConstruction, type MorphConstruction, type ProfileConstruction, type TechConstruction } from './flake';
-import type { SphereFit } from './sphere';
 import type { SplitParts } from './split';
 
 /**
@@ -21,8 +20,6 @@ export const MEASURE_HINT_PARAMETERS = {
   ARC_SHARE: 0.35,
   /** The arrow head of the technological axis, as a share of its length. */
   AXIS_HEAD_SHARE: 0.06,
-  /** Points of a circle. */
-  CIRCLE_SEGMENTS: 96,
 };
 
 /** `current`: the measure the row is about; `other`: what else belongs to the drawing. */
@@ -424,18 +421,6 @@ function splitFaces(flags: Uint8Array): { on: Uint32Array; off: Uint32Array } {
   return { on, off };
 }
 
-/** A circle round a point in the plane across `normal`. */
-function circle(centre: Vec3, normal: Vec3, radius: number): Vec3[] {
-  const ref: Vec3 = Math.abs(normal[0]) < 0.8 ? [1, 0, 0] : [0, 1, 0];
-  const u = unit3([normal[1] * ref[2] - normal[2] * ref[1], normal[2] * ref[0] - normal[0] * ref[2], normal[0] * ref[1] - normal[1] * ref[0]]);
-  const v: Vec3 = [normal[1] * u[2] - normal[2] * u[1], normal[2] * u[0] - normal[0] * u[2], normal[0] * u[1] - normal[1] * u[0]];
-  const n = MEASURE_HINT_PARAMETERS.CIRCLE_SEGMENTS;
-  return Array.from({ length: n }, (_, k) => {
-    const t = (2 * Math.PI * k) / n;
-    return add(add(centre, u, radius * Math.cos(t)), v, radius * Math.sin(t));
-  });
-}
-
 /**
  * A symmetry reference's sides: side A in a light colour and, parted along a closed curve, the curve (the plane, its disc and
  * where it cuts the model are drawn as a fitted plane's). `parts` are in the mesh's coordinates (relative to `offset`); `swap`: A and
@@ -465,37 +450,6 @@ export function surfaceAverageHint(faces: { one: ArrayLike<number>; other: Array
     { kind: 'faces', part: 'side-one', tint: 'upper', faces: faces.one, through: false },
     { kind: 'faces', part: 'side-other', tint: 'lower', faces: faces.other, through: false },
     { kind: 'dots', part: 'edge-point', role: 'current', points: [point] },
-  ];
-}
-
-/** A curve's sharp stretches: the stations that count as sharp, run by run. */
-export function sharpHint(line: { points: readonly Vec3[]; closed: boolean }, stations: ReadonlyArray<{ point: Vec3 | null }>, sharp: { mask: boolean[]; length: number }, unit: string): MeasureHint {
-  const runs: Vec3[][] = [];
-  let run: Vec3[] = [];
-  sharp.mask.forEach((on, k) => {
-    const p = stations[k]?.point;
-    if (on && p) run.push(p);
-    else {
-      if (run.length) runs.push(run);
-      run = [];
-    }
-  });
-  if (run.length) runs.push(run);
-  const longest = runs.reduce<Vec3[]>((b, r) => (r.length > b.length ? r : b), []);
-  return [
-    { kind: 'line', part: 'curve', role: 'other', points: line.points, closed: line.closed },
-    ...runs.map((points): HintLine => (points === longest ? { kind: 'line', part: 'sharp', role: 'current', points, label: written('length', sharp.length, unit), labelAt: halfway(points) } : { kind: 'line', part: 'sharp', role: 'current', points })),
-  ];
-}
-
-/** The sphere fitted to the cortex: three circles round it, and its radius. */
-export function noduleHint(fit: Pick<SphereFit, 'center' | 'radius'>, unit: string): MeasureHint {
-  const { center, radius } = fit;
-  const axes: Vec3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-  return [
-    ...axes.map((n): HintLine => ({ kind: 'line', part: 'sphere', role: 'other', points: circle(center, n, radius), closed: true })),
-    dimension('radius', 'current', center, add(center, [1, 0, 0], radius), 'length', radius, unit),
-    { kind: 'dots', part: 'centre', role: 'current', points: [center] },
   ];
 }
 

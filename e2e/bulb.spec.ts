@@ -19,7 +19,7 @@ test('the proximal end: its measures in order, as computed, each showing how it 
   const m = (await flake(page))!.measures!;
   // PSIA from the ends placed; the rest in their ranges (coarse mesh: see tests/bulb.test.ts for the exact answers)
   expect(Math.abs(m.psia! - angleAt([0, 0, 0], T8_ENDS[0], T8_ENDS[1]))).toBeLessThan(0.01);
-  await addDistances(page, 'epa', [5, 10]);
+  await addDistances(page, 'edge', [5, 10]);
   await addDistances(page, 'bulb', [5]);
   const bulb = (await page.evaluate(() => window.lithicanalyst.flakeAngles()))!.bulb;
   const [three] = bulb.three_points, [two] = bulb.two_lines;
@@ -40,7 +40,7 @@ test('the proximal end: its measures in order, as computed, each showing how it 
   await expect(page.locator('#flake-measures .measure-group-title')).toHaveText(['Dimensions', 'Platform', 'Proximal angles (°)', 'Bulb']);
   const ids = (group: string) => page.locator(`#flake-group-${group} .num-row [id^="flake-"], #flake-group-${group} td[id^="flake-"]`).evaluateAll((els) => els.map((e) => e.id).filter((id) => !id.endsWith('-unit') && !id.endsWith('-table')));
   expect(await ids('platform')).toEqual(['flake-platform_width_chord', 'flake-platform_width_path', 'flake-platform_depth_chord', 'flake-platform_depth_path', 'flake-platform_area']);
-  expect(await ids('angles')).toEqual(['flake-epa-three_points-5', 'flake-epa-three_points-10', 'flake-bulb-three_points-5', 'flake-bulb-two_lines-5', 'flake-ipa', 'flake-psia']);
+  expect(await ids('angles')).toEqual(['flake-epa-three_points-5', 'flake-epa-three_points-10', 'flake-bulb-three_points-5', 'flake-ipa', 'flake-psia']);
   expect(await ids('bulb')).toEqual(['flake-bsa', 'flake-vi_0_5mm', 'flake-vi_1_0mm', 'flake-vi_1_5mm']);
   await expect(page.locator('#flake-vi-table thead th')).toHaveText(['VI (mm)', '0.5 mm', '1.0 mm', '1.5 mm']);
   // the values as computed (one decimal for angles; the BSA's level in its row's name), no row for the mesh round P
@@ -49,8 +49,9 @@ test('the proximal end: its measures in order, as computed, each showing how it 
   await expect(page.locator('#flake-group-bulb dt').first()).toHaveText('BSA (at 0.10 mm)');
   await expect(page.locator('#flake-pop_mesh_edge')).toHaveCount(0);
 
-  // each new cell: its drawing on the model
+  // each new cell: its drawing on the model (the bulb angle by the method the buttons say)
   for (const k of ['psia', 'bulb-three_points-5', 'bulb-two_lines-5', 'bsa', 'vi_0_5mm', 'vi_1_0mm', 'vi_1_5mm']) {
+    if (k.startsWith('bulb-')) await page.locator(`#epa-method-${k.split('-')[1]}`).click();
     await page.locator(`#flake-${k}`).hover();
     await expect.poll(async () => (await hint(page)).key, { message: k }).toBe(k.startsWith('bulb-') ? k.replace(/-(\w+)-/, ':$1|') : `flake:${k}`);
     const drawn = (await hint(page)).drawn!;
@@ -99,7 +100,32 @@ test('shading by height: over the ventral reference plane, then a fitted plane; 
   expect(pageErrors).toEqual([]);
 });
 
-test('the bulb page: the level moves the BSA; an end dragged moves it and can be reset; undo', async ({ page, pageErrors }) => {
+test('the section along: the names of the distances shown are whole', async ({ page, pageErrors }) => {
+  await openT8(page);
+  await page.locator('#app-mode-measure').click();
+  await addDistances(page, 'bulb', [5]);
+  await addDistances(page, 'edge', [5]);
+  await displayPanel(page);
+  await page.locator('#profile-show').check();
+  await page.keyboard.press('Escape');
+  await page.locator('#profile-page-section').click();
+  const label = (text: string, anchor: string) => page.locator(`#profile-long .profile-label[text-anchor="${anchor}"]`, { hasText: text });
+  await expect(label('5 %', 'end')).toHaveCount(1);
+  await expect(label('5 %', 'start')).toHaveCount(1);
+  const drawing = (await page.locator('#profile-long').boundingBox())!, across = (await page.locator('#profile-cross').boundingBox())!, panel = (await page.locator('#profile-panel').boundingBox())!;
+  for (const l of [label('5 %', 'end'), label('5 %', 'start')]) {
+    const b = (await l.boundingBox())!;
+    expect(b.x).toBeGreaterThanOrEqual(drawing.x);
+    expect(b.x + b.width).toBeLessThanOrEqual(drawing.x + drawing.width);
+  }
+  // beside each other as before
+  expect(across.x).toBeGreaterThan(drawing.x + drawing.width);
+  expect(across.x + across.width).toBeLessThan(panel.x + panel.width);
+  await page.screenshot({ path: 'test-results/34l/profile-names.png' });
+  expect(pageErrors).toEqual([]);
+});
+
+test('the bulb page: the level, a setting the folder shares, moves the BSA; an end dragged, this piece\'s own, moves it and can be reset; undo', async ({ page, pageErrors }) => {
   await openT8(page);
   await expect.poll(async () => (await flake(page))?.measures?.bsa ?? null, { timeout: 30_000 }).not.toBeNull();
   await displayPanel(page);
@@ -124,10 +150,13 @@ test('the bulb page: the level moves the BSA; an end dragged moves it and can be
   expect(Number(await ref.getAttribute('r'))).toBeGreaterThan(pr.width);
   await expect(page.locator('#bulb-reset')).toBeHidden();
 
-  // the level: another outline, another BSA
+  // the level: another outline, another BSA; the mark beside its box says that the folder shares it
+  await page.locator('#bulb-level-shared').hover();
+  await expect(page.locator('.tip')).toHaveText('Shared in the folder');
   await page.locator('#bulb-level').fill('0.2');
   await page.locator('#bulb-level').press('Enter');
-  await expect.poll(async () => (await state(page)).flake.bsa?.level).toBe(0.2);
+  await expect.poll(async () => (await state(page)).sampling.bsa_level_mm).toBe(0.2);
+  expect((await state(page)).flake.bsa).toBeUndefined();
   await expect.poll(bsa).not.toBeCloseTo(first, 3);
   const atLevel = await bsa();
   await expect(page.locator('#bulb-bsa')).toHaveText(atLevel.toFixed(1));
@@ -146,12 +175,12 @@ test('the bulb page: the level moves the BSA; an end dragged moves it and can be
   // the level no longer moves the angle
   await page.locator('#bulb-level').fill('0.15');
   await page.locator('#bulb-level').press('Enter');
-  await expect.poll(async () => (await state(page)).flake.bsa?.level).toBe(0.15);
+  await expect.poll(async () => (await state(page)).sampling.bsa_level_mm).toBe(0.15);
   await expect.poll(async () => (await flake(page))!.bulb?.level).toBe(0.15);
   expect(await bsa()).toBeCloseTo(moved, 9);
   // undo: the level, then the ends
   await page.locator('#btn-undo').click();
-  await expect.poll(async () => (await state(page)).flake.bsa?.level).toBe(0.2);
+  await expect.poll(async () => (await state(page)).sampling.bsa_level_mm).toBe(0.2);
   await page.locator('#btn-undo').click();
   await expect.poll(async () => (await state(page)).flake.bsa?.ends ?? null).toBeNull();
   await expect.poll(bsa).toBeCloseTo(atLevel, 6);
@@ -184,7 +213,7 @@ test('without a stated unit (34d): no IPA, and why; nor the BSA and VI, and no v
   expect(f!.measures!.ipa).toBeNull();
   expect(f!.reasons!.ipa).toBe('no_unit');
   for (const k of ['bsa', 'vi_1_0mm'] as const) expect(f!.reasons![k]).toBe('no_unit');
-  await addDistances(page, 'epa', [5]);
+  await addDistances(page, 'edge', [5]);
   expect((await page.evaluate(() => window.lithicanalyst.flakeAngles()))!.epa.reasons[0]).toEqual({ three_points: 'no_unit', two_lines: 'no_unit' });
   // PSIA needs no unit
   expect(f!.measures!.psia).not.toBeNull();

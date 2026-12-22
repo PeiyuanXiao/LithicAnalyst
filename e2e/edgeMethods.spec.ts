@@ -6,10 +6,9 @@ const ON = (r: number, deg: number, z: number): Vec3 => [r * Math.cos((deg * Mat
 /** Just inside the edge, seen from above: the point snaps onto it. */
 const rimPoint = (deg: number): Vec3 => ON(0.97 * T4.radius, deg, 0.03 * 3 * T4.upper);
 const rim = (deg: number): Vec3 => ON(T4.radius, deg, 0);
-const cell = (page: Page, method: string, d: number) => page.locator(`#edge-mean-${method}-${d}`);
 const PCTS = [10, 20, 40];
-const meansOf = async (page: Page) => parseCsv(await page.evaluate(() => window.lithicanalyst.exportEdgeAngleMeansCsvText()));
-const value = async (page: Page, method: string, d: number) => Number(await cell(page, method, d).textContent());
+const lines = (page: Page) => page.locator('#edge-chart .edge-chart-line');
+const colours = (page: Page) => page.evaluate(() => window.lithicanalyst.edgeColors()?.key ?? '');
 
 /** The two-angle bicone as a flake: its edge (about 24° on one half, 65° on the other), and a working edge on each half. */
 async function twoHalves(page: Page): Promise<string> {
@@ -49,112 +48,68 @@ async function twoHalves(page: Page): Promise<string> {
 const showMethod = async (page: Page, method: string) => {
   await page.locator(`#edge-method-${method}`).click();
   await expect(page.locator(`#edge-method-${method}`)).toHaveAttribute('aria-checked', 'true');
-  await expect(page.locator(`[id^="edge-mean-${method}-"]`).first()).toBeVisible();
 };
 
-test('the table of means: the method shown by distance, over the curve or a working edge; a click shows a cell; it follows the rule', async ({ page, pageErrors }) => {
+test('the chart and the colours: by the method of the buttons and the distance of the chips, over the curve or a working edge', async ({ page, pageErrors }) => {
   const edge = await twoHalves(page);
   await page.locator('#app-mode-measure').click();
   await page.evaluate((id) => window.lithicanalyst.selectForTest(id), edge);
   await openSection(page, 'edge-angle');
-  await expect(page.locator('#edge-mean-table')).toBeVisible();
-  // the three methods as buttons, three points at first; the distances are the table's
+  // the three methods as buttons, three points at first; the distances are the chips'; no table of means, no sharp edge
   await expect(page.locator('[id^="edge-method-"]')).toHaveText(['Three points', 'Two lines', 'Surface average']);
   await expect(page.locator('#edge-method-three_points')).toHaveAttribute('aria-checked', 'true');
-  await expect(page.locator('[id^="edge-series-"]')).toHaveCount(0);
-  await expect(page.locator('#edge-mean-table thead th')).toHaveText(['Mean (°)', '10 %', '20 %', '40 %']);
-  await expect(page.locator('#edge-mean-table tbody tr')).toHaveCount(1);
+  await expect(page.locator('#edge-mean-table, [id^="edge-mean-"], [id^="sharp-"], #edge-color, #edge-chart-threshold')).toHaveCount(0);
 
-  // all of the curve: the plain mean of the stations with a value
-  const r = (await page.evaluate((id) => window.lithicanalyst.edgeAngles(id), edge))!;
-  for (const [m, i, d] of [['two_lines', 2, 40], ['three_points', 0, 10]] as const) {
-    await showMethod(page, m);
-    const vals = r.stations.map((s) => s[m][i]).filter((v): v is number => v !== null);
-    expect(Math.abs((await value(page, m, d)) - vals.reduce((a, b) => a + b, 0) / vals.length)).toBeLessThan(0.06);
-  }
-  const whole = await value(page, 'three_points', 10);
-
-  // a working edge: its own stations, as edge_angle_means.csv has them
-  const rows = await meansOf(page);
-  const exported = (edge: string) => Number(rows.find((x) => x.working_edge === edge && x.method === 'three_points' && x.distance_pct === '10')!.mean_deg);
-  await page.locator('#edge-view-E1').click();
-  const e1 = await value(page, 'three_points', 10);
-  expect(Math.abs(e1 - exported('E1'))).toBeLessThan(0.06);
-  await page.locator('#edge-view-E2').click();
-  const e2 = await value(page, 'three_points', 10);
-  expect(Math.abs(e2 - exported('E2'))).toBeLessThan(0.06);
-  // the two halves differ, and the whole lies between them
-  expect(Math.abs(e1 - e2)).toBeGreaterThan(20);
-  expect(whole).toBeGreaterThan(Math.min(e1, e2));
-  expect(whole).toBeLessThan(Math.max(e1, e2));
-  await page.locator('#edge-view-all').click();
-
-  // a click on a cell: the chart and the colours by its method and distance; the cell stays marked
-  const lines = page.locator('#edge-chart .edge-chart-line');
-  await expect(lines).toHaveCount(1);
-  await showMethod(page, 'two_lines');
-  await cell(page, 'two_lines', 20).click();
-  await expect(lines).toHaveCount(1);
-  await expect(lines).toHaveAttribute('data-series', '20');
-  await expect.poll(() => page.evaluate(() => window.lithicanalyst.edgeColors()?.key ?? '')).toMatch(/\|two_lines\|3\|20\|/);
-  await expect(cell(page, 'two_lines', 20)).toHaveClass(/is-chosen/);
-  await expect(page.locator('#edge-mean-table td.is-chosen')).toHaveCount(1);
-  // its chip is the one selected; another method: the same distance
+  // the last distance added at first; a chip shows another, a button another method of the same distance
+  await expect(lines(page)).toHaveCount(1);
+  await expect(lines(page)).toHaveAttribute('data-series', '40');
+  await expect.poll(() => colours(page)).toMatch(/\|three_points\|3\|40\|/);
+  await page.locator('#sampling-edge-pick-20').click();
+  await expect(lines(page)).toHaveCount(1);
+  await expect(lines(page)).toHaveAttribute('data-series', '20');
   await expect(page.locator('#sampling-edge-chips .is-on')).toHaveAttribute('data-pct', '20');
-  await showMethod(page, 'three_points');
-  await expect(lines).toHaveCount(1);
-  await expect(cell(page, 'three_points', 20)).toHaveClass(/is-chosen/);
+  await showMethod(page, 'two_lines');
+  await expect(lines(page)).toHaveAttribute('data-series', '20');
+  await expect.poll(() => colours(page)).toMatch(/\|two_lines\|3\|20\|/);
 
-  // the pointer on a cell: its SD and stations, the stations on the model, its mean on the chart
-  await cell(page, 'three_points', 40).hover();
-  await expect(page.locator('#edge-chart-mean')).toBeAttached();
-  await expect(page.locator('.tip')).toContainText('SD');
-  await expect(page.locator('.tip')).toContainText('stations');
-  await expect.poll(() => page.evaluate(() => window.lithicanalyst.measureHint().key)).toBe(`edgemean:${edge}||three_points|40`);
-  await expect.poll(() => page.evaluate(() => window.lithicanalyst.measureHint().drawn?.dots ?? 0)).toBeGreaterThan(0);
-  await page.screenshot({ path: 'test-results/31/means-hover.png' });
-  await page.locator('#sec-edge-angle').screenshot({ path: 'test-results/31/means-card.png' });
-  await page.mouse.move(0, 0);
-  await expect(page.locator('#edge-chart-mean')).toHaveCount(0);
-
-  // the rule of the sharp edge chooses too
-  await expect(page.locator('#sharp-method option')).toHaveCount(3);
-  await page.locator('#sharp-distance').selectOption('10');
-  await page.locator('#sharp-method').selectOption('two_lines');
-  await expect(page.locator('#edge-method-two_lines')).toHaveAttribute('aria-checked', 'true');
-  await expect(cell(page, 'two_lines', 10)).toHaveClass(/is-chosen/);
-  await expect(page.locator('#edge-mean-table td.is-chosen')).toHaveCount(1);
+  // a working edge: its own stations, one half of the edge each, of quite other angles
+  /** The angles its axis runs over (the ticks along the edge stand at the very bottom). */
+  const scale = () => page.locator('#edge-chart').evaluate((e) => [...e.querySelectorAll('.edge-chart-tick')].filter((t) => Number(t.getAttribute('y')) < (e as SVGSVGElement).viewBox.baseVal.height - 6).map((t) => t.textContent).join());
+  const all = Number(await page.locator('#edge-chart').getAttribute('data-stations'));
+  const r = (await page.evaluate((id) => window.lithicanalyst.edgeAngles(id), edge))!;
+  const rows = parseCsv((await exportFile(page, 'edge-angles')).text).filter((x) => x.method === 'two_lines' && x.distance_pct === '20' && x.angle_deg !== '');
+  const mean = (e: string) => {
+    const v = rows.filter((x) => x.working_edge === e).map((x) => Number(x.angle_deg));
+    return v.reduce((a, b) => a + b, 0) / v.length;
+  };
+  expect(Math.abs(mean('E1') - mean('E2'))).toBeGreaterThan(20);
+  expect(r.pcts).toEqual(PCTS);
+  await page.locator('#edge-view-E1').click();
+  await expect.poll(async () => Number(await page.locator('#edge-chart').getAttribute('data-stations'))).toBeLessThan(0.6 * all);
+  const one = await scale();
+  await page.locator('#edge-view-E2').click();
+  await expect.poll(scale).not.toBe(one);
+  await page.locator('#edge-view-all').click();
+  await expect.poll(async () => Number(await page.locator('#edge-chart').getAttribute('data-stations'))).toBe(all);
+  await page.locator('#sec-edge-angle').screenshot({ path: 'test-results/34l/edge-angle-card.png' });
   expect(pageErrors).toEqual([]);
 });
 
-test('the surface average: the chart, the means, the colours and a working edge go with the button; a value on the chart shows its two groups of triangles; every method is exported', async ({ page, pageErrors }) => {
+test('the surface average: the chart and the colours go with the button; a value on the chart shows its two groups of triangles; every method is exported', async ({ page, pageErrors }) => {
   const edge = await twoHalves(page);
   await page.locator('#app-mode-measure').click();
   await page.evaluate((id) => window.lithicanalyst.selectForTest(id), edge);
   await openSection(page, 'edge-angle');
   await page.locator('#sampling-edge-pick-40').click();
   const path = () => page.locator('#edge-chart .edge-chart-line[data-series="40"]').getAttribute('d');
-  const colours = () => page.evaluate(() => window.lithicanalyst.edgeColors()?.key ?? '');
   const before = await path();
-  await expect.poll(colours).toContain('|three_points|');
+  await expect.poll(() => colours(page)).toContain('|three_points|');
   await showMethod(page, 'surface_average');
-  await expect(page.locator('#edge-mean-table tbody tr')).toHaveCount(1);
-  await expect(page.locator('#edge-mean-table tbody td')).toHaveCount(3);
-  await expect(page.locator('#edge-chart .edge-chart-line')).toHaveCount(1);
+  await expect(lines(page)).toHaveCount(1);
   expect(await path()).not.toBe(before);
-  await expect.poll(colours).toContain('|surface_average|');
-
-  // a working edge by itself: what edge_angle_means.csv gives for it
-  const rows = await meansOf(page);
-  for (const e of ['E1', 'E2']) {
-    await page.locator(`#edge-view-${e}`).click();
-    for (const d of PCTS) expect(Math.abs((await value(page, 'surface_average', d)) - Number(rows.find((x) => x.working_edge === e && x.method === 'surface_average' && x.distance_pct === String(d))!.mean_deg))).toBeLessThan(0.06);
-  }
-  await page.locator('#edge-view-all').click();
+  await expect.poll(() => colours(page)).toContain('|surface_average|');
 
   // the pointer on the chart: at that station the triangles of either side, in two colours; a press fixes them, Esc lets go
-  await cell(page, 'surface_average', 40).click();
-  await page.locator('#edge-chart').scrollIntoViewIfNeeded();
   const place = async () => {
     await page.locator('#edge-chart').scrollIntoViewIfNeeded();
     const plot = (await page.locator('#edge-chart').boundingBox())!;
@@ -169,7 +124,7 @@ test('the surface average: the chart, the means, the colours and a working edge 
   expect(shown.drawn!.faces).toBe(2);
   await nextFrames(page, 3);
   await page.screenshot({ path: 'test-results/34g/surface-average-hint.png' });
-  await page.locator('#sec-edge-angle').screenshot({ path: 'test-results/34g/edge-angle-card.png' });
+  await page.locator('#sec-edge-angle').screenshot({ path: 'test-results/34g/surface-average-card.png' });
   // (the picture of the whole card moves the chart)
   at = await place();
   await page.mouse.move(at.x, at.y);
@@ -188,13 +143,6 @@ test('the surface average: the chart, the means, the colours and a working edge 
 
   // the file has all three methods at all three distances, whichever is shown
   const out = parseCsv((await exportFile(page, 'edge-angles')).text);
-  // and the means are those of its rows, by working edge, method and distance
-  expect(rows).toHaveLength(2 * 3 * 3);
-  for (const row of rows) {
-    const values = out.filter((r) => r.working_edge === row.working_edge && r.method === row.method && r.distance_pct === row.distance_pct && r.angle_deg !== '').map((r) => Number(r.angle_deg));
-    expect(values.length).toBeGreaterThan(0);
-    expect(Math.abs(Number(row.mean_deg) - values.reduce((a, b) => a + b, 0) / values.length)).toBeLessThan(1e-9);
-  }
   expect(new Set(out.map((r) => `${r.method} ${r.distance_pct}`)).size).toBe(9);
   expect(new Set(out.map((r) => r.method))).toEqual(new Set(['three_points', 'two_lines', 'surface_average']));
 

@@ -2,17 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { EDGE_ANGLE_METHODS, edgeAngles, type EdgeAngleResult } from '../src/compute/edgeAngle';
 import { EPA_METHODS, FLAKE_ANGLES, flakeAngles, flakeWalksSteps, type FlakeResult } from '../src/compute/flake';
 import { surfaceMeasures } from '../src/compute/measure';
-import { expectedSweepRows, projectAnglesSteps, type ProjectAngles } from '../src/compute/projectAngles';
+import { expectedAngleRows, projectResultsSteps, type ProjectResults, type ResultsAsked } from '../src/compute/projectResults';
 import { allPcts, parsePct, SAMPLING_MAX_VALUES, specimenSize, SWEEP_MAX_VALUES, sweepCount, sweepValues, tooCoarseFor } from '../src/compute/sampling';
 import { runSync } from '../src/compute/steps';
 import { technologicalFrame } from '../src/compute/technologicalFrame';
 import { edgeLabels } from '../src/compute/workingEdge';
-import { addCurve, addSamplingValue, addWorkingEdge, removeSamplingValue, setCurveAttribute, setCurveEdgeAngle, setSamplingSweep, setSharpEdge } from '../src/core/actions';
+import { addCurve, addSamplingValue, addWorkingEdge, removeSamplingValue, setBsaLevel, setCurveAttribute, setCurveEdgeAngle, setRetouchFitPct, setSamplingSweep } from '../src/core/actions';
 import { fmtPct } from '../src/core/format';
 import { parseProjectFile, parseSampling, serializeProject } from '../src/core/schema';
 import { emptyProject, ProjectStore } from '../src/core/store';
-import { defaultSampling, SAMPLING_KINDS, type Vec3 } from '../src/core/types';
-import { edgeAngleMeansCsv, edgeAnglesCsv, edgeAngleSweepCsv, edgeSharpCsv, flakeAnglesCsv } from '../src/io/csv';
+import { BSA_LEVEL_DEFAULT_MM, defaultSampling, ORIGINAL_FIT_DEFAULT_PCT, SAMPLING_KINDS, type Vec3 } from '../src/core/types';
+import { edgeAnglesCsv, flakeAnglesCsv } from '../src/io/csv';
 import { bicone, box, extrudedProfile, facesFacing, flakeT1, mapped, sphere, T1, type Mesh } from './meshes';
 
 const plain = { excelBom: false };
@@ -160,7 +160,7 @@ describe('the values', () => {
 });
 
 describe('the settings as data', () => {
-  it('nothing to begin with; each of the three has its own; in order, each once, four at most', () => {
+  it('nothing to begin with; the edge\'s and the bulb\'s each their own; in order, each once, four at most', () => {
     const s = new ProjectStore(emptyProject());
     for (const k of SAMPLING_KINDS) expect(s.state.sampling[k]).toEqual({ values: [], sweep: { on: false, start: 2, end: 30, step: 2 } });
     expect([10, 5, 5, 0, 101, 2.5].map((v) => addSamplingValue(s, 'edge', v))).toEqual([true, true, true, false, false, true]);
@@ -168,31 +168,31 @@ describe('the settings as data', () => {
     expect(addSamplingValue(s, 'edge', 20)).toBe(true);
     expect(s.state.sampling.edge.values).toHaveLength(SAMPLING_MAX_VALUES);
     expect(addSamplingValue(s, 'edge', 30)).toBe(false);
-    expect(s.state.sampling.epa.values).toEqual([]);
-    expect(addSamplingValue(s, 'epa', 30)).toBe(true);
     expect(s.state.sampling.bulb.values).toEqual([]);
+    expect(addSamplingValue(s, 'bulb', 30)).toBe(true);
+    expect(s.state.sampling.edge.values).toEqual([2.5, 5, 10, 20]);
   });
 
   it('adding, deleting and the sweep are undone and redone one by one', () => {
     const s = new ProjectStore(emptyProject());
-    addSamplingValue(s, 'epa', 3);
-    addSamplingValue(s, 'epa', 6);
-    removeSamplingValue(s, 'epa', 3);
-    setSamplingSweep(s, 'epa', { on: true });
-    setSamplingSweep(s, 'epa', { end: 12.345, step: 0 });
+    addSamplingValue(s, 'bulb', 3);
+    addSamplingValue(s, 'bulb', 6);
+    removeSamplingValue(s, 'bulb', 3);
+    setSamplingSweep(s, 'bulb', { on: true });
+    setSamplingSweep(s, 'bulb', { end: 12.345, step: 0 });
     // (a value that cannot be leaves what was)
-    expect(s.state.sampling.epa).toEqual({ values: [6], sweep: { on: true, start: 2, end: 12.35, step: 2 } });
+    expect(s.state.sampling.bulb).toEqual({ values: [6], sweep: { on: true, start: 2, end: 12.35, step: 2 } });
     s.history.undo();
-    expect(s.state.sampling.epa.sweep).toEqual({ on: true, start: 2, end: 30, step: 2 });
+    expect(s.state.sampling.bulb.sweep).toEqual({ on: true, start: 2, end: 30, step: 2 });
     s.history.undo();
-    expect(s.state.sampling.epa.sweep.on).toBe(false);
+    expect(s.state.sampling.bulb.sweep.on).toBe(false);
     s.history.undo();
-    expect(s.state.sampling.epa.values).toEqual([3, 6]);
+    expect(s.state.sampling.bulb.values).toEqual([3, 6]);
     s.history.undo();
     s.history.undo();
     expect(s.state.sampling).toEqual(defaultSampling());
     for (let i = 0; i < 5; i++) s.history.redo();
-    expect(s.state.sampling.epa).toEqual({ values: [6], sweep: { on: true, start: 2, end: 12.35, step: 2 } });
+    expect(s.state.sampling.bulb).toEqual({ values: [6], sweep: { on: true, start: 2, end: 12.35, step: 2 } });
   });
 
   it('kept in the project file; a file without them has none; what cannot be is left out', () => {
@@ -207,7 +207,58 @@ describe('the settings as data', () => {
     expect(parseSampling({ edge: { values: [10, 'x', 10, 0, 300, 2, 4, 6, 8], sweep: { on: 'yes', start: -1, end: 20 } } }).edge).toEqual({ values: [2, 4, 6, 8], sweep: { on: false, start: 2, end: 20, step: 2 } });
     expect(parseSampling('x')).toEqual(defaultSampling());
   });
+
+  it('the fitted length and the level of the bulb\'s outline beside them: 15 % and 0.1 mm to begin with; set, undone and redone; in the file', () => {
+    const s = new ProjectStore(emptyProject());
+    const both = () => [s.state.sampling.retouch_fit_pct, s.state.sampling.bsa_level_mm];
+    expect([ORIGINAL_FIT_DEFAULT_PCT, BSA_LEVEL_DEFAULT_MM]).toEqual([15, 0.1]);
+    expect(both()).toEqual([15, 0.1]);
+    setRetouchFitPct(s, 22.555);
+    // (as a distance: over 0, at most 100; what cannot be leaves what was)
+    for (const v of [0, -1, 101, NaN]) setRetouchFitPct(s, v);
+    setBsaLevel(s, 0.25);
+    expect(both()).toEqual([22.56, 0.25]);
+    s.history.undo();
+    expect(both()).toEqual([22.56, 0.1]);
+    s.history.undo();
+    expect(both()).toEqual([15, 0.1]);
+    expect(s.history.canUndo).toBe(false);
+    s.history.redo();
+    s.history.redo();
+    expect(both()).toEqual([22.56, 0.25]);
+    const file = JSON.parse(JSON.stringify(serializeProject(s.state, 'test')));
+    expect(Object.keys(file.sampling).sort()).toEqual(['bsa_level_mm', 'bulb', 'edge', 'retouch_fit_pct']);
+    expect(parseProjectFile(file).sampling).toEqual(s.state.sampling);
+    // a folder's sampling.json is read the same way, one without them too
+    expect(parseSampling(JSON.parse(JSON.stringify(s.state.sampling)))).toEqual(s.state.sampling);
+    expect(parseSampling({ edge: s.state.sampling.edge })).toEqual(defaultSampling());
+    expect(parseSampling({ retouch_fit_pct: 0, bsa_level_mm: 'x' })).toEqual(defaultSampling());
+  });
+
+  it('a file from before opens: a fitted length and a level of the flake\'s own, EPA\'s own distances, a sharp edge and a nodule are not read', () => {
+    const s = new ProjectStore(emptyProject());
+    Object.assign(s.state.specimen, { id: 'old', type: 'flake', unit: 'mm' });
+    const file = JSON.parse(JSON.stringify(serializeProject(s.state, 'test')));
+    const old = {
+      ...file,
+      sampling: { edge: { values: [10], sweep: { on: false, start: 2, end: 30, step: 2 } }, epa: { values: [3, 6], sweep: { on: true, start: 1, end: 5, step: 1 } }, bulb: { values: [4], sweep: { on: false, start: 2, end: 30, step: 2 } } },
+      flake: { ...file.flake, retouch: { axis: 'longest', flip: true, fitLength: 8 }, bsa: { level: 0.4, ends: [[0, 0, 0], [1, 0, 0]] } },
+      sharpEdge: { method: 'two_lines', distance_pct: 10, threshold: 45 },
+      nodule: { regions: ['R1'] },
+    };
+    const st = parseProjectFile(JSON.parse(JSON.stringify(old)));
+    expect(st.sampling).toEqual({ ...defaultSampling(), edge: { ...defaultSampling().edge, values: [10] }, bulb: { ...defaultSampling().bulb, values: [4] } });
+    // the axis of the segments and the hand-set ends stay the flake's own
+    expect(st.flake.retouch).toEqual({ axis: 'longest', flip: true });
+    expect(st.flake.bsa).toEqual({ ends: [[0, 0, 0], [1, 0, 0]] });
+    for (const key of ['sharpEdge', 'nodule']) expect(st).not.toHaveProperty(key);
+    const again = JSON.stringify(serializeProject(st, 'test'));
+    for (const key of ['fitLength', '"epa"', 'sharpEdge', 'nodule', '"level"']) expect(again).not.toContain(key);
+  });
 });
+
+const ANGLES: ResultsAsked = { angles: true, measures: false, retouch: false, regions: false };
+type Angles = NonNullable<ProjectResults['angles']>;
 
 describe('which curves are measured', () => {
   /** A bicone as a specimen of this type, its rim drawn three times over, as curves of these types. */
@@ -224,7 +275,7 @@ describe('which curves are measured', () => {
     const types = ['core_edge', 'edge', 'scar_boundary'];
     for (const [type, own] of [['core', ['C1']], ['flake', ['C1', 'C2']], ['generic', []]] as const) {
       const { store, mesh } = specimen(type, types);
-      const measured = () => runSync(projectAnglesSteps(store.state, mesh)).values.edge.map((r) => store.curve(r.curveId)!.label);
+      const measured = () => runSync(projectResultsSteps(store.state, mesh, ANGLES)).angles!.edge.map((r) => store.curve(r.curveId)!.label);
       expect(measured()).toEqual(own);
       const [first, , third] = store.state.curves;
       setCurveEdgeAngle(store, third.id, true);
@@ -243,128 +294,113 @@ describe('which curves are measured', () => {
     }
   });
 
-  it('a generic specimen: angles as a core\'s and their rows in the tables, no working edge and no sharp edge', () => {
+  it('a generic specimen: angles as a core\'s and their rows in the table, and no working edge', () => {
     const { store, mesh } = specimen('generic', ['my rim']);
     const c = store.state.curves[0];
     setCurveEdgeAngle(store, c.id, true);
-    setSamplingSweep(store, 'edge', { on: true, start: 5, end: 15, step: 5 });
-    setSharpEdge(store, { distance_pct: 10, threshold: 60 });
-    const got = runSync(projectAnglesSteps(store.state, mesh));
+    const got = runSync(projectResultsSteps(store.state, mesh, ANGLES)).angles!;
     const asCore = specimen('core', ['core_edge']);
-    expect(got.values.edge[0].stations).toEqual(runSync(projectAnglesSteps(asCore.store.state, asCore.mesh)).values.edge[0].stations);
-    expect(got.values.flake).toBeNull();
-    const n = got.values.edge[0].stations.length;
+    expect(got.edge[0].stations).toEqual(runSync(projectResultsSteps(asCore.store.state, asCore.mesh, ANGLES)).angles!.edge[0].stations);
+    expect(got.flake).toBeNull();
+    const n = got.edge[0].stations.length;
     expect(n).toBeGreaterThan(150);
-    const rows = table(edgeAnglesCsv(store.state, got.values.edge, plain));
+    const rows = table(edgeAnglesCsv(store.state, got.edge, plain));
     expect(rows).toHaveLength(3 * n);
     expect(rows.every((r) => r.curve_type === 'my rim' && r.working_edge === '' && r.angle_deg !== '')).toBe(true);
-    expect(table(edgeAngleMeansCsv(store.state, got.values.edge, plain)).map((r) => [r.curve_id, r.working_edge, r.method])).toEqual(EDGE_ANGLE_METHODS.map((m) => ['C1', '', m]));
-    expect(table(edgeAngleSweepCsv(store.state, got.sweep.edge, plain))).toHaveLength(3 * 3 * n);
-    expect(expectedSweepRows(store.state, got.values.edge)).toEqual({ edge: 3 * 3 * n, flake: 0 });
+    expect(expectedAngleRows(store.state, got.edge)).toEqual({ edge: 3 * n, flake: 0 });
     expect(addWorkingEdge(store, { curveId: c.id, start: c.points[0], end: c.points[24] }).refused).toEqual({ reason: 'not_measured' });
     expect(edgeLabels(store.state)(c.id, 3)).toBe('');
-    expect(table(edgeSharpCsv(store.state, got.values.edge, plain))).toEqual([]);
   });
 });
 
 describe('the tables', () => {
-  /** A core with its edge all round, measured at the values added and at a sweep that has them among its own. */
-  function measured(): { store: ProjectStore; angles: ProjectAngles; size: number } {
-    const m = core();
+  const m = core(), points = rimOf(m), size = sizeOf(m)!;
+  const mesh = { positions: m.positions, index: m.index, offset: [0, 0, 0] as Vec3 };
+
+  /** A core with its edge all round, at the values added and with a sweep (null: none). */
+  function measured(values: number[], sweep: { start: number; end: number; step: number } | null): { store: ProjectStore; angles: Angles } {
     const store = new ProjectStore(emptyProject());
     Object.assign(store.state.specimen, { id: 'K1', type: 'core', unit: 'mm' });
-    const points = rimOf(m);
     addCurve(store, { anchors: [points[0], points[32], points[64]], points, anchorIndex: [0, 32, 64], closed: true, attributes: { type: 'core_edge' } });
-    addSamplingValue(store, 'edge', 10);
-    addSamplingValue(store, 'edge', 20);
-    setSamplingSweep(store, 'edge', { on: true, start: 5, end: 25, step: 5 });
-    return { store, angles: runSync(projectAnglesSteps(store.state, { positions: m.positions, index: m.index, offset: [0, 0, 0] })), size: sizeOf(m)! };
+    for (const v of values) addSamplingValue(store, 'edge', v);
+    if (sweep) setSamplingSweep(store, 'edge', { on: true, ...sweep });
+    return { store, angles: runSync(projectResultsSteps(store.state, mesh, ANGLES)).angles! };
   }
-  const { store, angles, size } = measured();
-  const st = store.state;
+  const both = measured([10, 12.5], { start: 5, end: 25, step: 5 });
 
-  it('edge_angles.csv and edge_angle_sweep.csv: the values added in the one, the sweep\'s in the other, the percentage before its distance', () => {
-    const a = edgeAnglesCsv(st, angles.values.edge, plain), b = edgeAngleSweepCsv(st, angles.sweep.edge, plain);
-    expect(headOf(a)).toBe('specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg,working_edge');
-    expect(headOf(b)).toBe('specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg');
-    expect([...new Set(table(a).map((r) => r.distance_pct))]).toEqual(['10', '20']);
-    expect([...new Set(table(b).map((r) => r.distance_pct))]).toEqual(['5', '10', '15', '20', '25']);
-    for (const r of table(b)) expect(Number(r.distance)).toBeCloseTo((Number(r.distance_pct) / 100) * size, 3);
-    // as many rows as the dialog says beforehand: stations × distances × methods
-    const { stations } = angles.values.edge[0];
-    expect(table(b)).toHaveLength(stations.length * 5 * 3);
-    expect(expectedSweepRows(st, angles.values.edge)).toEqual({ edge: stations.length * 5 * 3, flake: 0 });
-    const guess = expectedSweepRows(st, []).edge;
-    expect(Math.abs(guess - stations.length * 15) / guess).toBeLessThan(0.02);
-    // what both have is the same
+  it('edge_angles.csv: a sweep\'s rows among those of the values added, a station\'s distances smallest first, each once', () => {
+    const { store, angles } = both;
+    const text = edgeAnglesCsv(store.state, angles.edge, plain), rows = table(text);
+    expect(headOf(text)).toBe('specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg,working_edge');
+    const { stations } = angles.edge[0];
+    // 10 % is both an added value and one of the sweep
+    const pcts = ['5', '10', '12.5', '15', '20', '25'];
+    expect(rows).toHaveLength(stations.length * pcts.length * 3);
+    stations.forEach((_, k) => {
+      const own = rows.slice(k * pcts.length * 3, (k + 1) * pcts.length * 3);
+      expect(own.map((r) => [r.station, r.distance_pct, r.method])).toEqual(pcts.flatMap((p) => EDGE_ANGLE_METHODS.map((x) => [String(k), p, x])));
+    });
+    for (const r of rows) expect(Number(r.distance)).toBeCloseTo((Number(r.distance_pct) / 100) * size, 3);
+    // as many rows as the dialog says beforehand, measured already or not
+    expect(expectedAngleRows(store.state, angles.edge)).toEqual({ edge: rows.length, flake: 0 });
+    const guess = expectedAngleRows(store.state, []).edge;
+    expect(Math.abs(guess - rows.length) / rows.length).toBeLessThan(0.02);
+  });
+
+  it('a value has the same angles with a sweep and without; with a sweep alone the file has its rows alone', () => {
     const key = (r: Record<string, string>) => [r.station, r.distance_pct, r.method, r.angle_deg].join();
-    const sweep = new Set(table(b).map(key));
-    expect(table(a).every((r) => sweep.has(key(r)))).toBe(true);
+    const of = ({ store, angles }: ReturnType<typeof measured>) => table(edgeAnglesCsv(store.state, angles.edge, plain)).map(key);
+    const all = new Set(of(both)), added = of(measured([10, 12.5], null)), swept = of(measured([], { start: 5, end: 25, step: 5 }));
+    expect(new Set(added.map((r) => r.split(',')[1]))).toEqual(new Set(['10', '12.5']));
+    expect(new Set(swept.map((r) => r.split(',')[1]))).toEqual(new Set(['5', '10', '15', '20', '25']));
+    for (const r of [...added, ...swept]) expect(all.has(r)).toBe(true);
+    expect(new Set([...added, ...swept]).size).toBe(all.size);
   });
 
-  it('the example in R (docs/project-format.md): the sweep\'s means by specimen, method and percentage are the software\'s', () => {
-    const groups = new Map<string, number[]>();
-    for (const r of table(edgeAngleSweepCsv(st, angles.sweep.edge, plain))) {
-      if (r.angle_deg === '') continue;
-      const k = [r.specimen_id, r.method, r.distance_pct].join();
-      groups.set(k, [...(groups.get(k) ?? []), Number(r.angle_deg)]);
-    }
-    const text = edgeAngleMeansCsv(st, angles.values.edge, plain);
-    expect(headOf(text)).toBe('specimen_id,curve_id,working_edge,method,distance_pct,distance,mean_deg');
-    const means = table(text);
-    expect(means).toHaveLength(2 * 3);
-    for (const r of means) {
-      const v = groups.get([r.specimen_id, r.method, r.distance_pct].join())!;
-      expect(Math.abs(v.reduce((s, x) => s + x, 0) / v.length - Number(r.mean_deg))).toBeLessThanOrEqual(1e-9);
-    }
+  it('a flake\'s working edges: named on the sweep\'s rows as on the others; none on a curve of another type', () => {
+    const flake = new ProjectStore(structuredClone(both.store.state));
+    flake.state.specimen.type = 'flake';
+    flake.state.curves[0].attributes.type = 'edge';
+    const c = flake.state.curves[0];
+    addWorkingEdge(flake, { curveId: c.id, start: c.points[0], end: c.points[48] });
+    const rows = () => table(edgeAnglesCsv(flake.state, both.angles.edge, plain));
+    const own = rows().filter((r) => r.working_edge === 'E1');
+    expect(new Set(own.map((r) => r.distance_pct))).toEqual(new Set(['5', '10', '12.5', '15', '20', '25']));
+    // half of the edge: about half of the rows
+    expect(own.length / rows().length).toBeCloseTo(0.5, 1);
+    // a curve of another type, measured all the same
+    setCurveAttribute(flake, c.id, 'type', 'scar_boundary');
+    setCurveEdgeAngle(flake, c.id, true);
+    expect(rows().every((r) => r.working_edge === '' && r.curve_type === 'scar_boundary')).toBe(true);
   });
 
-  it('flake_angles.csv: EPA and bulb angle, a row for each distance and method; a core has none', () => {
-    const f = flakeAngles(WALKS, 50, 'mm', { epa: [4, 10], bulb: [4] });
+  it('the example in R (docs/project-format.md): a mean by curve, working edge, method and percentage takes each station once', () => {
+    // aggregate(angle_deg ~ specimen_id + curve_id + working_edge + method + distance_pct, edge_angles, mean)
+    const groups = new Map<string, string[]>();
+    for (const r of table(edgeAnglesCsv(both.store.state, both.angles.edge, plain))) {
+      const k = [r.specimen_id, r.curve_id, r.working_edge, r.method, r.distance_pct].join();
+      groups.set(k, [...(groups.get(k) ?? []), r.station]);
+    }
+    expect(groups.size).toBe(3 * 6);
+    for (const stations of groups.values()) expect(new Set(stations).size).toBe(stations.length);
+  });
+
+  it('flake_angles.csv: EPA at the edge\'s distances and the bulb angle at its own, a sweep\'s among them; a row for each distance and method; a core has none', () => {
     const flake = new ProjectStore(emptyProject());
     Object.assign(flake.state.specimen, { id: 'F1', type: 'flake', unit: 'mm' });
+    addSamplingValue(flake, 'edge', 10);
+    setSamplingSweep(flake, 'edge', { on: true, start: 4, end: 12, step: 6 });
+    addSamplingValue(flake, 'bulb', 4);
+    const { edge, bulb } = flake.state.sampling;
+    const f = flakeAngles(WALKS, 50, 'mm', { epa: allPcts(edge), bulb: allPcts(bulb) });
     const text = flakeAnglesCsv(flake.state, f, plain);
     expect(headOf(text)).toBe('specimen_id,angle,method,distance_pct,distance,angle_deg');
     expect(table(text).map((r) => [r.angle, r.method, r.distance_pct, r.distance])).toEqual([
       ['epa', 'three_points', '4', '2'], ['epa', 'two_lines', '4', '2'], ['epa', 'three_points', '10', '5'], ['epa', 'two_lines', '10', '5'],
       ['bulb', 'three_points', '4', '2'], ['bulb', 'two_lines', '4', '2'],
     ]);
+    expect(expectedAngleRows(flake.state, [])).toEqual({ edge: 0, flake: 6 });
     expect(flakeAnglesCsv(flake.state, null, plain).trim()).toBe(headOf(text));
-    expect(angles.values.flake).toBeNull();
-    expect(angles.sweep.flake).toBeNull();
-  });
-
-  it('edge_sharp.csv: judged at a percentage; its value deleted, nothing is judged until another is chosen', () => {
-    const flake = new ProjectStore(structuredClone(st));
-    flake.state.specimen.type = 'flake';
-    flake.state.curves[0].attributes.type = 'edge';
-    setSharpEdge(flake, { distance_pct: 10, threshold: 60 });
-    const text = () => edgeSharpCsv(flake.state, angles.values.edge, plain);
-    expect(headOf(text())).toBe('specimen_id,curve_id,method,distance_pct,distance,threshold_deg,segment,start_position,end_position,length,working_edge');
-    const [row] = table(text());
-    expect([row.method, row.distance_pct, row.threshold_deg]).toEqual(['three_points', '10', '60']);
-    expect(Number(row.distance)).toBeCloseTo(size / 10, 3);
-    removeSamplingValue(flake, 'edge', 10);
-    const left = angles.values.edge.map((r) => ({ ...r, pcts: [20], distances: [r.distances[1]], stations: r.stations.map((s) => ({ ...s, three_points: [s.three_points[1]], two_lines: [s.two_lines[1]], surface_average: [s.surface_average[1]] })) }));
-    expect(table(edgeSharpCsv(flake.state, left, plain))).toEqual([]);
-    // the rule itself stands: the value back, it judges again
-    expect(flake.state.sharpEdge).toEqual({ method: 'three_points', distance_pct: 10, threshold: 60 });
-    flake.history.undo();
-    expect(table(text())).toHaveLength(1);
-  });
-
-  it('the means of a flake\'s working edges, and of the curve\'s stations on none', () => {
-    const flake = new ProjectStore(structuredClone(st));
-    flake.state.specimen.type = 'flake';
-    flake.state.curves[0].attributes.type = 'edge';
-    const c = flake.state.curves[0];
-    addWorkingEdge(flake, { curveId: c.id, start: c.points[0], end: c.points[24] });
-    const means = () => table(edgeAngleMeansCsv(flake.state, angles.values.edge, plain));
-    expect(means().map((r) => r.working_edge)).toEqual(new Array(6).fill('E1'));
-    // a curve of another type, measured all the same: its angles alone, the whole of it
-    setCurveAttribute(flake, c.id, 'type', 'scar_boundary');
-    setCurveEdgeAngle(flake, c.id, true);
-    expect(means().map((r) => r.working_edge)).toEqual(new Array(6).fill(''));
-    expect(table(edgeAnglesCsv(flake.state, angles.values.edge, plain)).every((r) => r.working_edge === '' && r.curve_type === 'scar_boundary')).toBe(true);
+    expect(both.angles.flake).toBeNull();
   });
 });

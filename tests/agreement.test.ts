@@ -186,7 +186,7 @@ describe('comparing observers', () => {
     expect(get('measurement', 'M1', 'difference')).toBe(5);
   });
 
-  it('compares regions per triangle: IoU, Dice and type agreement', () => {
+  it('compares regions per triangle: IoU and type agreement', () => {
     const a = new ProjectStore(), b = new ProjectStore();
     // four triangles of areas 1, 1, 2, 4; A: cortex, cortex, scar(R1), scar(R2); B: cortex, joint, scar(R1), scar(R1)
     const area = [1, 1, 2, 4];
@@ -195,13 +195,13 @@ describe('comparing observers', () => {
     const rows = compareObservers([obs('A', a, [2, 2, 1, 1], [0, 0, 0, 1]), obs('B', b, [2, 3, 1, 1], [0, 1, 0, 0])], { gate: 1, faceArea: area });
     const get = (key: string, metric: string, type = 'region') => rows.find((r) => r.itemType === type && r.itemKey === key && r.metric === metric)?.value;
     expect(get('cortex', 'iou')).toBeCloseTo(0.5, 12);
-    expect(get('cortex', 'dice')).toBeCloseTo(2 / 3, 12);
     expect(get('scar', 'iou')).toBe(1);
     expect(get('joint', 'iou')).toBe(0);
     // A's R2 (area 4) overlaps B's R1 most; A's R1 is then left without a partner
     expect(get('R2|R1', 'iou')).toBeCloseTo(4 / 6, 12);
     expect(get('R1|R1', 'iou')).toBeUndefined();
     expect(get('all', 'agreement', 'region_type')).toBeCloseTo(7 / 8, 12);
+    expect(rows.filter((r) => r.itemType === 'region').every((r) => r.metric === 'iou')).toBe(true);
     expect(get('all', 'area', 'region_type')).toBe(8);
   });
 

@@ -1,11 +1,12 @@
 import { frameAxes } from '../core/frame';
 import { mmPerUnit } from '../core/format';
-import type { RetouchSettings, Vec3 } from '../core/types';
+import { ORIGINAL_FIT_DEFAULT_PCT, type RetouchSettings, type Vec3 } from '../core/types';
 import { EDGE_ANGLE_STEP_MM } from './edgeAngle';
 import { FIT_RESAMPLE_COUNT, fitLine, resampleEven, type MorphDimensions } from './flake';
 import { pointAtArc } from './landmarks';
 import { SLIVER_EDGES, type RetouchPiece, type RetouchRun, type RetouchStation, type RetouchWay, type StationSection } from './retouchAngle';
-import { runsOf, withGapsFilled } from './sharpEdge';
+import { runsOf, withGapsFilled } from './runs';
+import { distanceAt, specimenSize } from './sampling';
 import { runSync, YIELD_EVERY, type Steps } from './steps';
 
 /**
@@ -14,18 +15,14 @@ import { runSync, YIELD_EVERY, type Steps } from './steps';
  * perimeter retouched (Barton 1988; Brumm & McLaren 2011) and the edge's curvature (R6/R3, Hiscock & Attenbrow 2003, 2005).
  */
 
-/** The length of section each original surface line is fitted to, by default. */
-export const ORIGINAL_FIT_MM = 5;
-/** A stretch cut short to less than this share of that length gives no line. */
+/** Each original surface line is fitted to w of the section, a percentage of the specimen's size (`Sampling.retouch_fit_pct`). A stretch cut short to less than this share of w gives no line. */
 export const ORIGINAL_FIT_MIN_SHARE = 0.5;
 /** Two lines at less than this angle do not meet. */
 export const MIN_MEET_DEG = 1;
 /** How far (mean edge lengths) behind its start, away from the edge, a line may meet the other. */
 export const MEET_TOLERANCE_EDGES = 1;
-/** The range of the fitted length a specimen may set. */
-export const FIT_LENGTH_RANGE_MM = [1, 20] as const;
-/** Its step. */
-export const FIT_LENGTH_STEP_MM = 0.5;
+/** Two lines meeting further than this many times the specimen's size from the edge say nothing of the original edge: the two faces are nearly parallel there. */
+export const RECESSION_MAX_SIZES = 1;
 /** More than this share of the retouched stations without a missing area: no reduction. */
 export const ERP_MAX_FILLED_SHARE = 0.25;
 /** Cells of the outline along each axis of the plan. */
@@ -38,11 +35,11 @@ export const RETOUCH_MERGE_GAP_MM = 2;
 /** The parameters of the retouch indices, as stored with the results and in the manifest. */
 export const RETOUCH_INDEX_PARAMETERS = {
   FIT_RESAMPLE_COUNT,
-  ORIGINAL_FIT_MM,
+  ORIGINAL_FIT_DEFAULT_PCT,
   ORIGINAL_FIT_MIN_SHARE,
   MIN_MEET_DEG,
   MEET_TOLERANCE_EDGES,
-  FIT_LENGTH_RANGE_MM: [...FIT_LENGTH_RANGE_MM],
+  RECESSION_MAX_SIZES,
   ERP_MAX_FILLED_SHARE,
   OUTLINE_BINS,
   INVASIVE_BOUNDARY,
@@ -52,7 +49,7 @@ export const RETOUCH_INDEX_PARAMETERS = {
 };
 
 /** Why a value is empty: for the screen, neither stored nor exported. */
-export const RETOUCH_EMPTY_REASONS = ['no_unit', 'no_faces', 'no_retouch_on_edge', 'no_edge', 'mesh_open', 'too_many_gaps', 'no_unifacial_station', 'no_axis', 'frame_failed', 'whole_edge', 'section_misses_curve', 'no_original_surface', 'lines_do_not_meet', 'bifacial'] as const;
+export const RETOUCH_EMPTY_REASONS = ['no_unit', 'no_faces', 'no_retouch_on_edge', 'no_edge', 'mesh_open', 'too_many_gaps', 'no_unifacial_station', 'no_axis', 'frame_failed', 'whole_edge', 'section_misses_curve', 'no_original_surface', 'lines_do_not_meet', 'edge_too_far', 'bifacial'] as const;
 export type RetouchEmptyReason = (typeof RETOUCH_EMPTY_REASONS)[number];
 
 /** The part of a flake a triangle lies in. */
@@ -63,9 +60,6 @@ export const FACE_PLATFORM = 3;
 
 /** The side of a flake a triangle of an upper region of this type is on: a core-edge flake's back counts as its dorsal side. */
 export const faceCodeOf = (type: string): number => (type === 'dorsal' || type === 'back' ? FACE_DORSAL : type === 'ventral' ? FACE_VENTRAL : type === 'platform' ? FACE_PLATFORM : FACE_NONE);
-
-/** A fitted length as a specimen may have it: within the range, in its steps. */
-export const clampFitLength = (mm: number): number => Math.min(FIT_LENGTH_RANGE_MM[1], Math.max(FIT_LENGTH_RANGE_MM[0], Math.round(mm / FIT_LENGTH_STEP_MM) * FIT_LENGTH_STEP_MM));
 
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -80,14 +74,14 @@ const unit = (a: Vec3): Vec3 => {
 
 /**
  * Values missing along a curve (null), by those on either side at their positions, linearly; round a closed curve the two
- * ends meet (`period`: its length). With a value on one side only, that one; with none at all, 0.
+ * ends meet (`period`: its length). With a value on one side only, that one; with none at all there is nothing to fill them from, and they stay missing.
  */
-export function fillGaps(values: ReadonlyArray<number | null>, closed = false, positions: readonly number[] = values.map((_, i) => i), period = values.length): number[] {
+export function fillGaps(values: ReadonlyArray<number | null>, closed = false, positions: readonly number[] = values.map((_, i) => i), period = values.length): Array<number | null> {
   const known: number[] = [];
   values.forEach((v, i) => {
     if (v !== null) known.push(i);
   });
-  if (!known.length) return values.map(() => 0);
+  if (!known.length) return values.map(() => null);
   let next = 0;
   return values.map((v, i) => {
     if (v !== null) {
@@ -464,24 +458,31 @@ export interface OriginalSurface {
   fits: [OriginalFit, OriginalFit];
 }
 
-/** The two lines of the original surface and what lies between them and the section (`w`: the fitted length). */
-function originalSurface(sec: StationSection, sides: [Side, Side], w: number, meanEdge: number): OriginalSurface | 'no_original_surface' | 'lines_do_not_meet' {
+/** The two lines of the original surface, each from the outer end of the retouch on over `w`; null when a side has no line. */
+function originalFits(sides: [Side, Side], w: number, meanEdge: number): [OriginalFit, OriginalFit] | null {
   const short = ORIGINAL_FIT_MIN_SHARE * w - 1e-9;
   const ends = sides.map((s) => Math.min(s.depth + w, s.limit));
-  if (ends.some((e, i) => e - sides[i].depth < short)) return 'no_original_surface';
+  if (ends.some((e, i) => e - sides[i].depth < short)) return null;
   const first = sides.map((s, i) => fitStretch(s.way, s.depth, ends[i]));
-  if (!first[0] || !first[1]) return 'no_original_surface';
+  if (!first[0] || !first[1]) return null;
   // the second pass: up to the ridge, as seen from the other side's line
   const fits: OriginalFit[] = [];
   for (let i = 0; i < 2; i++) {
     const s = sides[i];
     const ridge = ridgeAlong(s, first[1 - i]!, meanEdge);
     const to = Math.min(ends[i], ridge);
-    if (to - s.depth < short || to <= s.depth) return 'no_original_surface';
+    if (to - s.depth < short || to <= s.depth) return null;
     const line = fitStretch(s.way, s.depth, to);
-    if (!line) return 'no_original_surface';
+    if (!line) return null;
     fits.push({ from: s.depth, to, atRidge: ridge < ends[i], line });
   }
+  return [fits[0], fits[1]];
+}
+
+/** The two lines of the original surface (`w`: the length fitted) and what lies between them and the section. Meeting further than `reach` from the edge, they do not tell where the original one was. */
+function originalSurface(sec: StationSection, sides: [Side, Side], w: number, reach: number, meanEdge: number): OriginalSurface | 'no_original_surface' | 'lines_do_not_meet' | 'edge_too_far' {
+  const fits = originalFits(sides, w, meanEdge);
+  if (!fits) return 'no_original_surface';
   // in the section's plane, from A
   const A = sec.A;
   const ref: Vec3 = Math.abs(sec.normal[0]) < 0.8 ? [1, 0, 0] : [0, 1, 0];
@@ -511,6 +512,7 @@ function originalSurface(sec: StationSection, sides: [Side, Side], w: number, me
   const behind = -MEET_TOLERANCE_EDGES * meanEdge;
   if (ta < behind || tb < behind) return 'lines_do_not_meet';
   const at: [number, number] = [a.start[0] + ta * a.d[0], a.start[1] + ta * a.d[1]];
+  if (Math.hypot(at[0], at[1]) > reach) return 'edge_too_far';
   // A0, F₁, along the section to A, along the section to F₂
   const ring: Array<[number, number]> = [at];
   for (const p of stretchOf(sides[0].way, 0, sides[0].depth).reverse()) ring.push(flat(p));
@@ -521,7 +523,7 @@ function originalSurface(sec: StationSection, sides: [Side, Side], w: number, me
     twice += p[0] * q[1] - q[0] * p[1];
   }
   const A0: Vec3 = [A[0] + at[0] * e1[0] + at[1] * e2[0], A[1] + at[0] * e1[1] + at[1] * e2[1], A[2] + at[0] * e1[2] + at[1] * e2[2]];
-  return { area: Math.abs(twice) / 2, angle: between, recession: dist(A, A0), A0, fits: [fits[0], fits[1]] };
+  return { area: Math.abs(twice) / 2, angle: between, recession: dist(A, A0), A0, fits };
 }
 
 /** The two sides of a station's section, and which way is on the dorsal side (−1: not told). */
@@ -539,6 +541,12 @@ function sidesOf(sec: StationSection, faceOf: ArrayLike<number>, pieceOfFace: Ar
 export function stationFaces(sec: StationSection, faceOf: ArrayLike<number>, pieceOfFace: ArrayLike<number>, pieces: ReadonlyMap<number, RetouchPiece>, meanEdge: number): { dorsal: number; extents: [number, number]; depths: [number, number] } {
   const { sides, dorsal } = sidesOf(sec, faceOf, pieceOfFace, pieces, SLIVER_EDGES * meanEdge);
   return { dorsal, extents: [sides[0].extent, sides[1].extent], depths: [sides[0].depth, sides[1].depth] };
+}
+
+/** The stretches a station's two original surface lines would be fitted to at a length `w` (coordinate units), by the section's ways: what is drawn while a length is typed. Null: no retouch there, or no line on one side. */
+export function stationFits(sec: StationSection, faceOf: ArrayLike<number>, pieceOfFace: ArrayLike<number>, pieces: ReadonlyMap<number, RetouchPiece>, meanEdge: number, w: number): [OriginalFit, OriginalFit] | null {
+  const { sides, dorsal } = sidesOf(sec, faceOf, pieceOfFace, pieces, SLIVER_EDGES * meanEdge);
+  return dorsal < 0 || !sides.some((s) => s.runs.length) ? null : originalFits(sides, w, meanEdge);
 }
 
 /** The first point of the dorsal side straight above a point, across a line. */
@@ -602,16 +610,16 @@ export interface RetouchIndexInput {
   curves: readonly RetouchCurve[];
   unit: string;
   meanEdge: number;
-  /** Of the model; null when the mesh is not closed. */
+  /** Of the model; null when the mesh is not closed: then it has no size, and nothing that goes by the fitted length. */
   volume: number | null;
-  /** mm; null: the default. */
-  fitLength: number | null;
+  /** The length the original surface lines are fitted to (w), in % of the specimen's size. */
+  fitPct: number;
   frame: SegmentFrameResult;
   /** On that frame, when it is known. */
   outline?: SegmentOutline | null;
 }
 
-/** One retouched station (as retouch_sections.csv has it). */
+/** One retouched station (as retouch_stations.csv has it). */
 export interface RetouchStationRow {
   curveId: string;
   station: number;
@@ -621,8 +629,10 @@ export interface RetouchStationRow {
   y: number | null;
   depth_dorsal: number | null;
   depth_ventral: number | null;
+  /** Null: the mesh is not closed, or no station of the curve has one of its own to fill it in from. */
   removed_area: number | null;
-  filled: boolean;
+  /** Taken from the stations on either side (null: no missing area). */
+  filled: boolean | null;
   original_angle_deg: number | null;
   recession: number | null;
   retouch_height: number | null;
@@ -630,7 +640,7 @@ export interface RetouchStationRow {
   giur: number | null;
 }
 
-/** One retouch region on a curve (as retouch_segments.csv has it). */
+/** One retouch region on a curve (as retouch_regions.csv has it). */
 export interface RetouchSegmentRow {
   curveId: string;
   region: string;
@@ -660,8 +670,9 @@ export type RetouchSummaryKey = (typeof RETOUCH_SUMMARY)[number];
 /** What is stored: `derived.retouchIndices`. */
 export type RetouchIndices = Record<RetouchSummaryKey, number | null> & {
   parameters: typeof RETOUCH_INDEX_PARAMETERS;
-  /** The fitted length used, mm. */
-  fitLength: number;
+  /** The length fitted: in % of the specimen's size, and in mm (null: the mesh is not closed, or no unit). */
+  fitPct: number;
+  fitLength: number | null;
   /** The frame used (null: none). */
   axis: SegmentAxis | null;
   /** Its axes, in original coordinates. */
@@ -713,7 +724,7 @@ export interface RetouchIndexResult {
   segmentStations: number[][];
 }
 
-/** What the stations of all the curves give at one fitted length. */
+/** What the stations of all the curves give. */
 interface StationPass {
   rows: RetouchStationRow[];
   details: RetouchStationDetail[];
@@ -721,27 +732,32 @@ interface StationPass {
   dorsalWay: Int8Array[];
   retouched: number;
   filled: number;
+  /** Of those filled, where the edge is out of reach (`edge_too_far`). */
+  tooFar: number;
   removed: number;
   knownFaces: number;
   giurSum: number;
   giurCount: number;
 }
 
+/** Why there is no missing volume when too many stations are filled in: most often because the edge was out of reach there, or not. */
+export const gapsReason = (filled: number, tooFar: number): RetouchEmptyReason => (2 * tooFar >= filled ? 'edge_too_far' : 'too_many_gaps');
+
 const weightOf = (c: RetouchCurve, k: number, step: number): number => (c.closed || (k > 0 && k < c.stations.length - 1) ? step : step / 2);
 
-function* stationPass(input: RetouchIndexInput, frame: SegmentFrame | null, outline: SegmentOutline | null, fitLength: number): Steps<StationPass> {
+/** `size`: the specimen's (null: none, the mesh is not closed); `w`: the length fitted. */
+function* stationPass(input: RetouchIndexInput, frame: SegmentFrame | null, outline: SegmentOutline | null, size: number | null, w: number | null): Steps<StationPass> {
   const { faceOf, pieceOfFace, pieces, curves, meanEdge } = input;
   const o: Vec3 = input.offset ?? [0, 0, 0];
   const mm = mmPerUnit(input.unit);
-  const w = mm === null ? 0 : fitLength / mm;
   const step = mm === null ? 0 : EDGE_ANGLE_STEP_MM / mm;
   const sliver = SLIVER_EDGES * meanEdge;
   const rows: RetouchStationRow[] = [];
   const details: RetouchStationDetail[] = [];
-  let retouched = 0, filled = 0, removed = 0, knownFaces = 0, giurSum = 0, giurCount = 0;
+  let retouched = 0, filled = 0, tooFar = 0, removed = 0, knownFaces = 0, giurSum = 0, giurCount = 0;
   const dorsalWay = curves.map((c) => new Int8Array(c.stations.length).fill(-1));
   for (const [ci, c] of curves.entries()) {
-    const own: Array<{ k: number; row: RetouchStationRow; area: number | null }> = [];
+    const own: Array<{ k: number; row: RetouchStationRow; area: number | null; reason: RetouchEmptyReason | null }> = [];
     for (let k = 0; k < c.stations.length; k++) {
       const s = c.stations[k], sec = c.sections[k];
       if (!s.point) {
@@ -763,7 +779,7 @@ function* stationPass(input: RetouchIndexInput, frame: SegmentFrame | null, outl
         depth_dorsal: d < 0 ? null : sides[d].depth,
         depth_ventral: d < 0 ? null : sides[1 - d].depth,
         removed_area: null,
-        filled: false,
+        filled: null,
         original_angle_deg: null,
         recession: null,
         retouch_height: null,
@@ -777,7 +793,7 @@ function* stationPass(input: RetouchIndexInput, frame: SegmentFrame | null, outl
         detail.giurReason = 'no_faces';
       } else {
         knownFaces++;
-        const surface = originalSurface(sec, sides, w, meanEdge);
+        const surface = size === null || w === null ? 'mesh_open' : originalSurface(sec, sides, w, RECESSION_MAX_SIZES * size, meanEdge);
         if (typeof surface === 'string') detail.reason = surface;
         else {
           detail.surface = surface;
@@ -803,30 +819,23 @@ function* stationPass(input: RetouchIndexInput, frame: SegmentFrame | null, outl
       }
       details.push(detail);
       rows.push(row);
-      own.push({ k, row, area });
+      own.push({ k, row, area, reason: detail.reason });
     }
-    // the gaps: by the stations on either side
+    retouched += own.length;
+    // (no size: no missing area anywhere, and none to fill one in from)
+    if (size === null) continue;
+    // the gaps: by the stations on either side (none of the curve has an area: they stay empty, and count as gaps all the same)
     const areas = fillGaps(own.map((x) => x.area), c.closed, own.map((x) => c.stations[x.k].position), c.length);
     own.forEach((x, i) => {
-      x.row.removed_area = areas[i];
-      x.row.filled = x.area === null;
-      removed += weightOf(c, x.k, step) * areas[i];
-      retouched++;
+      const area = areas[i];
+      x.row.removed_area = area;
+      x.row.filled = area === null ? null : x.area === null;
+      removed += weightOf(c, x.k, step) * (area ?? 0);
       if (x.area === null) filled++;
+      if (x.reason === 'edge_too_far') tooFar++;
     });
   }
-  return { rows, details, dorsalWay, retouched, filled, removed, knownFaces, giurSum, giurCount };
-}
-
-/** The volume removed at each of these fitted lengths (mm); null where it would be empty. The rest of the indices do not depend on them. */
-export function* removedVolumeCurveSteps(input: RetouchIndexInput, lengths: readonly number[]): Steps<Array<{ length: number; removed: number | null }>> {
-  const out: Array<{ length: number; removed: number | null }> = [];
-  for (const length of lengths) {
-    const p = yield* stationPass(input, null, null, length);
-    const told = input.pieces.size > 0 && p.retouched > 0 && p.knownFaces > 0 && p.filled / p.retouched <= ERP_MAX_FILLED_SHARE;
-    out.push({ length, removed: told ? p.removed : null });
-  }
-  return out;
+  return { rows, details, dorsalWay, retouched, filled, tooFar, removed, knownFaces, giurSum, giurCount };
 }
 
 /** All the retouch indices of a flake. A flake without any retouch region counts as not retouched. */
@@ -834,12 +843,13 @@ export function* retouchIndexSteps(input: RetouchIndexInput): Steps<RetouchIndex
   const { positions, faceOf, pieces, curves, volume, frame: chosen } = input;
   const o: Vec3 = input.offset ?? [0, 0, 0];
   const mm = mmPerUnit(input.unit);
-  const fitLength = input.fitLength ?? ORIGINAL_FIT_MM;
+  const size = specimenSize(volume);
+  const w = distanceAt(size, input.fitPct);
   const frame = chosen.frame;
   const outline = frame ? (input.outline ?? (yield* segmentOutlineSteps(positions, frame))) : null;
   const step = mm === null ? 0 : EDGE_ANGLE_STEP_MM / mm;
   const local = (p: Vec3): Vec3 => sub(p, o);
-  const { rows, details, dorsalWay, retouched, filled, removed, knownFaces, giurSum, giurCount } = yield* stationPass(input, frame, outline, fitLength);
+  const { rows, details, dorsalWay, retouched, filled, tooFar, removed, knownFaces, giurSum, giurCount } = yield* stationPass(input, frame, outline, size, w);
 
   const reasons: RetouchIndexResult['reasons'] = {};
   /** These values are empty, for this reason. */
@@ -864,14 +874,14 @@ export function* retouchIndexSteps(input: RetouchIndexInput): Steps<RetouchIndex
     const REDUCTION = ['removed_volume', 'erp', 'erp_filled_share'] as const;
     if (mm === null) empty('no_unit', REDUCTION);
     else if (!retouched) empty('no_retouch_on_edge', REDUCTION);
+    else if (size === null) empty('mesh_open', REDUCTION);
     else {
       values.erp_filled_share = filled / retouched;
       if (!knownFaces) empty('no_faces', ['removed_volume', 'erp']);
-      else if (filled / retouched > ERP_MAX_FILLED_SHARE) empty('too_many_gaps', ['removed_volume', 'erp']);
+      else if (filled / retouched > ERP_MAX_FILLED_SHARE) empty(gapsReason(filled, tooFar), ['removed_volume', 'erp']);
       else {
         values.removed_volume = removed;
-        if (volume === null) empty('mesh_open', ['erp']);
-        else values.erp = removed + volume > 0 ? removed / (removed + volume) : null;
+        values.erp = removed / (removed + volume!);
       }
     }
 
@@ -1027,7 +1037,8 @@ export function* retouchIndexSteps(input: RetouchIndexInput): Steps<RetouchIndex
   return {
     indices: {
       parameters: RETOUCH_INDEX_PARAMETERS,
-      fitLength,
+      fitPct: input.fitPct,
+      fitLength: w === null || mm === null ? null : w * mm,
       axis: frame?.kind ?? null,
       frame: frame ? { origin: [frame.origin[0] + o[0], frame.origin[1] + o[1], frame.origin[2] + o[2]], x: frame.x, y: frame.y, z: frame.z, y0: frame.y0, y1: frame.y1 } : null,
       ...values,

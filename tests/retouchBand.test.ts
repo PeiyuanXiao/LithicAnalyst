@@ -169,7 +169,7 @@ describe('the retouch of a band a scar\'s outline crosses', () => {
     const sec = retouchSections({ positions: pos, index: idx, points: EDGE, closed: false, unit: 'mm', meanEdge: t.meanEdge, pieceOfFace: lower.region, pieces })!;
     const curves: RetouchCurve[] = [{ curveId: 'C1', closed: false, length: sec.length, stations: sec.result.stations, sections: sec.sections }];
     const frame = segmentFrame({ positions: pos, index: idx, faceOf, settings: defaultRetouchSettings(), matrix: null, morph: morphDimensions(pos), specimenFrame: null });
-    return retouchIndices({ positions: pos, index: idx, faceOf, pieceOfFace: lower.region, pieces, curves, unit: 'mm', meanEdge: t.meanEdge, volume, fitLength: null, frame }).indices.retouch_perimeter!;
+    return retouchIndices({ positions: pos, index: idx, faceOf, pieceOfFace: lower.region, pieces, curves, unit: 'mm', meanEdge: t.meanEdge, volume, fitPct: 15, frame }).indices.retouch_perimeter!;
   };
 
   it('counts all of it once it is one piece; by one of its pieces only, half', () => {

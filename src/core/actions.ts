@@ -14,10 +14,9 @@ import {
   DeleteScarCommand,
   ImportScarsCommand,
   SetLandmarksCommand,
-  SetNoduleCommand,
   SetRelationsCommand,
   SetConfigurationCommand,
-  SetFlakeCommand, SetSamplingCommand, SetSharpEdgeCommand, SetGmConfigCommand,
+  SetFlakeCommand, SetSamplingCommand, SetGmConfigCommand,
   SetSequencesCommand,
   SetSymmetryCommand,
   SetSpecimenCommand,
@@ -34,8 +33,7 @@ import { editedCompletion, type CurveShape } from './curveGeometry';
 import { emptyCorrections, hasFaceCorrections, joinKey } from '../compute/configuration';
 import { orderSequences, relationInputs } from '../compute/relations';
 import type { RetouchStation } from '../compute/retouchAngle';
-import { clampFitLength } from '../compute/retouchIndex';
-import { BSA_LEVEL_DEFAULT_MM, bsaSettingsOf, clampBsaLevel } from '../compute/bulb';
+import { clampBsaLevel } from '../compute/bulb';
 import { measuredLine, platformEndsOf } from '../compute/measuredLine';
 import { autoRetouchCurves } from '../compute/retouchBand';
 import { parsePct, SAMPLING_MAX_VALUES } from '../compute/sampling';
@@ -44,8 +42,8 @@ import { edgeAxis, refusalOf, retouchRunEdges, type WorkingEdgeRefusal } from '.
 import { backRidges, curveFieldByKey, defaultAttributes, defaultCurveAttributes, fieldByKey, PLATFORM_OUTLINE, takesWorkingEdges, withAttribute, type BiconeRole, type BiconeSide, type ConfigFace, type ConfigModel, type ConfigRole, type Polarity, type SpecimenType } from './fields';
 import { curveLabelForNumber, labelForNumber, nowIso, uuid } from './ids';
 import { landmarkData, symmetryData, type LandmarkData, type ProjectStore, type SymmetryData } from './store';
-import { retouchSettingsOf, type BsaSettings, type RetouchAxisChoice, type RetouchSettings } from './types';
-import type { GmConfig, ImportRecord, Sampling, SamplingKind, SamplingSet, SamplingSweep, SharpEdgeRule, AttributeValue, ConfigCorrections, Curve, CurveCompletion, Landmark, Measurement, MeasureType, Plane, PlaneMethod, ProjectState, Region, RegionType, Relation, RelationKind, Scar, ScarWithVector, Section, SemilandmarkSet, Sequence, SpecimenFrame, SpecimenInfo, SymmetryRef, SymmetrySource, TechnologicalAxis, Vec3, WorkingEdge } from './types';
+import { retouchSettingsOf, type RetouchAxisChoice, type RetouchSettings } from './types';
+import type { GmConfig, ImportRecord, Sampling, SamplingKind, SamplingSet, SamplingSweep, AttributeValue, ConfigCorrections, Curve, CurveCompletion, Landmark, Measurement, MeasureType, Plane, PlaneMethod, ProjectState, Region, RegionType, Relation, RelationKind, Scar, ScarWithVector, Section, SemilandmarkSet, Sequence, SpecimenFrame, SpecimenInfo, SymmetryRef, SymmetrySource, TechnologicalAxis, Vec3, WorkingEdge } from './types';
 import { copy, distance } from './vec';
 
 /** High-level, undoable operations. UI code calls these, never the store's "_" methods. */
@@ -1129,21 +1127,6 @@ export function useBiconeCurve(store: ProjectStore, curveId: string, upHint: Vec
   if (parts.length) store.history.execute(new CompoundCommand('cmd.useBicone', parts));
 }
 
-/** Use (or leave out) a cortex region in the nodule sphere fit. */
-export function setNoduleRegion(store: ProjectStore, regionId: string, used: boolean): void {
-  const before = store.state.nodule;
-  const exclude = before.exclude.filter((id) => id !== regionId);
-  if (!used) exclude.push(regionId);
-  if (exclude.length === before.exclude.length && exclude.every((x) => before.exclude.includes(x))) return;
-  store.history.execute(new SetNoduleCommand(structuredClone(before), { ...before, exclude }));
-}
-
-export function setNoduleShown(store: ProjectStore, show: boolean): void {
-  const before = store.state.nodule;
-  if (before.show === show) return;
-  store.history.execute(new SetNoduleCommand(structuredClone(before), { ...before, show }));
-}
-
 // ---------------------------------------------------------------- specimen
 
 /**
@@ -1206,15 +1189,19 @@ export function setSpecimenType(store: ProjectStore, type: SpecimenType): void {
   );
 }
 
-// ---------------------------------------------------------------- sampling distances
+// ---------------------------------------------------------------- settings of the measurements (a folder's)
 
-/** One kind of angle's distances; one undo step, none when nothing changes. */
-function setSampling(store: ProjectStore, kind: SamplingKind, change: Partial<SamplingSet>): void {
+/** One undo step, none when nothing changes. `merge`: commands with the same one become one step while they keep coming. */
+function changeSampling(store: ProjectStore, labelKey: string, change: Partial<Sampling>, merge: string | null = null): void {
   const before = store.state.sampling;
-  const after: Sampling = { ...structuredClone(before), [kind]: { ...structuredClone(before[kind]), ...structuredClone(change) } };
+  const after: Sampling = { ...structuredClone(before), ...structuredClone(change) };
   if (JSON.stringify(after) === JSON.stringify(before)) return;
-  store.history.execute(new SetSamplingCommand('cmd.sampling', structuredClone(before), after));
+  store.history.execute(new SetSamplingCommand(labelKey, structuredClone(before), after, merge));
 }
+
+/** One kind of angle's distances. */
+const setSampling = (store: ProjectStore, kind: SamplingKind, change: Partial<SamplingSet>): void =>
+  changeSampling(store, 'cmd.sampling', { [kind]: { ...store.state.sampling[kind], ...change } });
 
 /** Add a distance (% of the specimen's size); false when it is no percentage or there are `SAMPLING_MAX_VALUES` already. One that is there already stays as it is. */
 export function addSamplingValue(store: ProjectStore, kind: SamplingKind, value: number): boolean {
@@ -1237,12 +1224,15 @@ export function setSamplingSweep(store: ProjectStore, kind: SamplingKind, change
   setSampling(store, kind, { sweep: { on: change.on ?? before.on, start: parsePct(change.start) ?? before.start, end: parsePct(change.end) ?? before.end, step: parsePct(change.step) ?? before.step } });
 }
 
-/** What counts as a sharp edge. */
-export function setSharpEdge(store: ProjectStore, change: Partial<SharpEdgeRule>): void {
-  const before = store.state.sharpEdge;
-  const after = { ...before, ...change };
-  if (after.method === before.method && after.distance_pct === before.distance_pct && after.threshold === before.threshold) return;
-  store.history.execute(new SetSharpEdgeCommand({ ...before }, after));
+/** How much of the section the original surface lines are fitted to (w), in % of the specimen's size; what is no percentage changes nothing. */
+export function setRetouchFitPct(store: ProjectStore, value: number): void {
+  const pct = parsePct(value);
+  if (pct !== null) changeSampling(store, 'cmd.retouchFit', { retouch_fit_pct: pct });
+}
+
+/** The level of the bulb's outline over the ventral reference plane (mm): in range, to the step. */
+export function setBsaLevel(store: ProjectStore, level: number): void {
+  if (Number.isFinite(level)) changeSampling(store, 'cmd.bsaLevel', { bsa_level_mm: clampBsaLevel(level) }, 'bsa-level');
 }
 
 /** Which points a flake has for geometric morphometrics; no annotation changes with it. */
@@ -1260,16 +1250,11 @@ function setRetouchSettings(store: ProjectStore, change: Partial<RetouchSettings
   const flake = store.state.flake;
   const before = retouchSettingsOf(flake);
   const after = { ...before, ...change };
-  if (after.fitLength === before.fitLength && after.axis === before.axis && after.flip === before.flip) return;
+  if (after.axis === before.axis && after.flip === before.flip) return;
   const next = structuredClone(flake);
-  if (after.fitLength === null && after.axis === 'auto' && !after.flip) delete next.retouch;
+  if (after.axis === 'auto' && !after.flip) delete next.retouch;
   else next.retouch = after;
   store.history.execute(new SetFlakeCommand('cmd.retouchSettings', structuredClone(flake), next));
-}
-
-/** The length of section the original surface lines are fitted to, in mm (null: the default); out of range, the nearest in it. */
-export function setRetouchFitLength(store: ProjectStore, value: number | null): void {
-  setRetouchSettings(store, { fitLength: value === null ? null : clampFitLength(value) });
 }
 
 /** The frame the retouch indices are laid out on. */
@@ -1282,26 +1267,14 @@ export function setRetouchFlip(store: ProjectStore, flip: boolean): void {
   setRetouchSettings(store, { flip });
 }
 
-/** The BSA's settings; the default leaves the key out. `merge`: typing in a box, one step. */
-function setBsaSettings(store: ProjectStore, labelKey: string, change: Partial<BsaSettings>, merge: string | null = null): void {
-  const flake = store.state.flake;
-  const before = bsaSettingsOf(flake);
-  const after: BsaSettings = { ...before, ...change };
-  if (after.level === before.level && JSON.stringify(after.ends) === JSON.stringify(before.ends)) return;
-  const next = structuredClone(flake);
-  if (after.level === BSA_LEVEL_DEFAULT_MM && !after.ends) delete next.bsa;
-  else next.bsa = structuredClone(after);
-  store.history.execute(new SetFlakeCommand(labelKey, structuredClone(flake), next, merge));
-}
-
-/** The level of the bulb's outline over the ventral reference plane (mm): in range, to the step. */
-export function setBsaLevel(store: ProjectStore, level: number): void {
-  if (Number.isFinite(level)) setBsaSettings(store, 'cmd.bsaLevel', { level: clampBsaLevel(level) }, 'bsa-level');
-}
-
-/** The two ends of the BSA set by hand (original coordinates, on the surface); null: back to the outline's. */
+/** The two ends of the BSA set by hand (original coordinates, on the surface); null: back to the outline's (none leaves the key out). */
 export function setBsaEnds(store: ProjectStore, ends: [Vec3, Vec3] | null): void {
-  setBsaSettings(store, ends ? 'cmd.bsaEnds' : 'cmd.bsaReset', { ends: ends ? [copy(ends[0]), copy(ends[1])] : null });
+  const flake = store.state.flake;
+  if (JSON.stringify(ends) === JSON.stringify(flake.bsa?.ends ?? null)) return;
+  const next = structuredClone(flake);
+  if (ends) next.bsa = { ends: [copy(ends[0]), copy(ends[1])] };
+  else delete next.bsa;
+  store.history.execute(new SetFlakeCommand(ends ? 'cmd.bsaEnds' : 'cmd.bsaReset', structuredClone(flake), next));
 }
 
 // ---------------------------------------------------------------- technological axis

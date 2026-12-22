@@ -219,7 +219,7 @@ export const isUpperRegion = (type: string, specimen: SpecimenType = 'core'): bo
 /** Edge angles are every type's; a core's and a generic specimen's are called edge angles on screen, never EPA, and are angles alone. */
 export const hasEdgeAngles = (specimen: SpecimenType): boolean => specimen === 'flake' || specimen === 'core' || specimen === 'generic';
 
-/** Working edges (the W tool, E1…) and the sharp edge are a flake's alone: on a core, as on a generic specimen, they stay in the file unseen and unused. */
+/** Working edges (the W tool, E1…) are a flake's alone: on a core, as on a generic specimen, they stay in the file unseen and unused. */
 export const hasWorkingEdges = (specimen: SpecimenType): boolean => specimen === 'flake';
 
 type CurveAsked = { edgeAngle?: boolean; attributes: Readonly<Record<string, AttributeValue>> };
@@ -228,7 +228,7 @@ type CurveAsked = { edgeAngle?: boolean; attributes: Readonly<Record<string, Att
 export const measuresEdgeAngle = (c: CurveAsked, specimen: SpecimenType): boolean =>
   hasEdgeAngles(specimen) && (c.edgeAngle ?? (specimen !== 'generic' && (c.attributes.type === 'core_edge' || (c.attributes.type === 'edge' && specimen === 'flake'))));
 
-/** Whether a curve takes working edges, the sharp edge and the retouch along it: a flake's own edge, while its edge angles are measured. Any other curve measured has its angles alone. */
+/** Whether a curve takes working edges, and the retouch along it: a flake's own edge, while its edge angles are measured. Any other curve measured has its angles alone. */
 export const takesWorkingEdges = (c: CurveAsked, specimen: SpecimenType): boolean => hasWorkingEdges(specimen) && c.attributes.type === 'edge' && measuresEdgeAngle(c, specimen);
 
 /**

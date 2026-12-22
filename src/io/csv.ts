@@ -1,21 +1,18 @@
 import type { RetouchAngleCurve } from '../core/derived';
 import { isBicone, type CoreConfiguration } from '../compute/bicone';
 import { EPA_METHODS, FLAKE_ANGLES, FLAKE_MEASURES, FLAKE_PROXIMAL_COLUMNS, type FlakeAngles, type FlakeMeasures } from '../compute/flake';
-import { bsaSettingsOf } from '../compute/bulb';
 import { techAngleDeg } from '../compute/technologicalFrame';
 import type { PlaneResult } from '../compute/planes';
 import { curveLength } from '../core/curveGeometry';
 import type { RegionResult, RegionTotals } from '../compute/regions';
 import type { AgreementRow, SummaryRow } from '../compute/agreement';
-import { EDGE_ANGLE_METHODS, edgeAngleMeans, type MeanStation } from '../compute/edgeAngle';
+import { EDGE_ANGLE_METHODS } from '../compute/edgeAngle';
 import { RETOUCH_ANGLE_METHODS } from '../compute/retouchAngle';
 import { RETOUCH_SUMMARY, type RetouchIndices } from '../compute/retouchIndex';
-import { sharpOfCurve } from '../compute/sharpEdge';
 import { symmetrySourceCode, type SymmetryValues } from '../compute/symmetry';
-import { measuredLine } from '../compute/measuredLine';
-import { edgeAxis, edgeLabels, placedEdges, sharpPieces, type WorkingEdgeRow } from '../compute/workingEdge';
+import { edgeLabels, type WorkingEdgeRow } from '../compute/workingEdge';
 import { frameSource, type AutoMeasurements, type EdgeAngleCurve } from '../core/derived';
-import { CURVE_FIELDS, SCAR_FIELDS, takesWorkingEdges } from '../core/fields';
+import { CURVE_FIELDS, SCAR_FIELDS } from '../core/fields';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { frameAxes } from '../core/frame';
 import { vectorLength } from '../core/store';
@@ -94,8 +91,13 @@ export function scarVectorCsv(state: Readonly<ProjectState>, opts: CsvOptions, c
   return (opts.excelBom ? '﻿' : '') + body;
 }
 
-/** The rows of edge_angles.csv, or (`sweep`) of edge_angle_sweep.csv, which has no working edges. */
-function edgeAngleRows(state: Readonly<ProjectState>, curves: readonly EdgeAngleCurve[], sweep: boolean): string[] {
+/**
+ * Long format: one row per station, distance and method of each curve measured, a station's distances smallest first (those added, and a
+ * sweep's when it is on). `distance_pct`: % of the specimen's size S; `distance`: the same in the coordinate unit (empty without S: the
+ * mesh is not closed, and no angle is taken). `angle_deg` empty where the section ends before the distance, or one side has no triangles.
+ */
+export function edgeAnglesCsv(state: Readonly<ProjectState>, curves: readonly EdgeAngleCurve[], opts: CsvOptions): string {
+  const header = 'specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg,working_edge';
   const rows: string[] = [];
   const edgeAt = edgeLabels(state);
   const pct = new Map<number, string>();
@@ -106,32 +108,16 @@ function edgeAngleRows(state: Readonly<ProjectState>, curves: readonly EdgeAngle
     const line = [csvCell(state.specimen.id), csvCell(c.label), csvCell(c.attributes.type)].join(',');
     r.stations.forEach((s, k) => {
       const at = `${line},${k},${fmt(s.position)}`;
-      const edge = sweep ? '' : ',' + csvCell(edgeAt(c.id, s.position));
+      const edge = csvCell(edgeAt(c.id, s.position));
       r.pcts.forEach((p, i) => {
-        for (const m of EDGE_ANGLE_METHODS) rows.push(`${at},${pct.get(p)},${cell(r.distances[i])},${m},${cell(s[m][i])}${edge}`);
+        for (const m of EDGE_ANGLE_METHODS) rows.push(`${at},${pct.get(p)},${cell(r.distances[i])},${m},${cell(s[m][i])},${edge}`);
       });
     });
   }
-  return rows;
+  return (opts.excelBom ? '\uFEFF' : '') + [header, ...rows].join('\n') + '\n';
 }
 
-/**
- * Long format: one row per station, distance and method of each curve measured. `distance_pct`: % of the specimen's size S; `distance`: the
- * same in the coordinate unit (empty without S: the mesh is not closed, and no angle is taken). `angle_deg` empty where the section ends
- * before the distance, or one side has no triangles.
- */
-export function edgeAnglesCsv(state: Readonly<ProjectState>, curves: readonly EdgeAngleCurve[], opts: CsvOptions): string {
-  const header = 'specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg,working_edge';
-  return (opts.excelBom ? '\uFEFF' : '') + [header, ...edgeAngleRows(state, curves, false)].join('\n') + '\n';
-}
-
-/** The same at the distances of the sweep, without the working edges. */
-export function edgeAngleSweepCsv(state: Readonly<ProjectState>, curves: readonly EdgeAngleCurve[], opts: CsvOptions): string {
-  const header = 'specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg';
-  return (opts.excelBom ? '\uFEFF' : '') + [header, ...edgeAngleRows(state, curves, true)].join('\n') + '\n';
-}
-
-/** A flake's exterior platform angle (`epa`) and bulb angle (`bulb`): one row per angle, method and distance (flake_angles.csv, and at the distances of the sweeps flake_angle_sweep.csv). */
+/** A flake's exterior platform angle (`epa`) and bulb angle (`bulb`): one row per angle, distance (smallest first, as in edge_angles.csv) and method. */
 export function flakeAnglesCsv(state: Readonly<ProjectState>, angles: FlakeAngles | null, opts: CsvOptions): string {
   const rows = FLAKE_ANGLES.flatMap((kind) => {
     const set = angles?.[kind];
@@ -163,18 +149,18 @@ export function retouchAnglesCsv(state: Readonly<ProjectState>, curves: readonly
 }
 
 /** One row per retouched station of each curve measured (`filled`: its missing area comes from the stations on either side). */
-export function retouchSectionsCsv(state: Readonly<ProjectState>, r: RetouchIndices | null, opts: CsvOptions): string {
+export function retouchStationsCsv(state: Readonly<ProjectState>, r: RetouchIndices | null, opts: CsvOptions): string {
   const header = 'specimen_id,curve_id,station,position,segment,x,y,depth_dorsal,depth_ventral,removed_area,filled,original_angle_deg,recession,retouch_height,thickness,giur,working_edge';
   const label = new Map(state.curves.map((c) => [c.id, c.label]));
   const edgeAt = edgeLabels(state);
   const rows = (r?.stations ?? []).filter((s) => label.has(s.curveId)).map((s) =>
-    [csvCell(state.specimen.id), csvCell(label.get(s.curveId)), String(s.station), fmt(s.position), cell(s.segment), cell(s.x), cell(s.y), cell(s.depth_dorsal), cell(s.depth_ventral), cell(s.removed_area), String(s.filled), cell(s.original_angle_deg), cell(s.recession), cell(s.retouch_height), cell(s.thickness), cell(s.giur), csvCell(edgeAt(s.curveId, s.position))].join(','),
+    [csvCell(state.specimen.id), csvCell(label.get(s.curveId)), String(s.station), fmt(s.position), cell(s.segment), cell(s.x), cell(s.y), cell(s.depth_dorsal), cell(s.depth_ventral), cell(s.removed_area), s.filled === null ? '' : String(s.filled), cell(s.original_angle_deg), cell(s.recession), cell(s.retouch_height), cell(s.thickness), cell(s.giur), csvCell(edgeAt(s.curveId, s.position))].join(','),
   );
   return (opts.excelBom ? '\uFEFF' : '') + [header, ...rows].join('\n') + '\n';
 }
 
 /** One row per retouch region on each curve measured; regions by label; `chord` and `depth` empty where it goes all round the curve. */
-export function retouchSegmentsCsv(state: Readonly<ProjectState>, r: RetouchIndices | null, opts: CsvOptions): string {
+export function retouchRegionsCsv(state: Readonly<ProjectState>, r: RetouchIndices | null, opts: CsvOptions): string {
   const header = 'specimen_id,curve_id,retouch_region,retouch_layer,face,start_position,end_position,length,chord,depth,working_edge';
   const label = new Map(state.curves.map((c) => [c.id, c.label]));
   const edgeAt = edgeLabels(state);
@@ -188,26 +174,6 @@ export function retouchSegmentsCsv(state: Readonly<ProjectState>, r: RetouchIndi
 export function invasivenessCsv(state: Readonly<ProjectState>, r: RetouchIndices | null, opts: CsvOptions): string {
   const rows = (r?.penetration ?? []).map((s) => [csvCell(state.specimen.id), s.face, String(s.segment), fmt(s.penetration), fmt(s.score)].join(','));
   return (opts.excelBom ? '\uFEFF' : '') + ['specimen_id,face,segment,penetration,score', ...rows].join('\n') + '\n';
-}
-
-/** One row per sharp stretch of each curve measured, under the project's rule (none without a threshold); lengths in the coordinate unit. */
-export function edgeSharpCsv(state: Readonly<ProjectState>, curves: readonly EdgeAngleCurve[], opts: CsvOptions): string {
-  const header = 'specimen_id,curve_id,method,distance_pct,distance,threshold_deg,segment,start_position,end_position,length,working_edge';
-  const rows: string[] = [];
-  const rule = state.sharpEdge;
-  for (const r of curves) {
-    // (of a flake's edge alone)
-    const c = state.curves.find((x) => x.id === r.curveId && takesWorkingEdges(x, state.specimen.type));
-    const line = c ? measuredLine(c, state) : null;
-    const sharp = line ? sharpOfCurve(r, line.closed, rule, state.specimen.unit) : null;
-    if (!c || !line || !sharp) continue;
-    const distance = r.distances[r.pcts.indexOf(rule.distance_pct!)] ?? null;
-    // cut where a working edge begins or ends
-    const axis = edgeAxis(line, state.specimen.unit);
-    const placed = placedEdges(axis, state.workingEdges.filter((e) => e.curveId === c.id));
-    for (const s of sharpPieces(sharp.segments, placed, r.length, line.closed)) rows.push([csvCell(state.specimen.id), csvCell(c.label), rule.method, cell(rule.distance_pct), cell(distance), cell(rule.threshold), String(s.segment), fmt(s.start), fmt(s.end), fmt(s.length), csvCell(s.edge)].join(','));
-  }
-  return (opts.excelBom ? '﻿' : '') + [header, ...rows].join('\n') + '\n';
 }
 
 /** A component of a frame, as its matrix is stored (to 9 decimals). */
@@ -228,52 +194,14 @@ export function framesCsv(state: Readonly<ProjectState>, opts: CsvOptions): stri
 }
 
 /** The columns of working_edges.csv after `specimen_id`. */
-export const WORKING_EDGE_COLUMNS = ['working_edge', 'name', 'curve_id', 'start_position', 'end_position', 'length', 'sharp_length', 'retouched_length', 'retouch_perimeter', 'retouch_perimeter_dorsal', 'retouch_perimeter_ventral', 'removed_volume', 'erp', 'erp_filled_share', 'giur', 'giur_stations', 'edge_curvature', 'edge_curvature_chord', 'edge_curvature_depth', 'note'] as const;
-
-/** An angle as edge_angles.csv writes it (to 6 decimals), read back. */
-const asWritten = (v: number | null): number | null => (v === null || !Number.isFinite(v) ? null : Number(fmt(v)));
-
-/** A mean edge angle: to 10 decimals, so that the mean of the values in edge_angles.csv is it to 1e-9. */
-const meanCell = (v: number | null): string => (v === null ? '' : String(Math.round(v * 1e10) / 1e10));
-
-/**
- * The mean edge angles of each working edge of the curves measured, and of the whole of each curve without any (`working_edge` empty: any
- * curve but a flake's edge), one row per method and distance: of the stations whose `working_edge` in edge_angles.csv is the row's, from the
- * values as that file has them, so that grouping it in R gives them again.
- */
-export function edgeAngleMeansCsv(state: Readonly<ProjectState>, curves: readonly EdgeAngleCurve[], opts: CsvOptions): string {
-  const edgeAt = edgeLabels(state);
-  const rows = curves.flatMap((r) => {
-    const c = state.curves.find((x) => x.id === r.curveId);
-    if (!c) return [];
-    const stations: MeanStation[] = r.stations.map((s) => ({ three_points: s.three_points.map(asWritten), two_lines: s.two_lines.map(asWritten), surface_average: s.surface_average.map(asWritten) }));
-    const own = takesWorkingEdges(c, state.specimen.type) ? placedEdges(edgeAxis(measuredLine(c, state), state.specimen.unit), state.workingEdges.filter((e) => e.curveId === c.id)) : [];
-    return (own.length ? own.map((p) => p.edge.label) : ['']).flatMap((edge) => {
-      const scope = r.stations.flatMap((s, k) => (edgeAt(c.id, s.position) === edge ? [k] : []));
-      const means = edgeAngleMeans({ pcts: r.pcts, stations }, scope);
-      return EDGE_ANGLE_METHODS.flatMap((m) => r.pcts.map((p, i) => [csvCell(state.specimen.id), csvCell(c.label), csvCell(edge), m, fmt(p), cell(r.distances[i]), meanCell(means[m][i].mean)].join(',')));
-    });
-  });
-  return (opts.excelBom ? '\uFEFF' : '') + ['specimen_id,curve_id,working_edge,method,distance_pct,distance,mean_deg', ...rows].join('\n') + '\n';
-}
+export const WORKING_EDGE_COLUMNS = ['working_edge', 'name', 'curve_id', 'start_position', 'end_position', 'length', 'retouched_length', 'retouch_perimeter', 'retouch_perimeter_dorsal', 'retouch_perimeter_ventral', 'removed_volume', 'erp', 'erp_filled_share', 'giur', 'giur_stations', 'edge_curvature', 'edge_curvature_chord', 'edge_curvature_depth', 'note'] as const;
 
 /**
  * One row per working edge of the curves measured, and one per such curve without any (`working_edge` empty): lengths in the coordinate
- * unit, ratios as 0–1. The columns from the retouch indices are empty but for a flake. The sharp length is judged anew by the
- * state's rule (in a folder, the folder's), from the curves' edge angles. Last the edge's note.
+ * unit, ratios as 0–1. The columns from the retouch indices are empty but for a flake. Last the edge's note.
  */
-export function workingEdgesCsv(state: Readonly<ProjectState>, edges: readonly WorkingEdgeRow[], curves: readonly EdgeAngleCurve[], opts: CsvOptions): string {
+export function workingEdgesCsv(state: Readonly<ProjectState>, edges: readonly WorkingEdgeRow[], opts: CsvOptions): string {
   const label = new Map(state.curves.map((c) => [c.id, c.label]));
-  const rule = state.sharpEdge;
-  const sharpLength = (e: WorkingEdgeRow): number | null => {
-    const c = state.curves.find((x) => x.id === e.curveId && takesWorkingEdges(x, state.specimen.type)), r = curves.find((x) => x.curveId === e.curveId);
-    const line = c ? measuredLine(c, state) : null;
-    const sharp = line && r ? sharpOfCurve(r, line.closed, rule, state.specimen.unit) : null;
-    if (!c || !line || !r || !sharp) return null;
-    if (!e.label) return sharp.length;
-    const placed = placedEdges(edgeAxis(line, state.specimen.unit), state.workingEdges.filter((x) => x.curveId === c.id));
-    return sharpPieces(sharp.segments, placed, r.length, line.closed).filter((p) => p.edge === e.label).reduce((s, p) => s + p.length, 0);
-  };
   const rows = edges.filter((e) => label.has(e.curveId)).map((e) =>
     [
       csvCell(state.specimen.id),
@@ -283,7 +211,6 @@ export function workingEdgesCsv(state: Readonly<ProjectState>, edges: readonly W
       fmt(e.start_position),
       fmt(e.end_position),
       fmt(e.length),
-      cell(sharpLength(e)),
       cell(e.retouched_length),
       cell(e.retouch_perimeter),
       cell(e.retouch_perimeter_dorsal),
@@ -304,24 +231,23 @@ export function workingEdgesCsv(state: Readonly<ProjectState>, edges: readonly W
 }
 
 /** What flakes.csv has of the retouch indices, after the measurements. */
-export const RETOUCH_FLAKE_COLUMNS = ['retouch_axis', 'retouch_fit_length', ...RETOUCH_SUMMARY] as const;
+export const RETOUCH_FLAKE_COLUMNS = ['retouch_axis', 'retouch_fit_pct', 'retouch_fit_length', ...RETOUCH_SUMMARY] as const;
 
 /**
  * One row per flake: where its frame came from, and its measurements (empty where there is no value; lengths in the specimen's unit), then
- * its retouch indices (`retouch`: null when they have not been computed; left out: the measurements alone), then the proximal measures:
- * PSIA, the BSA with its level and whether its ends were set by hand (`true` / `false`), the vertical intervals and the
- * mesh's mean edge length round P.
+ * its retouch indices with the length the original surface lines were fitted to, in % of S and in mm (`retouch`: null when they have not
+ * been computed; left out: the measurements alone), then the proximal measures: PSIA, the BSA with its level and whether its ends were set
+ * by hand (`true` / `false`), the vertical intervals and the mesh's mean edge length round P.
  */
 export function flakesCsv(state: Readonly<ProjectState>, measures: Partial<FlakeMeasures> | null, opts: CsvOptions, retouch?: RetouchIndices | null): string {
   const header: string[] = ['specimen_id', 'unit', 'frame_source', ...FLAKE_MEASURES];
   const row = [csvCell(state.specimen.id), csvCell(state.specimen.unit), csvCell(frameSource(state)), ...FLAKE_MEASURES.map((k) => cell(measures?.[k] ?? null))];
   if (retouch !== undefined) {
     header.push(...RETOUCH_FLAKE_COLUMNS);
-    row.push(retouch?.axis ?? '', cell(retouch?.fitLength ?? null), ...RETOUCH_SUMMARY.map((k) => cell(retouch?.[k] ?? null)));
+    row.push(retouch?.axis ?? '', cell(retouch?.fitPct ?? null), cell(retouch?.fitLength ?? null), ...RETOUCH_SUMMARY.map((k) => cell(retouch?.[k] ?? null)));
   }
-  const bsa = bsaSettingsOf(state.flake);
   header.push(...FLAKE_PROXIMAL_COLUMNS);
-  row.push(...FLAKE_PROXIMAL_COLUMNS.map((k) => (k === 'bsa_level_mm' ? fmt(bsa.level) : k === 'bsa_ends_moved' ? String(!!bsa.ends) : cell(measures?.[k] ?? null))));
+  row.push(...FLAKE_PROXIMAL_COLUMNS.map((k) => (k === 'bsa_level_mm' ? fmt(state.sampling.bsa_level_mm) : k === 'bsa_ends_moved' ? String(!!state.flake.bsa?.ends) : cell(measures?.[k] ?? null))));
   return (opts.excelBom ? '﻿' : '') + [header.join(','), row.join(',')].join('\n') + '\n';
 }
 
@@ -388,7 +314,6 @@ export function measurementsCsv(
   auto: AutoMeasurements | null,
   opts: CsvOptions,
   regions: RegionTotals | null = null,
-  nodule: { radius: number; rms: number } | null = null,
   file: string = state.mesh?.fileName ?? '',
 ): string {
   const header = [
@@ -406,8 +331,6 @@ export function measurementsCsv(
     'area_joint',
     'area_damage',
     'cortex_ratio',
-    'nodule_radius',
-    'nodule_fit_rms',
     'file',
   ];
   const row = [
@@ -425,8 +348,6 @@ export function measurementsCsv(
     cell(regions?.joint ?? null),
     cell(regions?.damage ?? null),
     cell(regions?.cortexRatio ?? null),
-    cell(nodule?.radius ?? null),
-    cell(nodule?.rms ?? null),
     csvCell(file),
   ];
   return (opts.excelBom ? '﻿' : '') + [header.join(','), row.join(',')].join('\n') + '\n';

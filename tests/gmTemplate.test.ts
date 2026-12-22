@@ -14,7 +14,7 @@ import { emptyProject, ProjectStore } from '../src/core/store';
 import { defaultGmConfig, GM_CONFIG_VERSION, type GmConfig, type MeshInfo, type ProjectState, type Vec3 } from '../src/core/types';
 import { gmOutputs, type BatchSpecimen } from '../src/io/batch';
 import { gmCurvesCsv, gmLandmarksCsv, gmModelsCsv, gmOutlines, gmOutlinesCsv, gmSmvectorCsv, gmSurfacesCsv, gmSurpCsv, landmarksCsv, landmarksFcsv, landmarksTps } from '../src/io/landmarks';
-import { GM_CONFIG_FILE, SHARP_EDGE_FILE, workspaceFromFiles } from '../src/io/workspace';
+import { GM_CONFIG_FILE, SAMPLING_FILE, workspaceFromFiles } from '../src/io/workspace';
 import { flakeT1, mapped, rigid, T1, type Mesh } from './meshes';
 
 const shape = (points: Vec3[], closed: boolean) => ({ anchors: points, points, anchorIndex: points.map((_, i) => i), closed });
@@ -156,12 +156,12 @@ describe('laying the points', () => {
 describe('the configuration', () => {
   it('a folder\'s own settings are there to read when it is opened, and are no model or project of it', async () => {
     const file = (path: string, text: string) => Object.defineProperty(new File([text], path.split('/').pop()!), 'webkitRelativePath', { value: `dig/${path}` });
-    const ws = workspaceFromFiles([file('a.ply', 'x'), file(GM_CONFIG_FILE, '{"a":1}'), file(SHARP_EDGE_FILE, '{"b":2}'), file('LithicAnalyst/other.json', '{}'), file('LithicAnalyst/projects/a.ply.lithicanalyst.json', '{}')])!;
+    const ws = workspaceFromFiles([file('a.ply', 'x'), file(GM_CONFIG_FILE, '{"a":1}'), file(SAMPLING_FILE, '{"b":2}'), file('LithicAnalyst/other.json', '{}'), file('LithicAnalyst/projects/a.ply.lithicanalyst.json', '{}')])!;
     expect(ws.meshes).toEqual(['a.ply']);
     expect(ws.projects).toEqual(['LithicAnalyst/projects/a.ply.lithicanalyst.json']);
     expect(await ws.exists(GM_CONFIG_FILE)).toBe(true);
     expect(await (await ws.read(GM_CONFIG_FILE)).text()).toBe('{"a":1}');
-    expect(await (await ws.read(SHARP_EDGE_FILE)).text()).toBe('{"b":2}');
+    expect(await (await ws.read(SAMPLING_FILE)).text()).toBe('{"b":2}');
     await expect(ws.read('LithicAnalyst/other.json')).rejects.toThrow();
   });
 
@@ -584,7 +584,7 @@ describe('the exports by a template', () => {
   const same = (p: Vec3) => p;
   const specimen = (s: ProjectStore, r: GmResult, id: string): BatchSpecimen => {
     s.state.specimen.id = id;
-    return { file: `site/${id}.ply`, state: s.state, gm: { config: gmConfigSummary(s.state.gm), ...r }, auto: null as never, planes: [], configuration: null, regions: [], regionTotals: null, nodule: null, symmetry: [], flake: null, edgeAngles: [], retouchAngles: [], observers: new Map() };
+    return { file: `site/${id}.ply`, state: s.state, gm: { config: gmConfigSummary(s.state.gm), ...r }, auto: null as never, planes: [], configuration: null, regions: [], regionTotals: null, symmetry: [], flake: null, edgeAngles: [], retouchAngles: [], observers: new Map() };
   };
 
   it('the sliding definitions say the same points as the kind in the table, for geomorph and for Morpho', () => {

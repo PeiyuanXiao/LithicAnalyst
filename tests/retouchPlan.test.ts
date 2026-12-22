@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildEdges, signedVolume } from '../src/compute/meshGeometry';
 import { retouchSections, sectionAtStation, type RetouchPiece } from '../src/compute/retouchAngle';
-import { FACE_DORSAL, FACE_NONE, FACE_VENTRAL, penetrationAt, removedVolumeCurveSteps, retouchIndices, segmentAt, segmentFrame, segmentOutlineSteps, stationFaces, type RetouchIndexInput, type SegmentFrame } from '../src/compute/retouchIndex';
+import { FACE_DORSAL, FACE_NONE, FACE_VENTRAL, penetrationAt, retouchIndices, segmentAt, segmentFrame, segmentOutlineSteps, stationFaces, stationFits, type RetouchIndexInput, type SegmentFrame } from '../src/compute/retouchIndex';
 import { drawnOutline, isoLines, planRegions, planShape, segmentLinesSteps, type P2 } from '../src/compute/retouchPlan';
 import { runSync } from '../src/compute/steps';
 import { defaultRetouchSettings, type Vec3 } from '../src/core/types';
@@ -285,7 +285,7 @@ function prismInput(kind: RetouchPrismKind) {
   const angleInput = { positions: m.positions, index: m.index, points: edge(), closed: false, unit: 'mm', meanEdge, pieceOfFace: pieceOf, pieces };
   const sec = retouchSections(angleInput)!;
   const frame = segmentFrame({ positions: m.positions, index: m.index, faceOf, settings: defaultRetouchSettings(), matrix: identity, morph: null, specimenFrame: null });
-  const input: RetouchIndexInput = { positions: m.positions, index: m.index, faceOf, pieceOfFace: pieceOf, pieces, curves: [{ curveId: 'C1', closed: false, length: sec.length, stations: sec.result.stations, sections: sec.sections }], unit: 'mm', meanEdge, volume: Math.abs(signedVolume(m.positions, m.index)), fitLength: null, frame };
+  const input: RetouchIndexInput = { positions: m.positions, index: m.index, faceOf, pieceOfFace: pieceOf, pieces, curves: [{ curveId: 'C1', closed: false, length: sec.length, stations: sec.result.stations, sections: sec.sections }], unit: 'mm', meanEdge, volume: Math.abs(signedVolume(m.positions, m.index)), fitPct: 15, frame };
   return { m, faceOf, pieceOf, pieces, meanEdge, angleInput, sec, input, result: retouchIndices(input) };
 }
 
@@ -310,11 +310,12 @@ describe('the section on the page', () => {
     near(m.T![1], [16, 0]);
     near(m.t![0], [4, 8 * T30]);
     near(m.t![1], [4, 0]);
-    expect(m.fits.map((f) => [f.face, Math.round(f.length * 1000) / 1000])).toEqual([['dorsal', 5], ['ventral', 5]]);
+    // 15 % of the cube root of 8868.1
+    expect(m.fits.map((f) => [f.face, Math.round(f.length * 1000) / 1000])).toEqual([['dorsal', 3.105], ['ventral', 3.105]]);
     // the fitted stretches run on from R and A, away from the edge
     near(m.fits[0].points[0], [4, 8 * T30]);
     near(m.fits[1].points[0], [0, 0]);
-    expect(m.fits[1].points[m.fits[1].points.length - 1][0]).toBeCloseTo(5, 3);
+    expect(m.fits[1].points[m.fits[1].points.length - 1][0]).toBeCloseTo(3.105, 3);
     // the lines go on to where they meet
     for (const l of m.lines) near(l[1], [-4, 0]);
     // the whole section is closed and has the polygon's corners on it
@@ -323,6 +324,27 @@ describe('the section on the page', () => {
     expect(whole.u0).toBeCloseTo(0, 3);
     expect(whole.u1).toBeCloseTo(36, 3);
     expect(whole.v1).toBeCloseTo(20 * T30, 3);
+  });
+
+  it('a length being typed: its stretches, as they would be fitted, beside those in use; nothing else changes, and none is drawn without one', () => {
+    const p = prismInput('unifacial');
+    const section = p.sec.sections[10]!;
+    const detail = p.result.details.find((d) => d.station === 10)!;
+    const faces = stationFaces(section, p.faceOf, p.pieceOf, p.pieces, p.meanEdge);
+    const plain = sectionModel(section, detail, faces);
+    expect(plain.typed).toEqual([]);
+    const typed = stationFits(section, p.faceOf, p.pieceOf, p.pieces, p.meanEdge, 8)!;
+    const m = sectionModel(section, detail, faces, null, typed);
+    expect(m.typed.map((f) => [f.face, Math.round(f.length * 1000) / 1000])).toEqual([['dorsal', 8], ['ventral', 8]]);
+    near(m.typed[0].points[0], [4, 8 * T30]);
+    near(m.typed[1].points[0], [0, 0]);
+    expect({ ...m, typed: [], box: null }).toEqual({ ...plain, box: null });
+    const options = { palette: SCREEN_PALETTE, whole: false, minWidth: 5, unit: 'mm', width: 400, height: 300 } as const;
+    const drawn = sectionDrawing(m, options).prims.filter((q) => q.id?.startsWith('retouch-section-typed-'));
+    expect(drawn.map((q) => [q.id, (q as { dash?: string }).dash, (q as { stroke?: string }).stroke])).toEqual([0, 1].map((i) => [`retouch-section-typed-${i}`, '5 3', SCREEN_PALETTE.accentTyped]));
+    // (those in use stay full lines, over them)
+    expect((sectionDrawing(m, options).prims.find((q) => q.id === 'retouch-section-fit-0') as { dash?: string }).dash).toBeUndefined();
+    expect(sectionDrawing(plain, options).prims.some((q) => q.id?.startsWith('retouch-section-typed-'))).toBe(false);
   });
 
   it('the missing area is what was measured', () => {
@@ -424,19 +446,8 @@ describe('the section on the page', () => {
   });
 });
 
-describe('the volume removed along a range of fitted lengths', () => {
-  it('as the indices have it at each; where they have none, none', () => {
-    const p = prismInput('unifacial');
-    const curve = runSync(removedVolumeCurveSteps(p.input, [2, 5, 10, 30]));
-    expect(curve.map((c) => c.length)).toEqual([2, 5, 10, 30]);
-    for (const c of curve.slice(0, 3)) expect(Math.abs(c.removed! - 277.13)).toBeLessThan(2.8);
-    expect(curve[3].removed).toBeNull();
-    const none = prismInput('flat');
-    expect(runSync(removedVolumeCurveSteps(none.input, [5]))[0].removed).toBeNull();
-    const empty = prismInput('unifacial');
-    expect(runSync(removedVolumeCurveSteps({ ...empty.input, pieces: new Map() }, [5]))[0].removed).toBeNull();
-  });
-  it('the longest stretch: the chord and its depth on the plan', () => {
+describe('the longest retouched stretch', () => {
+  it('its chord and its depth on the plan', () => {
     const { result } = prismInput('unifacial');
     expect(result.longest?.curveId).toBe('C1');
     expect(result.longest?.a[1]).toBeCloseTo(5, 3);

@@ -79,46 +79,6 @@ export interface EdgeAngleResult {
   stations: EdgeAngleStation[];
 }
 
-/** The mean of one method at one distance over some stations: plain, of the stations with a value; `sd` the sample standard deviation (null for fewer than two). */
-export interface EdgeAngleMean {
-  mean: number | null;
-  sd: number | null;
-  /** The stations with a value. */
-  n: number;
-}
-
-/** Per method, the means in the order of the result's distances. */
-export type EdgeAngleMeans = Record<EdgeAngleMethod, EdgeAngleMean[]>;
-
-/** What a mean is taken from: the angles. */
-export type MeanStation = Pick<EdgeAngleStation, EdgeAngleMethod>;
-
-/**
- * The mean edge angle of the stations in scope (indices into `result.stations`; all of them when left out), for each method and
- * distance apart: the plain arithmetic mean of the stations that have a value there, each counted once, unweighted.
- */
-export function edgeAngleMeans(result: { pcts: readonly number[]; stations: ReadonlyArray<MeanStation> }, stationsInScope?: readonly number[]): EdgeAngleMeans {
-  const scope = stationsInScope ?? result.stations.map((_, k) => k);
-  const of = (m: EdgeAngleMethod, i: number): EdgeAngleMean => {
-    const values: number[] = [];
-    for (const k of scope) {
-      const v = result.stations[k]?.[m][i];
-      if (v !== null && v !== undefined && Number.isFinite(v)) values.push(v);
-    }
-    const n = values.length;
-    if (!n) return { mean: null, sd: null, n: 0 };
-    let sum = 0;
-    for (const v of values) sum += v;
-    const mean = sum / n;
-    if (n < 2) return { mean, sd: null, n };
-    let ss = 0;
-    for (const v of values) ss += (v - mean) ** 2;
-    return { mean, sd: Math.sqrt(ss / (n - 1)), n };
-  };
-  const all = (m: EdgeAngleMethod) => result.pcts.map((_, i) => of(m, i));
-  return { three_points: all('three_points'), two_lines: all('two_lines'), surface_average: all('surface_average') };
-}
-
 /**
  * What to colour: the curve itself, with a point at least every half station, each with the value of the
  * station nearest it. The straight lines from station to station would cut through the mesh where it turns.

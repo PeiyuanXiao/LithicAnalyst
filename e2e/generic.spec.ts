@@ -64,11 +64,11 @@ test('a generic specimen has none of the tools, panels and sections of a core or
   expect(await page.evaluate(() => window.lithicanalyst.configPanelShown())).toBe(false);
   expect(await page.evaluate(() => window.lithicanalyst.harrisShown())).toBe(false);
 
-  // the measure mode: dimensions, area and volume; no flake's, no nodule; edge angles and symmetry as every type
+  // the measure mode: dimensions, area and volume; no flake's; edge angles and symmetry as every type
   await page.locator('#app-mode-measure').click();
   await expect(page.locator('#sec-measure-auto')).toBeVisible();
   await expect(page.locator('#auto-length')).not.toHaveText('—');
-  for (const id of ['flake', 'nodule']) await expect(page.locator(`#sec-${id}`)).toBeHidden();
+  await expect(page.locator('#sec-flake')).toBeHidden();
   await expect(page.locator('#sec-edge-angle .panel-head')).toContainText('No curves');
   await expect(page.locator('#sec-symmetry')).toBeVisible();
   // planes by all the vertices, curves or regions
@@ -183,8 +183,8 @@ test('the export dialog has no file of the other types', async ({ page }) => {
   for (const key of ['scar-vectors', 'curves', 'regions', 'landmarks-csv', 'landmarks-tps']) expect(annotate).toContain(key);
   await page.locator('#app-mode-measure').click();
   const measure = await offered();
-  for (const key of ['flakes', 'retouch-sections', 'retouch-segments', 'invasiveness', 'retouch-angles', 'edge-sharp', 'flake-angles', 'working-edges']) expect(measure).not.toContain(key);
-  for (const key of ['edge-angles', 'edge-angle-means', 'measurements', 'manual', 'planes']) expect(measure).toContain(key);
+  for (const key of ['flakes', 'retouch-stations', 'retouch-regions', 'invasiveness', 'retouch-angles', 'flake-angles', 'working-edges']) expect(measure).not.toContain(key);
+  for (const key of ['edge-angles', 'measurements', 'manual', 'planes']) expect(measure).toContain(key);
 });
 
 test('from another type and back: nothing is lost, and a preset type on a curve is shown but not offered', async ({ page }) => {

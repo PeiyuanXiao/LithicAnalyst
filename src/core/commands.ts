@@ -1,4 +1,4 @@
-import type { ConfigCorrections, Curve, FlakeData, ImportRecord, Measurement, Plane, ProjectState, Region, Relation, Scar, Section, Sequence, SpecimenInfo, GmConfig, Sampling, SharpEdgeRule, WorkingEdge } from './types';
+import type { ConfigCorrections, Curve, FlakeData, ImportRecord, Measurement, Plane, Region, Relation, Scar, Section, Sequence, SpecimenInfo, GmConfig, Sampling, WorkingEdge } from './types';
 import type { LandmarkData, ProjectStore, SymmetryData } from './store';
 
 /**
@@ -668,32 +668,13 @@ export class SetSymmetryCommand implements Command {
   }
 }
 
-export class SetNoduleCommand implements Command {
-  readonly labelKey = 'cmd.editNodule';
-  readonly createdAt = Date.now();
-  constructor(
-    private readonly before: ProjectState['nodule'],
-    private readonly after: ProjectState['nodule'],
-  ) {}
-  apply(store: ProjectStore): void {
-    store._setNodule(structuredClone(this.after));
-    store.notify({ kind: 'nodule' });
-  }
-  revert(store: ProjectStore): void {
-    store._setNodule(structuredClone(this.before));
-    store.notify({ kind: 'nodule' });
-  }
-}
-
 /** Replace the flake's own data (the technological axis, the frame of the other type). */
 export class SetFlakeCommand implements Command {
   readonly createdAt = Date.now();
   constructor(
     readonly labelKey: string,
     private readonly before: FlakeData,
-    private after: FlakeData,
-    /** Commands with the same mergeKey issued within a short window collapse into one undo step (typing a level). */
-    private readonly mergeKey: string | null = null,
+    private readonly after: FlakeData,
   ) {}
   apply(store: ProjectStore): void {
     store._setFlake(structuredClone(this.after));
@@ -703,21 +684,17 @@ export class SetFlakeCommand implements Command {
     store._setFlake(structuredClone(this.before));
     store.notify({ kind: 'flake' });
   }
-  merge(next: Command): boolean {
-    if (!(next instanceof SetFlakeCommand)) return false;
-    if (!this.mergeKey || next.mergeKey !== this.mergeKey) return false;
-    this.after = structuredClone(next.after);
-    return true;
-  }
 }
 
-/** Replace the distances the angles are taken at. */
+/** Replace the settings of the measurements (the distances the angles are taken at, the fitted length, the bulb's level). */
 export class SetSamplingCommand implements Command {
   readonly createdAt = Date.now();
   constructor(
     readonly labelKey: string,
     private readonly before: Sampling,
-    private readonly after: Sampling,
+    private after: Sampling,
+    /** Commands with the same mergeKey issued within a short window collapse into one undo step (stepping through a level). */
+    private readonly mergeKey: string | null = null,
   ) {}
   apply(store: ProjectStore): void {
     store._setSampling(structuredClone(this.after));
@@ -727,23 +704,11 @@ export class SetSamplingCommand implements Command {
     store._setSampling(structuredClone(this.before));
     store.notify({ kind: 'sampling' });
   }
-}
-
-/** Replace the rule for what counts as a sharp edge. */
-export class SetSharpEdgeCommand implements Command {
-  readonly labelKey = 'cmd.editField';
-  readonly createdAt = Date.now();
-  constructor(
-    private readonly before: SharpEdgeRule,
-    private readonly after: SharpEdgeRule,
-  ) {}
-  apply(store: ProjectStore): void {
-    store._setSharpEdge({ ...this.after });
-    store.notify({ kind: 'sharpEdge' });
-  }
-  revert(store: ProjectStore): void {
-    store._setSharpEdge({ ...this.before });
-    store.notify({ kind: 'sharpEdge' });
+  merge(next: Command): boolean {
+    if (!(next instanceof SetSamplingCommand)) return false;
+    if (!this.mergeKey || next.mergeKey !== this.mergeKey) return false;
+    this.after = structuredClone(next.after);
+    return true;
   }
 }
 

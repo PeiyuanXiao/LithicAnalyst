@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coarseMeshMm, edgeAngleMeans, edgeAngles, edgeSectionsSteps, SLAB_MIN_EDGES, SURFACE_SLAB_MM, surfaceAverageAt, surfaceAverageStation, surfaceSlabMm, type EdgeAngleResult } from '../src/compute/edgeAngle';
+import { coarseMeshMm, edgeAngles, edgeSectionsSteps, SLAB_MIN_EDGES, SURFACE_SLAB_MM, surfaceAverageAt, surfaceAverageStation, surfaceSlabMm, type EdgeAngleResult } from '../src/compute/edgeAngle';
 import { buildEdges } from '../src/compute/meshGeometry';
 import { runSync } from '../src/compute/steps';
 import type { Vec3 } from '../src/core/types';
@@ -36,24 +36,6 @@ describe('the surface average (Valletta et al. 2020, by station)', () => {
             expect(Math.abs(a! - alpha)).toBeLessThanOrEqual(0.05);
           }
     });
-
-  it('a stretch: the plain mean of its stations, as of the other methods', () => {
-    const r = run(wedge(75), edgeLine(), false)!;
-    const scope = r.stations.flatMap((s, k) => (s.point && Math.abs(s.point[0]) <= 7 ? [k] : []));
-    const m = edgeAngleMeans(r, scope);
-    for (let i = 0; i < 3; i++) {
-      expect(Math.abs(m.surface_average[i].mean! - 75)).toBeLessThanOrEqual(0.05);
-      expect(m.surface_average[i].n).toBe(scope.length);
-      expect(m.surface_average[i].sd!).toBeLessThan(1e-6);
-    }
-    // of stations that differ, each counted once; one without a value is left out
-    const of = (surface_average: Array<number | null>) => ({ three_points: [null, null, null], two_lines: [null, null, null], surface_average });
-    expect(edgeAngleMeans({ pcts: [2, 5, 10], stations: [of([40, 50, null]), of([60, null, null]), of([80, 70, null])] }).surface_average).toEqual([
-      { mean: 60, sd: 20, n: 3 },
-      { mean: 60, sd: Math.sqrt(200), n: 2 },
-      { mean: null, sd: null, n: 0 },
-    ]);
-  });
 
   it('a rounded edge (radius 0.25 mm): at 10 mm the surface average is near the wedge, between the other two methods', () => {
     // the round's normals tilt each side's sum toward the other: about 1.4° here at 10 mm (more nearer the edge), as the three points
@@ -93,7 +75,7 @@ describe('the surface average (Valletta et al. 2020, by station)', () => {
     expect(run(wedge(60), edgeLine(), false, '')).toBeNull();
   });
 
-  it('a curved edge: round the bicone the stations hold as on a straight one, and the whole edge too', () => {
+  it('a curved edge: round the bicone the stations hold as on a straight one', () => {
     const SEG = 192;
     const m = bicone(30, 8, 5, SEG, 16);
     const want = deg(Math.atan(8 / 30)) + deg(Math.atan(5 / 30));
@@ -106,9 +88,6 @@ describe('the surface average (Valletta et al. 2020, by station)', () => {
     // no drift with the curvature: the spread no larger than on the straight wedge's facets allow
     const mean = off.reduce((a, b) => a + b, 0) / off.length;
     expect(Math.abs(mean)).toBeLessThanOrEqual(0.25);
-    // the whole closed edge as one stretch
-    const all = edgeAngleMeans(r);
-    for (let i = 0; i < 3; i++) expect(Math.abs(all.surface_average[i].mean! - want)).toBeLessThanOrEqual(0.5);
   });
 
   it('a rigid movement changes nothing; the station again gives the same value and its two sides', () => {

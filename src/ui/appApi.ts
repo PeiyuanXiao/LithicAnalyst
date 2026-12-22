@@ -1,7 +1,6 @@
 import type { FlakeEmptyReason, FlakeMeasure } from '../compute/flake';
 import type { GmResult } from '../compute/gm';
 import type { RetouchAngleResult } from '../compute/retouchAngle';
-import type { SharpResult } from '../compute/sharpEdge';
 import type { SnapMode } from '../compute/surfacePath';
 import type { PlaneResult } from '../compute/planes';
 import type { FigureLayout, FigureSettings } from '../render/figure';
@@ -60,14 +59,20 @@ export interface DisplaySettings {
   coverage: boolean;
 }
 
-/** What a sampling distance comes to on the open specimen. */
-export interface SamplingInfo {
+/** What a share of the specimen's size comes to on the open one. */
+export interface DistanceInfo {
   /** In the coordinate unit; null without the specimen's size. */
   distance: number | null;
   /** Too short for the mesh's triangles (COARSE_DISTANCE_EDGES). */
   coarse: boolean;
-  /** How many stations end before it (EPA, the bulb angle: 1 when their section does). */
-  beyond: number;
+}
+
+/** And as a sampling distance. */
+export interface SamplingInfo extends DistanceInfo {
+  /** How many stations of the curves measured end before it. */
+  stationsBeyond: number;
+  /** A flake's EPA (with the edge's distances) or its bulb angle: whether the section ends before it. */
+  proximalBeyond: boolean;
 }
 
 export type DisplayAspect = 'height' | 'symmetry' | 'retouch' | 'gm' | 'light' | 'shading' | 'curvature' | 'arrows' | 'snap' | 'regions' | 'harris' | 'configuration' | 'profile' | 'axes' | 'coverage' | 'other';
@@ -174,7 +179,6 @@ export interface AppApi {
   meshClosed(): boolean | null;
   /** Direction toward the viewer (for orienting a curve's normal). */
   towardViewer(): Vec3;
-  noduleFit(): (import('../compute/sphere').SphereFit & { regions: string[] }) | null;
   /** Checks of the relations and sequences. */
   relationChecks(): import('../compute/relations').RelationChecks;
   /** Problem list opened (its scars are highlighted); `focus`: highlight only this problem's scars. */
@@ -267,8 +271,6 @@ export interface AppApi {
   coarseMesh(pct: number): number | null;
   /** The method the chart and the colours show. */
   readonly edgeMethod: import('../compute/edgeAngle').EdgeAngleMethod;
-  /** A curve's mean edge angles over all its stations (`edge` null) or a working edge's (by label), and the stations in scope. */
-  edgeAngleMeansOf(curveId: string, edge: string | null): { means: import('../compute/edgeAngle').EdgeAngleMeans; stations: number[] } | null;
   flakeEmptyReasons(): Partial<Record<FlakeMeasure, FlakeEmptyReason>> | null;
   /** How far P lies from the platform region and how far it may (coordinate units; null: not looked at). */
   flakePopOff(): import('../compute/flake').FlakeResult['popOff'];
@@ -286,8 +288,6 @@ export interface AppApi {
   /** A template is being laid. */
   gmLayingNow(): boolean;
   retouchAngleResult(curveId: string): RetouchAngleResult | null;
-  sharpOf(curveId: string): SharpResult | null;
-  suggestSharpEdge(): Promise<void>;
   /** The specimen's size S: the cube root of its volume (coordinate unit); null while it is not measured, and for a mesh that is not closed. */
   specimenSizeS(): number | null;
   /** The mesh is measured and not closed: it has no size. */
@@ -296,13 +296,15 @@ export interface AppApi {
   edgeCurveShown(): string | null;
   /** The distance of a kind that is shown (%; null: there is none). */
   samplingPick(kind: SamplingKind): number | null;
-  pickSampling(kind: SamplingKind, pct: number): void;
+  pickSampling(kind: SamplingKind, pct: number, page?: 'edge' | 'section'): void;
   /** The distance being typed and not added yet (%; null: none). */
   samplingTypedNow(kind: SamplingKind): number | null;
   typeSampling(kind: SamplingKind, pct: number | null): void;
   /** Add a distance and show it; one there already is only shown. */
   addSampling(kind: SamplingKind, pct: number): void;
   samplingInfo(kind: SamplingKind, pct: number): SamplingInfo;
+  /** To the box where the edge's distances are typed, which a flake's EPA is taken at too. */
+  openEdgeSampling(): void;
   /** A flake's EPA and bulb angle at its distances (null for a core, or before they are computed). */
   flakeAngles(): import('../compute/flake').FlakeAngles | null;
   /** The station of the selected curve (else of the last one, or the first) whose section the profile panel shows. */
@@ -310,10 +312,8 @@ export interface AppApi {
   setEdgeStation(curveId: string, k: number): void;
   /** The profile panel has something to show. */
   profileReady(): boolean;
-  edgeColorMode: 'angle' | 'sharp';
-  setEdgeColorMode(mode: 'angle' | 'sharp'): void;
   setEdgeMethod(method: import('../compute/edgeAngle').EdgeAngleMethod): void;
-  /** The method whose EPA a flake's card shows. */
+  /** The method whose EPA and bulb angle a flake's card shows. */
   readonly epaMethod: import('../compute/flake').EpaMethod;
   setEpaMethod(method: import('../compute/flake').EpaMethod): void;
   /** A flake's retouch indices (null for a core, or before they are computed). */
@@ -329,10 +329,10 @@ export interface AppApi {
   useRetouchCurve(curveId: string): void;
   /** A row of the table of retouch regions: the middle of its stretch, and the region selected. */
   focusRetouchSegment(i: number): void;
-  /** The fitted length while its slider is dragged (mm), nothing written yet; null: as stored. */
-  previewFitLength(mm: number | null): void;
-  /** The volume removed at a range of fitted lengths (null: not known yet). */
-  retouchFitCurve(): Array<{ length: number; removed: number | null }> | null;
+  /** What a length the original surface lines are fitted to (% of S) comes to. */
+  fitLengthInfo(pct: number): DistanceInfo;
+  /** That length as it is typed (null: none): the section shows the stretches it would take, nothing is measured with it. */
+  typeFitPct(pct: number | null): void;
   /** A segment of the sixteen: shown on the plan, on its face; again to let go. */
   focusPlanSegment(segment: number): void;
   planMark(): number | null;

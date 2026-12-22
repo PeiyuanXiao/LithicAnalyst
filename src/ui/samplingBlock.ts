@@ -7,6 +7,13 @@ import { clear, h, icon, ICONS } from './dom';
 import { t } from './i18n';
 import { tip } from './tooltip';
 
+/** The mark of a setting that the folder's models share, beside its box. */
+export function sharedMark(id: string): HTMLElement {
+  const mark = h('span', { class: 'sampling-shared', id, role: 'img', 'aria-label': t('sampling.shared') }, icon(ICONS.folder));
+  tip(mark, t('sampling.shared'));
+  return mark;
+}
+
 /** The specimen's size, "S 22.8 mm", as a card says it once over its sampling distances. */
 export class SizeText {
   readonly el: HTMLElement;
@@ -29,11 +36,12 @@ export class SizeText {
 }
 
 /**
- * The sampling distances of one kind of angle (the edge angles, EPA, the bulb angle): the distances there are as chips, a box for another,
- * what the one typed or shown comes to, and the sweep. Kept while its card is drawn anew, so that typing is not interrupted.
+ * The sampling distances of one kind of angle (the edge angles and with them a flake's EPA; the bulb angle): the distances there are as chips,
+ * a box for another, what the one typed or shown comes to, and the sweep. Kept while its card is drawn anew, so that typing is not interrupted.
  */
 export class SamplingBlock {
   readonly el: HTMLElement;
+  private readonly title: HTMLElement;
   private readonly size: SizeText | null;
   private readonly chips: HTMLElement;
   private readonly entry: HTMLElement;
@@ -45,20 +53,17 @@ export class SamplingBlock {
   private readonly count: HTMLElement;
   private readonly sweepWarn: HTMLElement;
 
-  /** `name`: whose distances, where a card has more than one block; the specimen's size is then the card's to say. */
   constructor(
     private readonly api: AppApi,
     private readonly kind: SamplingKind,
-    name?: string,
   ) {
     const id = `sampling-${kind}`;
-    const title = name ? `${name} · ${t('sampling.title')}` : t('sampling.title');
-    this.size = name ? null : new SizeText(api, `${id}-size`);
-    const shared = h('span', { class: 'sampling-shared', id: `${id}-shared`, role: 'img', 'aria-label': t('sampling.shared') }, icon(ICONS.folder));
-    tip(shared, t('sampling.shared'));
+    this.title = h('span', { class: 'ctl-label', id: `${id}-title` });
+    // (the bulb angle's stand among a flake's other measures: the specimen's size is said by their title)
+    this.size = kind === 'edge' ? new SizeText(api, `${id}-size`) : null;
     this.chips = h('span', { class: 'sampling-chips', id: `${id}-chips` });
     const typed = api.samplingTypedNow(kind);
-    this.input = h('input', { class: 'ctl-input mono', type: 'text', inputmode: 'decimal', autocomplete: 'off', id: `${id}-input`, 'aria-label': title, value: typed === null ? '' : String(typed) }) as HTMLInputElement;
+    this.input = h('input', { class: 'ctl-input mono', type: 'text', inputmode: 'decimal', autocomplete: 'off', id: `${id}-input`, 'aria-labelledby': `${id}-title`, value: typed === null ? '' : String(typed) }) as HTMLInputElement;
     this.input.addEventListener('input', () => {
       this.input.classList.remove('is-invalid');
       api.typeSampling(kind, parsePct(this.input.value));
@@ -88,7 +93,7 @@ export class SamplingBlock {
     this.el = h(
       'div',
       { class: 'sampling', id, 'data-kind': kind },
-      h('div', { class: 'sampling-head' }, h('span', { class: 'ctl-label' }, title), this.size?.el ?? null, shared),
+      h('div', { class: 'sampling-head' }, this.title, this.size?.el ?? null, sharedMark(`${id}-shared`)),
       h('div', { class: 'sampling-row' }, this.chips, this.entry),
       this.info,
       h('div', { class: 'sampling-sweep' }, h('label', { class: 'ctl-check', for: `${id}-sweep` }, this.sweepOn, h('span', {}, t('sampling.sweep'))), this.sweepRow),
@@ -138,8 +143,11 @@ export class SamplingBlock {
 
   /** What is wrong with a distance here. */
   private warnings(x: SamplingInfo): string[] {
-    const beyond = this.kind === 'edge' ? t(x.beyond === 1 ? 'sampling.beyond.one' : 'sampling.beyond.n', { n: x.beyond }) : t('sampling.beyond.this');
-    return [...(x.coarse ? [t('sampling.coarse')] : []), ...(x.beyond ? [beyond] : [])];
+    return [
+      ...(x.coarse ? [t('sampling.coarse')] : []),
+      ...(x.stationsBeyond ? [t(x.stationsBeyond === 1 ? 'sampling.beyond.one' : 'sampling.beyond.n', { n: x.stationsBeyond })] : []),
+      ...(x.proximalBeyond ? [t(this.kind === 'edge' ? 'sampling.beyond.epa' : 'sampling.beyond.this')] : []),
+    ];
   }
 
   /** "10 % = 2.28 mm". */
@@ -152,6 +160,8 @@ export class SamplingBlock {
     const { api, kind } = this;
     const st = api.store.state;
     const { values, sweep } = st.sampling[kind];
+    // (a flake's EPA is taken at the edge's)
+    this.title.textContent = kind === 'bulb' ? `${t('flake.table.bulb')} · ${t('sampling.title')}` : t(st.specimen.type === 'flake' ? 'sampling.title.epa' : 'sampling.title');
     this.size?.refresh();
     const typed = api.samplingTypedNow(kind);
     const shown = typed === null ? api.samplingPick(kind) : null;
@@ -190,7 +200,7 @@ export class SamplingBlock {
     const run = sweepValues(sweep);
     if (run.length) {
       const first = api.samplingInfo(kind, run[0]), last = api.samplingInfo(kind, run[run.length - 1]);
-      const said = [...(first.coarse ? [{ v: run[0], x: first, text: t('sampling.coarse') }] : []), ...(last.beyond ? [{ v: run[run.length - 1], x: last, text: this.warnings({ ...last, coarse: false })[0] }] : [])];
+      const said = [...(first.coarse ? [{ v: run[0], x: first, text: t('sampling.coarse') }] : []), ...this.warnings({ ...last, coarse: false }).map((text) => ({ v: run[run.length - 1], x: last, text }))];
       for (const s of said) {
         const el = warn(`${fmtPct(s.v)} ${s.text}`);
         tip(el, this.length(s.v, s.x));

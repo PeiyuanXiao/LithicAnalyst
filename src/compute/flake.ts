@@ -1,8 +1,8 @@
 import { frameAxes, type FrameAxes } from '../core/frame';
 import { mmPerUnit } from '../core/format';
-import type { Vec3 } from '../core/types';
+import { BSA_LEVEL_DEFAULT_MM, type Vec3 } from '../core/types';
 import { convexHullSteps } from './convexHull';
-import { BSA_LEVEL_DEFAULT_MM, BSA_LEVEL_RANGE_MM, BSA_MIN_PROMINENCE, BSA_NEAR_POP_MM, BSA_OPEN_REACH_MM, BSA_REF_ITERATIONS, BSA_REF_RADIUS_MM, BSA_REF_TRIM, BSA_REF_TRIM_UP, bulbSteps, meshEdgeNearSteps, POP_MESH_RADIUS_MM, POP_MESH_WARN_MM, proximalPlaneSteps, VI_SAMPLE_MM, VI_WIDTHS_MM, type BulbPlane, type ViStrip } from './bulb';
+import { BSA_LEVEL_RANGE_MM, BSA_MIN_PROMINENCE, BSA_NEAR_POP_MM, BSA_OPEN_REACH_MM, BSA_REF_ITERATIONS, BSA_REF_RADIUS_MM, BSA_REF_TRIM, BSA_REF_TRIM_UP, bulbSteps, meshEdgeNearSteps, POP_MESH_RADIUS_MM, POP_MESH_WARN_MM, proximalPlaneSteps, VI_SAMPLE_MM, VI_WIDTHS_MM, type BulbPlane, type ViStrip } from './bulb';
 import { IPA_BAND_END, IPA_BAND_FALLBACK_START, IPA_MIN_BAND_SHARE, IPA_TRIM_SIGMA, ipaSteps, type IpaBand } from './ipa';
 import { arcLengths, pointAtArc } from './landmarks';
 import { symmetricEigen3 } from './linalg';
@@ -90,6 +90,8 @@ export const FLAKE_EMPTY_REASONS = ['no_hull', 'no_axis', 'frame_failed', 'along
 export type FlakeEmptyReason = (typeof FLAKE_EMPTY_REASONS)[number];
 
 const BSA_MEASURES: readonly FlakeMeasure[] = ['bsa', ...VI_MEASURES];
+/** What goes by the level of the bulb's outline: IPA too, whose band starts at the bulb's far end. */
+export const BULB_LEVEL_MEASURES: readonly FlakeMeasure[] = [...BSA_MEASURES, 'ipa'];
 const PLATFORM_MEASURES: readonly FlakeMeasure[] = ['platform_width_chord', 'platform_width_path', 'platform_depth_chord', 'platform_depth_path', 'platform_area', 'ipa'];
 /** What is taken on the longitudinal section: from the platform's edge there (S). */
 const SECTION_MEASURES: readonly FlakeMeasure[] = ['platform_depth_chord', 'platform_depth_path', 'ipa'];
@@ -720,6 +722,8 @@ export interface FlakeResult {
   ipaBand: IpaBand | null;
   /** The BSA's reference as fitted (stored with the results): its reach round P and the surface's noise over it (coordinate units); null: none. */
   bsaReference: { radius: number; noise: number } | null;
+  /** The level of the bulb's outline asked for (mm), stored with the results. */
+  bsaLevel: number;
   /**
    * How far P lies from the platform region and how far it may (coordinate units): why `pop_off_platform`, for the screen; neither
    * stored nor exported. `edges`: the tolerance is that many mean edge lengths (no unit stated), else `PLATFORM_REACH_MM`. Null: not
@@ -794,6 +798,7 @@ export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
   const geometry: FlakeGeometry = { P, E: null, platformLine: null, ipaFrom: null, ipaTo: null, ipaLine: null };
   let ipaBand: IpaBand | null = null;
   let bsaReference: FlakeResult['bsaReference'] = null;
+  const bsa = input.bsa ?? { level: BSA_LEVEL_DEFAULT_MM, ends: null };
   const reasons: FlakeResult['reasons'] = {};
   const toLocal = (p: Vec3): Vec3 => [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
   const toOriginal = (p: Vec3): Vec3 => [p[0] + o[0], p[1] + o[1], p[2] + o[2]];
@@ -824,7 +829,7 @@ export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
   } else why('no_hull', ['morph_length', 'morph_width', 'morph_thickness']);
   if (!matrix || !P) {
     why(P ? 'frame_failed' : 'no_axis', AXIS_MEASURES);
-    return { measures: m, reasons, geometry, section: null, construction, walks: null, walksEmpty: P ? 'frame_failed' : 'no_axis', ipaBand, bsaReference, popOff: null };
+    return { measures: m, reasons, geometry, section: null, construction, walks: null, walksEmpty: P ? 'frame_failed' : 'no_axis', ipaBand, bsaReference, bsaLevel: bsa.level, popOff: null };
   }
   const axes = frameAxes(matrix);
   const frame: FrameAxes = { ...axes, origin: toLocal(axes.origin) };
@@ -858,8 +863,7 @@ export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
   if (mm === null) why('no_unit', BSA_MEASURES);
   else if (!plane) why('no_ventral', BSA_MEASURES);
   else {
-    const settings = input.bsa ?? { level: BSA_LEVEL_DEFAULT_MM, ends: null };
-    const r = yield* bulbSteps({ positions, index, faces: ventral!, plane, P: localP, mm, level: settings.level, ends: settings.ends ? [toLocal(settings.ends[0]), toLocal(settings.ends[1])] : null, noise: near!.noise });
+    const r = yield* bulbSteps({ positions, index, faces: ventral!, plane, P: localP, mm, level: bsa.level, ends: bsa.ends ? [toLocal(bsa.ends[0]), toLocal(bsa.ends[1])] : null, noise: near!.noise });
     m.bsa = r.bsa;
     bulbRegion = r.region;
     VI_MEASURES.forEach((k, i) => (m[k] = r.vi?.[i]?.value ?? null));
@@ -870,12 +874,12 @@ export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
       plane: planeOriginal(plane),
       P,
       P0: toOriginal(r.P0),
-      level: settings.level,
-      levelUnits: settings.level / mm,
+      level: bsa.level,
+      levelUnits: bsa.level / mm,
       contour: r.contour.map((c) => ({ points: c.points.map(toOriginal), closed: c.closed })),
       autoEnds: pairOf(r.autoEnds),
       ends: pairOf(r.ends),
-      moved: !!settings.ends,
+      moved: !!bsa.ends,
       radius,
       noise: near!.noise,
       apex: r.apex ? toOriginal(r.apex) : null,
@@ -887,7 +891,7 @@ export function* flakeMeasuresSteps(input: FlakeInput): Steps<FlakeResult> {
   yield;
   let popOff: FlakeResult['popOff'] = null;
   let walks: FlakeWalks | null = null;
-  const done = (walksEmpty: FlakeEmptyReason | null = null): FlakeResult => ({ measures: m, reasons, geometry, section, construction, walks, walksEmpty, ipaBand, bsaReference, popOff });
+  const done = (walksEmpty: FlakeEmptyReason | null = null): FlakeResult => ({ measures: m, reasons, geometry, section, construction, walks, walksEmpty, ipaBand, bsaReference, bsaLevel: bsa.level, popOff });
   if (!platformFaces?.length) {
     why('no_platform', PLATFORM_MEASURES);
     return done('no_platform');

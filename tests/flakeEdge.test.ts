@@ -253,7 +253,7 @@ describe('the same flake and the same retouch, however the edge is drawn', () =>
     const sec = retouchSections({ positions: pos, index: idx, points: line.points, closed: line.closed, unit: 'mm', meanEdge: t.meanEdge, pieceOfFace: lower.region, pieces })!;
     const curves: RetouchCurve[] = [{ curveId: 'C1', closed: line.closed, length: sec.length, stations: sec.result.stations, sections: sec.sections }];
     const frame = segmentFrame({ positions: pos, index: idx, faceOf, settings: defaultRetouchSettings(), matrix: null, morph: morphDimensions(pos), specimenFrame: null });
-    return { line, sec, result: retouchIndices({ positions: pos, index: idx, faceOf, pieceOfFace: lower.region, pieces, curves, unit: 'mm', meanEdge: t.meanEdge, volume, fitLength: null, frame }) };
+    return { line, sec, result: retouchIndices({ positions: pos, index: idx, faceOf, pieceOfFace: lower.region, pieces, curves, unit: 'mm', meanEdge: t.meanEdge, volume, fitPct: 15, frame }) };
   };
   const open = measure({ points: through([L, FL, FR, R], false), closed: false });
   const closed = measure({ points: through([L, FL, FR, R], true), closed: true });

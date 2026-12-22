@@ -216,6 +216,12 @@ test('two observers of a flake (34d): the technological axis, platform ends by s
     ['platform_left', 0],
     ['platform_right', 0],
   ]);
+  // on the model, the open project's by the names they have in the other modes, not their codes
+  const labels = () => page.locator('.landmark-label').evaluateAll((els) => els.filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.textContent).sort());
+  await expect.poll(labels).toEqual(['Left platform end', 'Point of percussion', 'Right platform end']);
+  await page.locator('#app-mode-annotate').click();
+  await expect.poll(labels).toEqual(['Left platform end', 'Point of percussion', 'Right platform end']);
+  await page.locator('#app-mode-compare').click();
   // no planes, no length, width and thickness, no flake measures
   expect(rows.some((r) => r.itemType === 'plane' || r.itemType === 'measurement')).toBe(false);
   await expect(page.locator('#agreement-table tbody[data-group="technological_axis"]')).toHaveCount(1);

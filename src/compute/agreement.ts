@@ -325,7 +325,6 @@ function comparePair(A: ObserverData, B: ObserverData, opts: CompareOptions): Pa
       const union = inA[t] + inB[t] - inter[t];
       if (!(union > 0)) continue;
       row('region', faceTypes[t], 'iou', inter[t] / union);
-      row('region', faceTypes[t], 'dice', (2 * inter[t]) / (inA[t] + inB[t]));
     }
   }
   if (fa && fb && area) {
@@ -351,7 +350,6 @@ function comparePair(A: ObserverData, B: ObserverData, opts: CompareOptions): Pa
       const union = inA[t] + inB[t] - inter[t];
       if (!(union > 0)) continue;
       row('region', faceTypes[t], 'iou', inter[t] / union);
-      row('region', faceTypes[t], 'dice', (2 * inter[t]) / (inA[t] + inB[t]));
     }
     // type agreement where both typed the surface
     const pairs: Array<[string, string]> = [];
@@ -382,7 +380,6 @@ function comparePair(A: ObserverData, B: ObserverData, opts: CompareOptions): Pa
       const aa = scarAreaA.get(ra) ?? 0, ab = scarAreaB.get(rb) ?? 0;
       const rk = `${ga.label}|${gb.label}`;
       row('region', rk, 'iou', ov / (aa + ab - ov));
-      row('region', rk, 'dice', (2 * ov) / (aa + ab));
       // scars known only by their regions are matched through them
       if (ga.scarId && gb.scarId && !scars.has(ga.scarId) && !usedScarB.has(gb.scarId)) {
         scars.set(ga.scarId, gb.scarId);

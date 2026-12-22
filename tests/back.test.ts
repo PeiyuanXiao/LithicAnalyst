@@ -188,7 +188,7 @@ describe('the back ridge and the back (33)', () => {
     const curves = [{ curveId: 'C1', closed: false, length: sec.length, stations: sec.result.stations, sections: sec.sections }];
     const matrix = frameMatrix({ origin: [-2.5, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] });
     const frame = segmentFrame({ positions: m.positions, index: m.index, faceOf, settings: defaultRetouchSettings(), matrix, morph: null, specimenFrame: null });
-    const r = retouchIndices({ positions: m.positions, index: m.index, faceOf, pieceOfFace: pieceOf, pieces, curves, unit: 'mm', meanEdge, volume: Math.abs(signedVolume(m.positions, m.index)), fitLength: null, frame });
+    const r = retouchIndices({ positions: m.positions, index: m.index, faceOf, pieceOfFace: pieceOf, pieces, curves, unit: 'mm', meanEdge, volume: Math.abs(signedVolume(m.positions, m.index)), fitPct: 15, frame });
     // its invasiveness in the dorsal eight segments, its perimeter dorsal
     const scored = r.indices.penetration.filter((p) => p.score > 0);
     expect(scored.length).toBeGreaterThan(0);

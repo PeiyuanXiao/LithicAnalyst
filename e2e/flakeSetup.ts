@@ -73,7 +73,7 @@ export async function drawEdge(page: Page): Promise<void> {
 
 /** An EPA of T1 at 5, 10 and 15 % (S is 20.8 mm: 1.0, 2.1 and 3.1 mm) and a bulb angle at 5 %. */
 export async function addFlakeDistances(page: Page): Promise<void> {
-  await addDistances(page, 'epa', [5, 10, 15]);
+  await addDistances(page, 'edge', [5, 10, 15]);
   await addDistances(page, 'bulb', [5]);
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EPA_METHODS, flakeMeasures, FLAKE_MEASURES, morphDimensions, type FlakeMeasure, type FlakeResult } from '../src/compute/flake';
-import { arcAngle, dimensionsHint, flakeAngleHint, flakeHint, HINT_LOOK, hintLook, noduleHint, sharpHint, stationsHint, symmetryHint, wholeModelHint, type HintArc, type HintDots, type HintFaces, type HintLine, type HintPrim, type MeasureHint } from '../src/compute/measureHint';
+import { arcAngle, dimensionsHint, flakeAngleHint, flakeHint, HINT_LOOK, hintLook, stationsHint, symmetryHint, wholeModelHint, type HintArc, type HintDots, type HintFaces, type HintLine, type HintPrim, type MeasureHint } from '../src/compute/measureHint';
 import { buildEdges, surfaceArea, signedVolume } from '../src/compute/meshGeometry';
 import { autoMeasurements, surfaceMeasures } from '../src/compute/measure';
 import { splitByLoopSteps, splitByPlaneSteps, type SplitParts } from '../src/compute/split';
@@ -346,24 +346,5 @@ describe('the other measures', () => {
     const h = stationsHint({ points: pts, closed: false }, [...stations, { point: null }]);
     expect(line(h, 'curve').points).toBe(pts);
     expect(dots(h, 'stations')).toHaveLength(4);
-  });
-
-  it('the sharp stretches: run by run, the value on the longest', () => {
-    const pts: Vec3[] = [[0, 0, 0], [20, 0, 0]];
-    const stations = Array.from({ length: 11 }, (_, k) => ({ point: [2 * k, 0, 0] as Vec3 }));
-    const mask = stations.map((_, k) => k < 2 || (k >= 4 && k <= 8));
-    const h = sharpHint({ points: pts, closed: false }, stations, { mask, length: 12 }, 'mm');
-    const runs = h.filter((x): x is HintLine => x.kind === 'line' && x.part === 'sharp');
-    expect(runs.map(lengthOf)).toEqual([2, 8]);
-    expect(runs[1].label).toBe('12.000 mm');
-    expect(runs[0].label).toBeUndefined();
-  });
-
-  it('the sphere of the cortex: a radius of that length from its centre', () => {
-    const fit = { center: [1, 2, 3] as Vec3, radius: 40 };
-    const h = noduleHint(fit, 'mm');
-    close(lengthOf(line(h, 'radius')), 40);
-    expect(line(h, 'radius').points[0]).toEqual(fit.center);
-    for (const c of h.filter((x): x is HintLine => x.kind === 'line' && x.part === 'sphere')) for (const p of c.points) close(size(sub(p, fit.center)), 40);
   });
 });

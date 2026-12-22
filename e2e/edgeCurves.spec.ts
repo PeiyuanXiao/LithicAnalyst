@@ -56,10 +56,8 @@ for (const type of ['core', 'generic'] as const)
     await box.check();
     expect(await page.evaluate(() => window.lithicanalyst.selection())).toBeNull();
     await expect.poll(() => stations(page, id)).toBeGreaterThan(150);
-    await expect(page.locator('#edge-mean-three_points-20')).toHaveText(/^\d+\.\d$/);
     await expect(page.locator('#edge-chart .edge-chart-line')).toHaveCount(1);
     await expect.poll(async () => (await coverage(page)).map((c) => c.role)).toEqual(['selected']);
-    await expect(page.locator('#sharp-box')).toBeHidden();
     await nextFrames(page, 3);
     await page.screenshot({ path: `${SHOTS}/${type}-measured.png` });
     // the profiles' page with the station's section
@@ -67,7 +65,6 @@ for (const type of ['core', 'generic'] as const)
     const rows = parseCsv((await exportFile(page, 'edge-angles')).text);
     expect(rows).toHaveLength((await stations(page, id)) * 3);
     expect(rows.every((r) => r.working_edge === '')).toBe(true);
-    expect(parseCsv((await exportFile(page, 'edge-angle-means')).text)).toHaveLength(3);
     // the rest of the row selects the curve
     await page.locator('#edge-angle-list .arrow-id').click();
     expect(await page.evaluate(() => window.lithicanalyst.selection())).toBe(id);
@@ -82,7 +79,7 @@ for (const type of ['core', 'generic'] as const)
     await expect.poll(() => coverage(page)).toEqual([]);
     expect(await stations(page, id)).toBe(0);
     await box.click();
-    await expect(page.locator('#edge-mean-three_points-20')).toHaveText(/^\d+\.\d$/);
+    await expect(page.locator('#edge-chart .edge-chart-line')).toHaveCount(1);
     expect(await box.evaluate((e, b) => e === b, before)).toBe(true);
     // Space turns the view with the box still focused, and does not clear it
     await page.keyboard.press('Space');
@@ -90,7 +87,7 @@ for (const type of ['core', 'generic'] as const)
     expect(pageErrors).toEqual([]);
   });
 
-test('a flake with several curves ticked: the coverage of the one selected alone; working edges and the sharp edge only on its edge', async ({ page, pageErrors }) => {
+test('a flake with several curves ticked: the coverage of the one selected alone; working edges only on its edge', async ({ page, pageErrors }) => {
   await openApp(page, 'flake');
   await loadMesh(page, t4Ply());
   const edge = await drawRing(page, 0.97);
@@ -108,24 +105,18 @@ test('a flake with several curves ticked: the coverage of the one selected alone
   await page.evaluate(() => window.lithicanalyst.selectForTest(null));
   await expect.poll(() => coverage(page)).toEqual([]);
   await expect(page.locator('#edge-chart')).toBeHidden();
-  // the edge: with the sharp edge's rule; the other: its angles alone
+  // the edge, then the other: each its own angles
   await page.locator('#edge-angle-list .arrow-row').first().click();
   await expect.poll(async () => (await coverage(page)).length).toBe(1);
-  await page.locator('#sharp-distance').selectOption('10');
-  await page.locator('#sharp-threshold').fill('60');
-  await page.keyboard.press('Enter');
-  await expect(page.locator('#sharp-summary')).toBeVisible();
+  const path = () => page.locator('#edge-chart .edge-chart-line').getAttribute('d');
+  const first = await path();
   await page.locator('#edge-angle-list .arrow-row').nth(1).click();
-  await expect(page.locator('#edge-mean-table')).toBeVisible();
+  await expect.poll(path).not.toBe(first);
   await expect.poll(async () => (await coverage(page)).length).toBe(1);
-  await expect(page.locator('#sharp-summary')).toBeHidden();
-  await expect(page.locator('#edge-color')).toBeHidden();
-  expect(await page.evaluate((id) => window.lithicanalyst.sharpEdge(id), other)).toBeNull();
   await nextFrames(page, 3);
   await page.screenshot({ path: `${SHOTS}/flake-two-curves.png` });
   expect(await page.evaluate(() => window.lithicanalyst.workingEdges().rows.map((r) => r.curveId))).toEqual([edge]);
-  const sharp = parseCsv((await exportFile(page, 'edge-sharp')).text);
-  expect([...new Set(sharp.map((r) => r.curve_id))]).toEqual(['C1']);
+  expect(parseCsv((await exportFile(page, 'working-edges')).text).map((r) => r.curve_id)).toEqual(['C1']);
   expect([...new Set(parseCsv((await exportFile(page, 'edge-angles')).text).map((r) => r.curve_id))]).toEqual(['C1', 'C2']);
   expect(pageErrors).toEqual([]);
 });

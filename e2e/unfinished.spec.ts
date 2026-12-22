@@ -1,0 +1,135 @@
+import type { Browser, Page } from '@playwright/test';
+import { addPlane, addSamplingValue, addSymmetry, setPlaneRegion } from '../src/core/actions';
+import { parseProjectFile, serializeProject, type ProjectFile } from '../src/core/schema';
+import { ProjectStore } from '../src/core/store';
+import { t8Ply } from './fixtures/meshes';
+import { expect, folderPaths, folderText, mockFolder, openApp, openMockFolder, parseCsv, settled, test } from './helpers';
+import { t8Project } from './t8Setup';
+
+/**
+ * A model left before its results were computed: its project file says so (`derived.unfinished`), and the folder's summary measures it
+ * again. What it exports is compared, file by file, with the same edit left alone until everything was computed.
+ */
+
+const PROJECT = (name: string) => `LithicAnalyst/projects/${name}.lithicanalyst.json`;
+const SLOW = 8;
+
+/** T8 retouched, with everything a project file stores results of: a plane fitted to the ventral face, a symmetry reference on it and one on the axis, distances for the angles, points for morphometrics. */
+function flake(name: string): string {
+  const s = new ProjectStore(parseProjectFile(JSON.parse(t8Project('A', { retouch: 14, name }).text)));
+  const plane = addPlane(s, 'region', [0, 0, 1]);
+  setPlaneRegion(s, plane.id, s.state.regions.find((r) => r.type === 'ventral')!.id, true);
+  addSymmetry(s, { kind: 'plane', planeId: plane.id }, [0, 0, 1]);
+  addSymmetry(s, { kind: 'frame', frame: 'technological', axis: 'x' }, [0, 0, 1]);
+  for (const pct of [5, 10]) addSamplingValue(s, 'edge', pct);
+  addSamplingValue(s, 'bulb', 5);
+  return JSON.stringify(serializeProject(s.state, 'test'));
+}
+
+/** What is done to a.ply, in the page: within one turn, with the step to the next model when it is left at once. */
+const EDITS = {
+  note: () => {
+    const notes = document.querySelector<HTMLTextAreaElement>('#specimen-notes')!;
+    notes.value = 'left early';
+    notes.dispatchEvent(new Event('input', { bubbles: true }));
+  },
+  outline: () => {
+    const c = window.lithicanalyst.state().curves.find((x) => x.attributes.type === 'platform_outline')!;
+    window.lithicanalyst.selectForTest(c.id);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', code: 'Delete', bubbles: true }));
+  },
+  edge: () => {
+    const c = window.lithicanalyst.state().curves.find((x) => x.attributes.type === 'edge')!;
+    window.lithicanalyst.selectForTest(c.id);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', code: 'Delete', bubbles: true }));
+  },
+};
+
+const meshName = (page: Page) => page.evaluate(() => window.lithicanalyst.state().mesh?.fileName ?? null);
+
+interface Run {
+  edit: keyof typeof EDITS;
+  /** Wait for the results of the model as opened before the edit. */
+  first: boolean;
+  /** Left this long after the edit (ms); null: once everything is computed and saved. */
+  leave: number | null;
+}
+
+type Left = Pick<ProjectFile, 'derived' | 'modifiedAt'>;
+
+/** Open the folder at a.ply, edit it, go to b.ply, export the folder, go back: the export's files, and a.ply's project file as it was left and once it had been opened again. */
+async function summary(browser: Browser, files: Record<string, Buffer>, run: Run): Promise<{ files: Map<string, string>; left: Left; again: Left }> {
+  const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'en-US', viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await mockFolder(page, 'dig', files);
+  await openApp(page, 'flake');
+  const cdp = await context.newCDPSession(page);
+  const hurried = run.leave !== null;
+  if (hurried && !run.first) await cdp.send('Emulation.setCPUThrottlingRate', { rate: SLOW });
+  await openMockFolder(page);
+  await expect.poll(() => page.evaluate(() => window.lithicanalyst.state().curves.length), { timeout: 60_000, intervals: [20] }).toBe(3);
+  if (run.first) await settled(page);
+  if (hurried) await cdp.send('Emulation.setCPUThrottlingRate', { rate: SLOW });
+  const next = () => document.querySelector<HTMLButtonElement>('#workspace-next')!.click();
+  const edit = EDITS[run.edit];
+  if (run.leave === 0) await page.evaluate(`(${edit.toString()})(); (${next.toString()})();`);
+  else {
+    await page.evaluate(`(${edit.toString()})(); ${run.leave === null ? '' : `setTimeout(${next.toString()}, ${run.leave});`}`);
+    if (run.leave === null) {
+      await settled(page);
+      await page.evaluate(next);
+    }
+  }
+  await expect.poll(() => meshName(page), { timeout: 60_000 }).toBe('b.ply');
+  const left = JSON.parse((await folderText(page, PROJECT('a.ply')))!);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  await settled(page);
+  await page.locator('#btn-export').click();
+  await page.locator('#export-scope-folder').click();
+  await page.locator('.modal [data-choice="export"]').click();
+  const out = new Map<string, string>();
+  await expect.poll(async () => (await folderPaths(page)).some((p) => p.startsWith('LithicAnalyst/exports/') && p.endsWith('/manifest.json')), { timeout: 90_000 }).toBe(true);
+  for (const p of await folderPaths(page)) if (p.startsWith('LithicAnalyst/exports/')) out.set(p.split('/').pop()!, (await folderText(page, p))!);
+  // opened again: once its results are out they are in its file too, with nothing edited
+  await page.evaluate(() => document.querySelector<HTMLButtonElement>('#workspace-prev')!.click());
+  await expect.poll(() => meshName(page), { timeout: 60_000 }).toBe('a.ply');
+  const kept = async () => JSON.parse((await folderText(page, PROJECT('a.ply')))!) as Left;
+  await expect.poll(async () => (await kept()).derived.unfinished, { timeout: 60_000 }).toBeUndefined();
+  const again = await kept();
+  expect(errors).toEqual([]);
+  await context.close();
+  return { files: out, left, again };
+}
+
+// each its own models, folders and pages: at once, as far as there are workers
+test.describe.configure({ mode: 'parallel' });
+
+const rowsOf = (files: Map<string, string>, name: string) => parseCsv(files.get(name) ?? '').filter((r) => r.specimen_id === undefined || r.specimen_id === 'a');
+
+for (const [title, runs, reference] of [
+  ['a note edited as it was opened', [{ edit: 'note', first: false, leave: 0 }, { edit: 'note', first: false, leave: 700 }], { edit: 'note', first: false, leave: null }],
+  ['the platform outline deleted', [{ edit: 'outline', first: true, leave: 0 }], { edit: 'outline', first: true, leave: null }],
+  ['the edge deleted', [{ edit: 'edge', first: true, leave: 0 }], { edit: 'edge', first: true, leave: null }],
+] as Array<[string, Run[], Run]>) {
+  test(`${title}, and the model left before its results were there: the summary has the same rows as when they were waited for`, async ({ browser }) => {
+    test.setTimeout(240_000);
+    const files = { 'a.ply': t8Ply({}).buffer, 'b.ply': t8Ply({ bend: true }).buffer, [PROJECT('a.ply')]: Buffer.from(flake('a.ply')) };
+    const [want, ...early] = await Promise.all([reference, ...runs].map((run) => summary(browser, files, run)));
+    expect(want.left.derived.unfinished).toBeUndefined();
+    expect(want.files.has('failures.csv')).toBe(false);
+    for (const [i, got] of early.entries()) {
+      const run = runs[i];
+      expect.soft(got.left.derived.unfinished, `${run.leave} ms: the file says it is not finished`).toBe(true);
+      expect.soft(Object.keys(got.again.derived).sort(), `${run.leave} ms: opened again, its file has them all`).toEqual(Object.keys(want.left.derived).sort());
+      const [erp, before] = [got.again, want.left].map((f) => f.derived.retouchIndices?.erp ?? null);
+      expect.soft(erp).toEqual(before === null ? null : expect.closeTo(before, 9));
+      expect.soft([...got.files.keys()].sort()).toEqual([...want.files.keys()].sort());
+      for (const name of want.files.keys()) {
+        if (!name.endsWith('.csv') && !name.endsWith('.tps')) continue;
+        expect.soft(name.endsWith('.csv') ? rowsOf(got.files, name) : got.files.get(name), `${run.leave} ms: ${name}`).toEqual(name.endsWith('.csv') ? rowsOf(want.files, name) : want.files.get(name));
+      }
+    }
+  });
+}

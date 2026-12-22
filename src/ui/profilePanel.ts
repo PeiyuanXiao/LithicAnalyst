@@ -41,6 +41,9 @@ const MARGIN = 10;
 const GAP = 16;
 /** Half the length of the marks of IPA's band across the section (px). */
 const TICK_PX = 6;
+/** A distance's name: how far from its point, and what a character of it takes at most (px). */
+const NAME_GAP = 7;
+const NAME_CHAR_PX = 7;
 /** The dots of the distances, by what each is. */
 const MARK_PX: Record<CoverageRole, number> = { selected: 4, typed: 3.5, other: 2.6, sweep: 1.3 };
 
@@ -120,6 +123,7 @@ export class ProfilePanel {
     this.marker = null;
     const c = this.content;
     if (!c) return;
+    const g = c.geometry;
     // one scale for both drawings: the longitudinal one is thickness × length, the other width × thickness
     const across = Math.max(c.techThickness, 1e-9), along = Math.max(c.techLength, 1e-9), wide = Math.max(c.techWidth, 1e-9);
     // (a little more than the length: the platform goes below the point of percussion)
@@ -129,20 +133,29 @@ export class ProfilePanel {
     const zMax = lows.reduce((m, p) => Math.max(m, p[2]), across);
     const span = zMax - zMin;
     const tall = along - yMin;
-    this.scale = Math.min((WIDTH - GAP - 4 * MARGIN) / (span + wide), (HEIGHT - 2 * MARGIN) / tall);
-    const w = span * this.scale + 2 * MARGIN;
+    const local = (p: Vec3): Vec3 => inFrame(c.frame, [p[0] - c.offset[0], p[1] - c.offset[1], p[2] - c.offset[2]]);
+    // the distances' names, beside their points: the bulb angle's to the left, EPA's to the right
+    const names = (g ? c.marks : []).filter((m) => m.role === 'selected' || m.role === 'typed').map((m) => ({ mark: m, left: m.kind === 'bulb', z: local(m.at)[2], text: fmtPct(m.pct) }));
+    const reach = (n: (typeof names)[number]) => NAME_GAP + NAME_CHAR_PX * n.text.length;
+    /** How much wider than its margin a side must be for its names to be whole, at a scale. */
+    const beyond = (left: boolean, scale: number) => names.reduce((m, n) => (n.left === left ? Math.max(m, reach(n) - MARGIN - (left ? n.z - zMin : zMax - n.z) * scale) : m), 0);
+    const fit = (room: number) => Math.min((WIDTH - GAP - 4 * MARGIN - room) / (span + wide), (HEIGHT - 2 * MARGIN) / tall);
+    this.scale = fit(0);
+    // (where a side needs more, there is room for the whole of its longest name)
+    const room = [true, false].reduce((sum, left) => sum + (beyond(left, this.scale) > 0 ? Math.max(...names.filter((n) => n.left === left).map(reach)) - MARGIN : 0), 0);
+    if (room > 0) this.scale = fit(room);
+    const x0 = MARGIN + beyond(true, this.scale);
+    const w = x0 + span * this.scale + MARGIN + beyond(false, this.scale);
     s.setAttribute('width', String(w));
     s.setAttribute('height', String(HEIGHT));
     s.setAttribute('viewBox', `0 0 ${w} ${HEIGHT}`);
     this.y0 = HEIGHT - MARGIN + yMin * this.scale;
-    const x = (z: number) => MARGIN + (z - zMin) * this.scale;
+    const x = (z: number) => x0 + (z - zMin) * this.scale;
     const y = (v: number) => this.y0 - v * this.scale;
-    const local = (p: Vec3): Vec3 => inFrame(c.frame, [p[0] - c.offset[0], p[1] - c.offset[1], p[2] - c.offset[2]]);
     if (lows.length) {
       const d = lows.map((p, i) => `${i ? 'L' : 'M'}${x(p[2]).toFixed(2)} ${y(p[1]).toFixed(2)}`).join('') + (c.section?.closed ? 'Z' : '');
       s.append(svg('path', { d, class: 'profile-line', id: 'profile-long-line' }));
     }
-    const g = c.geometry;
     const line = (pair: [Vec3, Vec3] | null, cls: string, id: string) => {
       if (!pair) return;
       const [a, b] = pair.map(local);
@@ -194,10 +207,10 @@ export class ProfilePanel {
       for (const m of c.marks) {
         const q = local(m.at);
         s.append(svg('circle', { cx: x(q[2]), cy: y(q[1]), r: MARK_PX[m.role], class: `profile-${m.kind} is-${m.role}`, 'data-mark': m.kind, 'data-role': m.role, 'data-pct': m.pct }));
-        if (m.role !== 'selected' && m.role !== 'typed') continue;
-        const left = m.kind === 'bulb';
-        const text = svg('text', { x: x(q[2]) + (left ? -7 : 7), y: y(q[1]) + 3, class: 'profile-label', 'text-anchor': left ? 'end' : 'start' });
-        text.textContent = fmtPct(m.pct);
+        const name = names.find((n) => n.mark === m);
+        if (!name) continue;
+        const text = svg('text', { x: x(q[2]) + (name.left ? -NAME_GAP : NAME_GAP), y: y(q[1]) + 3, class: 'profile-label', 'text-anchor': name.left ? 'end' : 'start' });
+        text.textContent = name.text;
         s.append(text);
       }
       dot(g.P, 'profile-point', 'P', 'profile-p');

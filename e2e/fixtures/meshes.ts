@@ -5,9 +5,9 @@
  * traced curve that stays on the ridge shows that snapping worked.
  */
 
-import { bicone, ellipsoid, flakeT1, flakeT2, flakeT6, flakeT8, flakeT9, halfCone, heightAt, mapped, rigid, S_BODY, steppedTool, symmetryS1, symmetryS2, T1, T6, t6Dorsal, t6Ventral, t6Zv, T8, t8Arcs, t8Bulb, t8Dorsal, t8Rings, type T8Variant } from '../../tests/meshes';
+import { bicone, domeAt, ellipsoid, flakeT1, flakeT2, flakeT6, flakeT8, flakeT9, halfCone, heightAt, mapped, rigid, S_BODY, steppedTool, symmetryS1, symmetryS2, T1, T6, t6Dorsal, t6Ventral, t6Zv, T8, t8Arcs, t8Bulb, t8Dorsal, t8Rings, type T8Variant } from '../../tests/meshes';
 
-export { heightAt, T1, T6, t6Dorsal, t6Ventral, t6Zv, T8, t8Arcs, t8Bulb, t8Dorsal, t8Rings };
+export { domeAt, heightAt, T1, T6, t6Dorsal, t6Ventral, t6Zv, T8, t8Arcs, t8Bulb, t8Dorsal, t8Rings };
 
 export type Vec3 = [number, number, number];
 
@@ -180,7 +180,9 @@ export const bladeEdge = (): Vec3[] => Array.from({ length: 160 }, (_, j): Vec3 
 export const t4Ply = (): MeshFile => ({ name: 't4.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(bicone(T4.radius, T4.upper, T4.lower, 96, 8)) });
 /** A tool with two tiers of retouch above a flat ventral face (edge radius 30; the tiers end at radius 24 and 12). */
 export const toolPly = (): MeshFile => ({ name: 'tool.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(steppedTool()) });
-/** The same with a hole: the fan at the middle of its flat face left out. */
+/** The same tiers on a dome, whose original edge is told by what is left of its dorsal face (the tool's is nearly parallel to the ventral one). */
+export const domePly = (): MeshFile => ({ name: 'dome.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(steppedTool(domeAt)) });
+/** The tool with a hole: the fan at the middle of its flat face left out. */
 export function openToolPly(): MeshFile {
   const m = steppedTool();
   const last = m.positions.length / 3 - 1;

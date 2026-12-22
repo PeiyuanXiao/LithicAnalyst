@@ -394,14 +394,12 @@ export type RetouchAxisChoice = (typeof RETOUCH_AXES)[number];
 
 /** A specimen's settings of the retouch indices. */
 export interface RetouchSettings {
-  /** The length of section the original surface lines are fitted to, in mm; null: the default. */
-  fitLength: number | null;
   axis: RetouchAxisChoice;
   /** The longest axis the other way round: the two ends exchanged. */
   flip: boolean;
 }
 
-export const defaultRetouchSettings = (): RetouchSettings => ({ fitLength: null, axis: 'auto', flip: false });
+export const defaultRetouchSettings = (): RetouchSettings => ({ axis: 'auto', flip: false });
 
 /** A flake's own data; kept when the specimen is switched to a core, and shown again when it is switched back. */
 export interface FlakeData {
@@ -410,13 +408,12 @@ export interface FlakeData {
   otherFrame: SpecimenFrame | null;
   /** The settings of the retouch indices; absent while they are the default (a file always has them). */
   retouch?: RetouchSettings;
-  /** The settings of the bulb surface angle; absent while they are the default (a file always has them). */
+  /** What was set by hand of the bulb surface angle; absent while nothing is (a file always has it). */
   bsa?: BsaSettings;
 }
 
-/** A flake's bulb surface angle: the level of the bulb's outline over the ventral reference plane (mm), and its two ends set by hand (null: the outline's). */
+/** A flake's bulb surface angle: its two ends set by hand (null: the outline's). */
 export interface BsaSettings {
-  level: number;
   /** Original coordinates, on the ventral surface; once one is moved, both are kept. */
   ends: [Vec3, Vec3] | null;
 }
@@ -424,8 +421,11 @@ export interface BsaSettings {
 /** A flake's settings of the retouch indices. */
 export const retouchSettingsOf = (flake: Pick<FlakeData, 'retouch'>): RetouchSettings => flake.retouch ?? defaultRetouchSettings();
 
-/** The angles taken at a distance along the section: an edge's, and a flake's exterior platform angle (EPA) and bulb angle. Each has its own distances. */
-export const SAMPLING_KINDS = ['edge', 'epa', 'bulb'] as const;
+/**
+ * The angles taken at a distance along the section, by the distances they share: an edge's (`edge`; with it a flake's exterior platform
+ * angle, EPA, which is the angle of the edge between the platform and the dorsal face), and a flake's bulb angle.
+ */
+export const SAMPLING_KINDS = ['edge', 'bulb'] as const;
 export type SamplingKind = (typeof SAMPLING_KINDS)[number];
 
 /** A run of distances at a step, all in % of the specimen's size; they are worked out only for the export. */
@@ -442,24 +442,27 @@ export interface SamplingSet {
   sweep: SamplingSweep;
 }
 
-export type Sampling = Record<SamplingKind, SamplingSet>;
-
-export const DEFAULT_SWEEP: SamplingSweep = { on: false, start: 2, end: 30, step: 2 };
-
-/** Nothing is measured until a distance is given. */
-export const defaultSampling = (): Sampling => ({ edge: { values: [], sweep: { ...DEFAULT_SWEEP } }, epa: { values: [], sweep: { ...DEFAULT_SWEEP } }, bulb: { values: [], sweep: { ...DEFAULT_SWEEP } } });
-
-/**
- * What counts as the sharp part of an edge: the stations at most `threshold` degrees in one series of the edge angles, by its method and
- * distance (`distance_pct`, one of the edge angles' values added; null until chosen). The threshold is the user's: null until set.
- */
-export interface SharpEdgeRule {
-  method: 'three_points' | 'two_lines' | 'surface_average';
-  distance_pct: number | null;
-  threshold: number | null;
+/** The settings of the measurements, a folder's when the model is in one: the distances of the angles, and two of a flake's. */
+export interface Sampling extends Record<SamplingKind, SamplingSet> {
+  /** How much of the section the original surface lines of the retouch indices are fitted to (w), in % of S. */
+  retouch_fit_pct: number;
+  /** The level of the bulb's outline over the ventral reference plane (the bulb surface angle, BSA), in mm. */
+  bsa_level_mm: number;
 }
 
-export const DEFAULT_SHARP_EDGE: SharpEdgeRule = { method: 'three_points', distance_pct: null, threshold: null };
+export const DEFAULT_SWEEP: SamplingSweep = { on: false, start: 2, end: 30, step: 2 };
+/** How much of the section the original surface lines are fitted to, unless the user sets another: % of the specimen's size. */
+export const ORIGINAL_FIT_DEFAULT_PCT = 15;
+/** The level of the bulb's outline over the ventral reference plane, unless the user sets another (mm). */
+export const BSA_LEVEL_DEFAULT_MM = 0.1;
+
+/** No angle is measured until a distance is given. */
+export const defaultSampling = (): Sampling => ({
+  edge: { values: [], sweep: { ...DEFAULT_SWEEP } },
+  bulb: { values: [], sweep: { ...DEFAULT_SWEEP } },
+  retouch_fit_pct: ORIGINAL_FIT_DEFAULT_PCT,
+  bsa_level_mm: BSA_LEVEL_DEFAULT_MM,
+});
 
 /** A curve of semilandmarks: how many points, both its ends among them. */
 export interface GmCurveItem {
@@ -614,17 +617,13 @@ export interface ProjectState {
   /** In export order. */
   landmarks: Landmark[];
   semilandmarks: SemilandmarkSet[];
-  /** Sphere fitted to the cortex: cortex regions left out, and whether the sphere is drawn. */
-  nodule: { exclude: string[]; show: boolean };
   /** References for measuring symmetry (S1, S2, …); the bicone stands on one of them (`configuration.biconeRef`). */
   symmetry: SymmetryRef[];
   /** Manual corrections to the volumetric configuration (none by default). */
   configuration: ConfigCorrections;
   flake: FlakeData;
-  /** The distances the edge angles, EPA and the bulb angle are taken at. In a folder, the folder's own: every model of it is measured alike. */
+  /** The settings of the measurements. In a folder, the folder's own: every model of it is measured alike. */
   sampling: Sampling;
-  /** In a folder, the folder's own: every model of it is judged alike. */
-  sharpEdge: SharpEdgeRule;
   gm: GmConfig;
   /** Annotations imported from other programs' files, one record per import (oldest first). */
   imports: ImportRecord[];

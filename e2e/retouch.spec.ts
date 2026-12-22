@@ -1,15 +1,14 @@
 import type { Page } from '@playwright/test';
-import { heightAt, T4, t4Ply, toolPly, twoAnglePly, type Vec3 } from './fixtures/meshes';
+import { heightAt, T4, toolPly, type Vec3 } from './fixtures/meshes';
 import { setType } from './retouchSetup';
-import { addDistances, closeDraftToward, curveClick, expect, exportAvailable, exportFile, folderPaths, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, state, test, toScreen } from './helpers';
+import { addDistances, closeDraftToward, curveClick, expect, exportFile, loadMesh, nextFrames, openApp, openSection, parseCsv, state, test, toScreen } from './helpers';
 
 const ON = (r: number, deg: number, z: number): Vec3 => [r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180), z];
 const onTool = (r: number, deg: number): Vec3 => ON(r, deg, heightAt(r));
 /** Just inside the edge, seen from above: the point snaps onto it. */
-const rimPoint = (deg: number, height = T4.upper): Vec3 => ON(0.97 * T4.radius, deg, 0.03 * height);
+const rimPoint = (deg: number): Vec3 => ON(0.97 * T4.radius, deg, 0.03 * T4.upper);
 
 const angles = (page: Page, id: string) => page.evaluate((c) => window.lithicanalyst.retouchAngles(c), id);
-const sharp = (page: Page, id: string) => page.evaluate((c) => window.lithicanalyst.sharpEdge(c), id);
 const fromAbove = async (page: Page) => {
   await page.evaluate(() => window.lithicanalyst.view([0, 0, 1], [0, 1, 0]));
   await nextFrames(page);
@@ -30,7 +29,7 @@ async function drawLoop(page: Page, points: Vec3[], key: string, inward: Vec3): 
 }
 
 const around = (count: number) => Array.from({ length: count }, (_, k) => (360 * k) / count);
-const drawRim = (page: Page, height = T4.upper) => drawLoop(page, around(4).map((d) => rimPoint(d, height)), '2', [0, 0, height]);
+const drawRim = (page: Page) => drawLoop(page, around(4).map(rimPoint), '2', [0, 0, T4.upper]);
 
 test('retouch layers: the curves and regions, each layer\'s angles, retouch_angles.csv', async ({ page }) => {
   await openApp(page);
@@ -101,10 +100,9 @@ test('retouch layers: the curves and regions, each layer\'s angles, retouch_angl
   await page.locator('#sampling-edge-pick-10').click();
   await expect(lines).toHaveCount(1);
   await expect(page.locator('#edge-chart-legend .edge-chart-key')).toHaveText(['10 %']);
-  await expect(page.locator('#edge-mean-table tbody tr')).toHaveCount(1);
-  await expect(page.locator('#edge-mean-row-layer_face')).toHaveCount(0);
+  await expect(page.locator('#edge-method-layer_face')).toBeHidden();
   const key = await page.evaluate(() => window.lithicanalyst.edgeColors()?.key);
-  await page.locator('#edge-mean-three_points-40').click();
+  await page.locator('#sampling-edge-pick-40').click();
   await expect(lines).toHaveCount(1);
   await expect(lines).toHaveAttribute('data-series', '40');
   await expect.poll(() => page.evaluate(() => window.lithicanalyst.edgeColors()?.key)).not.toBe(key);
@@ -170,152 +168,4 @@ test('an open retouch curve that stops just short of the edge still cuts off its
   await expect.poll(async () => (await page.evaluate(() => window.lithicanalyst.regions()))?.results[0]?.area ?? null).not.toBeNull();
   const area = (await page.evaluate(() => window.lithicanalyst.regions()))!.results[0].area!;
   expect(area).toBeLessThan(600);
-});
-
-test('the sharp edge: a threshold, by hand, dragged or suggested; the stretches and edge_sharp.csv', async ({ page }) => {
-  await openApp(page, 'flake');
-  await loadMesh(page, twoAnglePly());
-  const edge = await drawRim(page, 3 * T4.upper);
-  await page.locator('#app-mode-measure').click();
-  await openSection(page, 'edge-angle');
-  await expect.poll(() => page.evaluate((id) => window.lithicanalyst.edgeAngles(id)?.stations.length ?? 0, edge)).toBeGreaterThan(150);
-
-  // three points, no distance and no threshold until they are set; of the distances those added
-  await addDistances(page, 'edge', [10, 20, 40]);
-  await expect(page.locator('#sharp-method')).toHaveValue('three_points');
-  await expect(page.locator('#sharp-distance')).toHaveValue('');
-  await expect(page.locator('#sharp-distance option:not([disabled])')).toHaveText(['10 %', '20 %', '40 %']);
-  await page.locator('#sharp-distance').selectOption('10');
-  await expect(page.locator('#sharp-threshold')).toHaveValue('');
-  await expect(page.locator('#edge-chart-threshold')).toHaveCount(0);
-  await expect(page.locator('#sharp-summary')).toBeHidden();
-  await expect(page.locator('#edge-color')).toBeHidden();
-  expect(await exportAvailable(page, 'edge-sharp')).toBe(false);
-
-  // suggested: between the two kinds of angle
-  await page.locator('#sharp-auto').click();
-  await expect.poll(async () => (await state(page)).sharpEdge.threshold).not.toBeNull();
-  const suggested = (await state(page)).sharpEdge.threshold!;
-  expect(suggested).toBeGreaterThan(28);
-  expect(suggested).toBeLessThan(62);
-  await expect(page.locator('#sharp-threshold')).toHaveValue(String(suggested));
-
-  // by hand: half the edge
-  await page.locator('#sharp-threshold').fill('45');
-  await page.keyboard.press('Enter');
-  await expect.poll(async () => (await state(page)).sharpEdge.threshold).toBe(45);
-  const result = (await sharp(page, edge))!;
-  expect(result.segments.length).toBe(1);
-  expect(Math.abs(result.length - Math.PI * T4.radius)).toBeLessThan(12);
-  await expect(page.locator('#sharp-count')).toContainText('1');
-  await expect(page.locator('#edge-chart-threshold')).toHaveCount(1);
-  await expect(page.locator('.edge-chart-band').first()).toBeAttached();
-
-  // the curve by what is sharp, or by its angles
-  await expect(page.locator('#edge-legend-sharp')).toHaveText('≤ 45.0°');
-  await expect(page.locator('#edge-legend-other')).toHaveText('> 45.0°');
-  await page.locator('#edge-color-angle').click();
-  await expect(page.locator('#edge-legend-min')).toBeVisible();
-  await page.locator('#edge-color-sharp').click();
-  await expect(page.locator('#edge-legend-sharp')).toBeVisible();
-
-  // the line can be dragged; undo goes back
-  await page.locator('#edge-chart').scrollIntoViewIfNeeded();
-  const plot = (await page.locator('#edge-chart').boundingBox())!;
-  const lineY = Number(await page.locator('#edge-chart-threshold').getAttribute('y1'));
-  const at = { x: plot.x + plot.width / 2, y: plot.y + (lineY / 170) * plot.height };
-  await page.mouse.move(at.x, at.y);
-  await page.mouse.down();
-  await page.mouse.move(at.x, at.y + 12, { steps: 4 });
-  await page.mouse.up();
-  await expect.poll(async () => (await state(page)).sharpEdge.threshold).toBeLessThan(45);
-  await page.locator('#btn-undo').click();
-  await expect.poll(async () => (await state(page)).sharpEdge.threshold).toBe(45);
-
-  // another series: the chart goes with it, and the line does not stand on the wrong one
-  await page.locator('#sharp-distance').selectOption('20');
-  await expect.poll(async () => (await state(page)).sharpEdge.distance_pct).toBe(20);
-  await expect(page.locator('#edge-chart .edge-chart-line')).toHaveAttribute('data-series', '20');
-  const ruleMethod = (await state(page)).sharpEdge.method;
-  await page.locator(`#edge-mean-${ruleMethod}-40`).click();
-  await expect(page.locator('#edge-chart-threshold')).toHaveCount(0);
-  await page.locator(`#edge-mean-${ruleMethod}-20`).click();
-  await expect(page.locator('#edge-chart-threshold')).toHaveCount(1);
-
-  // the export and the project file
-  const out = await exportFile(page, 'edge-sharp');
-  expect(out.name).toBe('two_edge_sharp.csv');
-  expect(out.text.trim().split('\n')[0]).toBe('specimen_id,curve_id,method,distance_pct,distance,threshold_deg,segment,start_position,end_position,length,working_edge');
-  const rows = parseCsv(out.text);
-  expect(rows).toHaveLength(1);
-  expect(rows[0]).toMatchObject({ curve_id: 'C1', method: 'three_points', distance_pct: '20', threshold_deg: '45', segment: '1' });
-  const file = await page.evaluate(() => window.lithicanalyst.projectJson());
-  expect(file.sharpEdge).toEqual({ method: 'three_points', distance_pct: 20, threshold: 45 });
-  expect(file.derived.sharpEdge?.curves[0].length).toBeCloseTo(Number(rows[0].length), 3);
-
-  // cleared: back to the angles' scale
-  await page.locator('#sharp-threshold').fill('');
-  await page.keyboard.press('Enter');
-  await expect.poll(async () => (await state(page)).sharpEdge.threshold).toBeNull();
-  await expect(page.locator('#edge-legend-min')).toBeVisible();
-});
-
-test('an edge of one angle: no threshold is suggested, and it says so', async ({ page }) => {
-  await openApp(page, 'flake');
-  await loadMesh(page, t4Ply());
-  const edge = await drawRim(page);
-  await page.locator('#app-mode-measure').click();
-  await openSection(page, 'edge-angle');
-  await expect.poll(() => page.evaluate((id) => window.lithicanalyst.edgeAngles(id)?.stations.length ?? 0, edge)).toBeGreaterThan(150);
-  await addDistances(page, 'edge', [10]);
-  await page.locator('#sharp-distance').selectOption('10');
-  await page.locator('#sharp-auto').click();
-  await expect(page.locator('.toast').last()).toContainText('two clear groups');
-  expect((await state(page)).sharpEdge.threshold).toBeNull();
-});
-
-test('a folder has one threshold: in its own file, for every model and the summary', async ({ page }) => {
-  await mockFolder(page, 'dig', { 'a.ply': twoAnglePly().buffer, 'b.ply': t4Ply().buffer });
-  await openApp(page, 'flake');
-  await openMockFolder(page);
-  const meshName = () => page.evaluate(() => window.lithicanalyst.state().mesh?.fileName ?? null);
-  const FILE = 'LithicAnalyst/sharp-edge.json';
-  await expect.poll(meshName).toBe('a.ply');
-  await drawRim(page, 3 * T4.upper);
-  await page.locator('#app-mode-measure').click();
-  await openSection(page, 'edge-angle');
-  await addDistances(page, 'edge', [10]);
-  await page.locator('#sharp-distance').selectOption('10');
-  await page.locator('#sharp-threshold').fill('45');
-  await page.keyboard.press('Enter');
-  await expect.poll(async () => JSON.parse((await folderText(page, FILE)) ?? '{}').threshold).toBe(45);
-
-  // the next model starts with it; a change there is the folder's
-  await page.locator('#workspace-next').click();
-  await expect.poll(meshName).toBe('b.ply');
-  expect((await state(page)).sharpEdge.threshold).toBe(45);
-  await page.locator('#app-mode-annotate').click();
-  await drawRim(page);
-  await page.locator('#app-mode-measure').click();
-  await page.locator('#sharp-threshold').fill('50');
-  await page.keyboard.press('Enter');
-  await expect.poll(async () => JSON.parse((await folderText(page, FILE)) ?? '{}').threshold).toBe(50);
-  await expect.poll(() => page.evaluate(() => window.lithicanalyst.exportEdgeAnglesCsvText().trim().split('\n').length)).toBeGreaterThan(100);
-
-  await page.locator('#workspace-prev').click();
-  await expect.poll(meshName).toBe('a.ply');
-  expect((await state(page)).sharpEdge.threshold).toBe(50);
-  await expect.poll(() => page.evaluate(() => window.lithicanalyst.exportEdgeAnglesCsvText().trim().split('\n').length)).toBeGreaterThan(100);
-
-  // the summary judges both by it
-  await page.locator('#btn-export').click();
-  await page.locator('#export-scope-folder').click();
-  await page.locator('.modal [data-choice="export"]').click();
-  const find = async (name: string) => (await folderPaths(page)).find((p) => new RegExp(`^LithicAnalyst/exports/[^/]+/${name}$`).test(p)) ?? null;
-  await expect.poll(() => find('manifest\\.json')).not.toBeNull();
-  const rows = parseCsv((await folderText(page, (await find('edge_sharp\\.csv'))!))!);
-  expect(new Set(rows.map((r) => r.threshold_deg))).toEqual(new Set(['50']));
-  expect(new Set(rows.map((r) => r.specimen_id))).toEqual(new Set(['a', 'b']));
-  const manifest = JSON.parse((await folderText(page, (await find('manifest\\.json'))!))!);
-  expect(manifest.parameters.sharpEdge).toMatchObject({ SHARP_MIN_RUN_MM: 3, rule: { method: 'three_points', distance_pct: 10, threshold: 50 } });
 });

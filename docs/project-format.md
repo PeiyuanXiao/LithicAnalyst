@@ -38,12 +38,10 @@ ignore needs a new `formatVersion` and a migration in `src/core/schema.ts`.
 | `annotations.semilandmarks` | array | curve semilandmark sets (`{ id, label, curveId, count, startLandmarkId, endLandmarkId }`), see below |
 | `annotations.sections` | array | display sections (`{ id, label, point, normal, across, keep, fill, inFigure }`); no measurements. `label` is `X{n}` when made and can be changed by the user (any text; figures write it) |
 | `symmetry` | array | the references for measuring symmetry (`{ id, label, note, source, upHint, swap, createdAt, modifiedAt }`), see "Symmetry"; files without it: none, or the `split` of a file of before stage 34 as S1 |
-| `nodule` | `{ exclude, show }` | cortex regions left out of the sphere fit (ids), and whether the sphere is drawn |
 | `configuration` | `{ roles, joins, surfaceType, axis, polarity, model, biconeRef, bicone }` | the model of the volumetric configuration and its manual corrections, see below; files without it: the box, no corrections |
-| `flake` | `{ axis, otherFrame, retouch }` | a flake's own data, see "Flakes" and "Retouch indices"; files without it: none |
+| `flake` | `{ axis, otherFrame, retouch, bsa }` | a flake's own data, see "Flakes" and "Retouch indices"; files without it: none |
 | `gm` | object | which points a specimen has for geometric morphometrics, see "Geometric morphometrics"; files without it: the default |
-| `sampling` | `{ edge, epa, bulb }` | the distances the edge angles, a flake's exterior platform angle and its bulb angle are taken at, as percentages of the specimen's size, see "Sampling distances"; files without it: none |
-| `sharpEdge` | `{ method, distance_pct, threshold }` | what counts as a sharp edge, see "Sharp edge"; files without it: three points, no distance, no threshold |
+| `sampling` | `{ edge, bulb, retouch_fit_pct, bsa_level_mm }` | the settings of the measurements, a folder's own when the model is in one: the distances the edge angles (with a flake's exterior platform angle) and its bulb angle are taken at, the fitted length of the retouch indices and the level of the bulb's outline, see "Settings of the measurements"; files without it: no distances, the other two at their defaults |
 | `workingEdges` | array | stretches of a flake's `edge` curves, measured on their own, see "Working edges"; files without it: none |
 | `imports` | array | one record per import of annotations from another program's file, oldest first, see "Imports"; files without it: none |
 | `derived` | object | latest computed results, see below |
@@ -128,10 +126,10 @@ unless the user reversed them all before confirming. Undoing the import removes 
 * `defaultFrameApplied`: `true` once the folder's default frame (`LithicAnalyst/default-frame.json`, see "Folders") was given to this
   specimen; left out otherwise. It is never given again, also after the frame was cleared or changed.
 * `type`: `core`, `flake` or `generic`; files without it are read as `core`. It decides which tools, panels
-  and exports the specimen has, nothing else: the other types' data stay in the file. Edge angles are every type's; working edges, the sharp edge and retouch layers a flake's alone: `workingEdges` and `sharpEdge` are kept as they are on any type and read again when the type has them. On a core and a generic specimen `derived.retouchAngles` and `derived.sharpEdge` are empty, `retouch_angles.csv` and `edge_sharp.csv` have no rows for it, and `derived.workingEdges` has the whole of each curve measured (no label). The symmetry references are every type's. On a `generic` specimen curve and region types
+  and exports the specimen has, nothing else: the other types' data stay in the file. Edge angles are every type's; working edges and retouch layers a flake's alone: `workingEdges` is kept as it is on any type and read again when the type has them. On a core and a generic specimen `derived.retouchAngles` is empty, `retouch_angles.csv` has no rows for it, and `derived.workingEdges` has the whole of each curve measured (no label). The symmetry references are every type's. On a `generic` specimen curve and region types
   are the annotator's own text (a preset code from another type stays as it is); a new region's type is `region` until changed, its `scarId` is
   null and it makes no scar, whatever its text says; all regions lie in one layer, cut by all the curves (a region typed `platform` is that word, not
-  an upper region, and has `parent: null`), and those with `auto: true` are left aside as on a core. `derived.configuration`, `derived.flake`, `derived.nodule` and `derived.retouchAngles` are empty. Arrows keep
+  an upper region, and has `parent: null`), and those with `auto: true` are left aside as on a core. `derived.configuration`, `derived.flake` and `derived.retouchAngles` are empty. Arrows keep
   their `attributes` in the file; `scar_vectors.csv` leaves those columns empty.
 
 ## Derived results
@@ -139,7 +137,13 @@ unless the user reversed them all before confirming. Undoing the import removes 
 `derived` holds the latest results computed from the mesh and the annotations, so that R or
 Python can read them without recomputing. They are recomputed whenever their inputs change; when
 a file is opened, the app ignores the stored values and computes them again. Later versions add
-fitted planes, fitted spheres, volumes ….
+fitted planes, volumes ….
+
+**`unfinished`** (`true`; absent otherwise): the file was written while some of these results were still being computed, or none
+were (scar vectors imported into a model that was not opened). The others in it may be missing or those of the annotations as they
+were before: **do not use them**, nor does the app. A file is never held back for them; the app writes it again, without the mark,
+once they are out, and when such a file of a folder is opened again. A summary export measures such a model anew (below). Curvature
+and the compare mode are not stored, so they do not count.
 
 ```json
 {
@@ -163,7 +167,7 @@ fitted planes, fitted spheres, volumes ….
   the principal axes); it is not read (`derived` is not read back, and a folder export measures
   such a model again). `surfaceArea` is in unit², `volume` in unit³ and
   only computed when the mesh is closed (otherwise null; holes are not filled). `sizeS` is S, the
-  specimen's size (see "Sampling distances"): the cube root of `volume`, in the unit, null with it. Files saved earlier
+  specimen's size (see "Settings of the measurements"): the cube root of `volume`, in the unit, null with it. Files saved earlier
   also have `surfaceToVolumeRatio` and `wadellSphericity` here; `derived` is not read back, so they
   are simply gone when the file is saved again.
 * `vertices`: the principal axes of all mesh vertices (`{ mean, axes, variances }`, original
@@ -176,9 +180,6 @@ fitted planes, fitted spheres, volumes ….
   `regionTotals`: `{ scar, cortex, joint, damage, retouch, flaking_surface, platform, ventral, dorsal, cortexRatio }` — areas
   by type (in each layer, each piece counted once, for the first region in it; the layers overlap, so the sum means nothing; the annotator's
   own types have no total) and cortex area / total surface area.
-* `nodule`: the sphere fitted to the chosen cortex regions: `{ center, radius, rms, count, regions }`
-  (least squares on their vertices — algebraic fit, then Gauss–Newton on the distances; at most
-  about 200 000 vertices, evenly picked), or null.
 * `symmetry`: `{ parameters, refs }`, each symmetry reference's plane, its three symmetries, sides and mirror deviation, see "Symmetry"
   (null: no references; a reference not yet computed in full is left out).
 * `relations`: checks of the relations and sequences, by scar and sequence id:
@@ -211,7 +212,6 @@ fitted planes, fitted spheres, volumes ….
 * `retouchAngles`: the retouch layers along a flake's `edge` curves measured, see "Retouch layers" (null: none).
 * `retouchIndices`: a flake's retouch indices, see "Retouch indices" (absent for a core, or before they are computed).
 * `measuredLines` (absent when there are none): the edges not measured along all of their curve, see "The line measured" under "Edge angles": `{ parameters: { EDGE_RIM_REACH_MM, EDGE_RIM_MIN_MM }, curves: [{ curveId, start, end }] }`.
-* `sharpEdge`: the sharp stretches of the same curves, see "Sharp edge" (null without a threshold, or without edge angles).
 * `gm`: a specimen's points for geometric morphometrics, see "Geometric morphometrics" (null before they are computed, and for a core or a general specimen whose lists are empty).
 
 ## Volumetric configuration
@@ -383,8 +383,8 @@ lower volumes by its junction curve (which the bicone stands on).
    Swapping A and B changes none of the three, only exchanges the sides' values.
 6. Mirror deviation, as a supplement (coordinate units, not scaled by size): the distance of the mirror image of a point of the surface
    from the surface (the same as the point's distance from the mirrored surface). Over `SYM_DEVIATION_SAMPLES` points of the surface,
-   laid once a model by systematic sampling along the running sum of the triangles' areas, each point's place within its triangle from
-   the R2 low-discrepancy sequence (the same each time), each the same weight: `deviationMean`, `deviationRms` and `deviationP95` (the
+   laid once a model by systematic sampling along the running sum of the triangles' areas, in the order of their vertices' numbers (not
+   of the triangles in the file or in memory), each point's place within its triangle from the R2 low-discrepancy sequence (the same each time), each the same weight: `deviationMean`, `deviationRms` and `deviationP95` (the
    `DEVIATION_QUANTILE` quantile). The deviation at every vertex (for the shading by it) is not stored.
 7. A plane that leaves one side empty (less than `EMPTY_SIDE_SHARE` of the surface) has no sides and none of the three symmetries
    (`no_cut`); its mirror deviation is still computed.
@@ -414,8 +414,8 @@ the type deletes nothing: the other type's data stay in the file and come back w
   "axis": { "id": "…", "start": [0, 0, 0], "end": [0, 40, 0], "startNormal": [0, 0, -1], "endNormal": [0, 0, -1],
             "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], "failure": null, "createdAt": "…", "modifiedAt": "…" },
   "otherFrame": null,
-  "retouch": { "fitLength": null, "axis": "auto", "flip": false },
-  "bsa": { "level": 0.1, "ends": null }
+  "retouch": { "axis": "auto", "flip": false },
+  "bsa": { "ends": null }
 }
 ```
 
@@ -452,19 +452,19 @@ the type deletes nothing: the other type's data stay in the file and come back w
   hand. Lower regions on the back (cortex, scars, joints) have it as their `parent_region`.
 * A region with `auto: true` follows those annotations, and its `seed` says nothing. Given another type by hand it becomes an ordinary region
   at that place; a region the user has typed in that piece stands instead. These regions are the flake's: a core neither shows nor exports them.
-* `bsa`: the settings of the bulb surface angle. `level` (mm, −1 to 1 in steps of 0.01; default `BSA_LEVEL_DEFAULT_MM` 0.1): the level
-  above the ventral reference plane at which the bulb's outline is taken. `ends` (null: the outline's own): the two ends of the angle set by
-  hand on the bulb page, original coordinates on the ventral surface, left (−X) first; once one is moved both are kept, and they stand
-  whatever the level or the outline does. Absent (files from before, or a flake left at the defaults): `{ "level": 0.1, "ends": null }`.
-  Saving writes it always.
+* `bsa`: what was set by hand of the bulb surface angle. `ends` (null: the outline's own): the two ends of the angle set by hand on the
+  bulb page, original coordinates on the ventral surface, left (−X) first; once one is moved both are kept, and they stand whatever the
+  level or the outline does. Absent: `{ "ends": null }`. Saving writes it always. The level of the bulb's outline is no specimen's: it is
+  `sampling.bsa_level_mm` (see "Settings of the measurements").
 
 **Derived** (`derived.flake`): `parameters`, `frameSource`, `measures`, `geometry` (points of the measures, for the
-profile panel and external readers, original coordinates: `P`, `E`, `platformLine`, `ipaFrom`, `ipaTo`, `ipaLine`), `angles`, `ipaBand` and `bsaReference`.
+profile panel and external readers, original coordinates: `P`, `E`, `platformLine`, `ipaFrom`, `ipaTo`, `ipaLine`), `angles`, `ipaBand`,
+`bsaReference` and `bsaLevel`.
 
 * `geometry.ipaFrom`, `ipaTo`: where S's ventral side reaches the band's two ends (technological Y `from`, `to`); `ipaLine`: where the band's
   plane meets the plane of S, from Y `from` to `to`; null while IPA is empty. Files from before 32a have `ventral` and `ventralLine` (the
   old IPA's line) in their place; they are not read.
-* `angles` (null before the measures are computed): `epa`, the exterior platform angle, and `bulb`, the bulb angle, at the distances of `sampling` (a
+* `angles` (null before the measures are computed): `epa`, the exterior platform angle, at the distances of `sampling.edge`, and `bulb`, the bulb angle, at those of `sampling.bulb` (a
   sweep's are not stored). Each `{ pcts, distances, three_points, two_lines, corner, at, chords, reasons }`: `pcts` in % of S, `distances` the same
   in the unit (null without S), the angles in degrees, `corner` the point they are taken from (E; S₀ for the bulb angle), `at` the point Q_d (Q_v) and `chords` the
   ends of the two lines' chord there (original coordinates; null where there is none), all in the order of `pcts`; `reasons` the code of why a method is empty there.
@@ -473,6 +473,8 @@ profile panel and external readers, original coordinates: `P`, `E`, `platformLin
   how many triangles the trim left out. It is not in the CSV.
 * `bsaReference` (null without a ventral region near P, or without a stated unit): `{ radius, noise }` — how far round P the BSA's reference plane was fitted, and the
   surface's robust deviation from it there (σ̂ as last taken; coordinate units). It is not in the CSV.
+* `bsaLevel`: the level (mm) of the bulb's outline these results were taken at: `bsa` and `ipa` go by it, and whether there is a bulb at all
+  (so whether `vi_…` has a value). A summary export measures a flake again when it is not the folder's level now, or is not there.
 
 Lengths are in the coordinate unit. Millimetre parameters are converted by `specimen.unit`; without a stated unit
 what needs them is not measured.
@@ -494,9 +496,9 @@ what needs them is not measured.
 | `vi_0_5mm`, `vi_1_0mm`, `vi_1_5mm` | vertical interval (Nagai 2026): the range of the ventral surface's heights over the reference plane in a strip 0.5, 1.0, 1.5 mm wide from P to the bulb's top |
 | `pop_mesh_edge` | the mean length of the mesh's edges with both ends within `POP_MESH_RADIUS_MM` of P (how fine the mesh is where the bulb is measured) |
 
-| `angles` | definition (at each distance d of its own in `sampling`, see "Sampling distances") |
+| `angles` | definition (at each distance d: of `sampling.edge` for `epa`, of `sampling.bulb` for `bulb`, see "Settings of the measurements") |
 |---|---|
-| `epa`, `three_points` | the exterior platform angle (EPA): between E→P along the platform line and E→Q_d |
+| `epa`, `three_points` | the exterior platform angle (EPA), the angle of the edge between the platform and the dorsal face: between E→P along the platform line and E→Q_d |
 | `epa`, `two_lines` | EPA: between E→P along the platform line and the tangent at Q_d, away from E |
 | `bulb`, `three_points` | bulb angle (Li et al. 2022): at the platform stretch's near end, between the platform line (P→E) and the line to Q_v |
 | `bulb`, `two_lines` | bulb angle: between the platform line (P→E) and the tangent at Q_v, away from the platform |
@@ -517,7 +519,7 @@ what needs them is not measured.
 * A line takes `MIN_FIT_POINTS` (2) points before resampling: a platform stretch always gives one. Fewer than two ends: the two widths are empty.
 * **IPA's band** (from 32a): the triangles of the ventral region whose centroid has technological Y from `from` to `to` = `IPA_BAND_END` (0.75)
   × `tech_length`. `from` is the largest technological Y of the main bulb's vertices when it is a bulb (found, above the noise, closed at the
-  sides; the bulb as the BSA takes it, at the specimen's level, so changing the level moves it); otherwise
+  sides; the bulb as the BSA takes it, at the level of `sampling.bsa_level_mm`, so changing the level moves it); otherwise
   `IPA_BAND_FALLBACK_START` (0.25) × `tech_length`. Left out: the triangles with a vertex in the main bulb (only when it is a bulb), and
   those of the lower layer's `retouch` and `damage` regions (other types, custom ones included, stay in). IPA needs the platform line and
   the ventral region, not a BSA. **Its plane**: those triangles' least-squares plane, each by its area (as the BSA's plane), its normal away
@@ -536,7 +538,7 @@ what needs them is not measured.
   it (outward positive), their median m and σ̂ = 1.4826 × the median of |r − m| (both weighted by the triangles' areas); left out those
   with r − m > `BSA_REF_TRIM_UP` (2) × σ̂ (the bulb) or |r − m| > 3 × σ̂; the rest fitted again; stopping when the rest stays the same. The
   last σ̂ is the surface's noise there (`bsaReference.noise`). `BSA_REF_TRIM` (3) is that 3. **Height**: the distance above that plane, outward positive.
-* **The main bulb**: the ventral vertices at or above the level (`bsa.level`) joined along the triangles' edges into parts; the part that
+* **The main bulb**: the ventral vertices at or above the level (`sampling.bsa_level_mm`) joined along the triangles' edges into parts; the part that
   comes nearest P, within `BSA_NEAR_POP_MM` (2) (of two as near, the larger). **Its outline**: where the triangles round it cross the level.
   **Its ends**: seen from P laid onto the plane, the outline's points farthest round from the technological +Y (laid onto the plane) each way;
   both must lie on their own side of +Y. **Its top**: its highest vertex.
@@ -559,34 +561,41 @@ what needs them is not measured.
   `BSA_REF_ITERATIONS` 3, `BSA_REF_TRIM_UP` 2, `BSA_REF_TRIM` 3, `BSA_MIN_PROMINENCE` 3, `BSA_OPEN_REACH_MM` 2, `VI_WIDTHS_MM` [0.5, 1, 1.5],
   `VI_SAMPLE_MM` 0.02, `POP_MESH_RADIUS_MM` 2.
 
-## Sampling distances
+## Settings of the measurements
 
 ```json
 "sampling": {
   "edge": { "values": [5, 10], "sweep": { "on": true, "start": 2, "end": 30, "step": 2 } },
-  "epa": { "values": [10], "sweep": { "on": false, "start": 2, "end": 30, "step": 2 } },
-  "bulb": { "values": [], "sweep": { "on": false, "start": 2, "end": 30, "step": 2 } }
+  "bulb": { "values": [], "sweep": { "on": false, "start": 2, "end": 30, "step": 2 } },
+  "retouch_fit_pct": 15,
+  "bsa_level_mm": 0.1
 }
 ```
 
-How far from the edge (or the platform's edge) an angle is taken: **d = k × S**, along the section. **S** is the specimen's size, the cube root of its volume, in
-the coordinate unit; k is a percentage the user gives. So one shape at two sizes has the same angles at the same k. `edge`: the edge angles; `epa`:
-a flake's exterior platform angle; `bulb`: its bulb angle. Each has its own.
+What a measurement is taken with and no annotation shows: how far from the edge an angle is taken (`edge`, `bulb`), how much of the section the original surface of the retouch indices is fitted to (`retouch_fit_pct`), and
+the level of the bulb's outline (`bsa_level_mm`). **In a folder they are the folder's**: `LithicAnalyst/sampling.json` holds them, and they stand in for those of each project, so every model is measured alike; no specimen has its own.
 
-* `values`: the percentages k added one by one, smallest first, each over 0 and at most 100, to two decimals; at most `SAMPLING_MAX_VALUES` (4). With none, nothing is measured.
-* `sweep`: while `on`, the percentages from `start` to `end` (included when a step falls on it) every `step`; over `SWEEP_MAX_VALUES` (50) of them, or an end before the start, none. They are worked out only for an export
-  (`edge_angle_sweep.csv`, `flake_angle_sweep.csv`), and the project file has the settings alone, not the results.
-* Without S (the mesh is not closed) the angles are empty; without a stated unit nothing is measured, since the other lengths of these measurements (the stations' spacing, the smoothing, the chords, the slab) stay in mm.
-* In a folder they are the folder's: `LithicAnalyst/sampling.json` holds them, and they stand in for those of each project, so every model is measured alike.
-* A file from before them has none, and its stored edge angles, taken at distances in mm, are not read.
-* The manifest has them (`parameters.sampling`: `settings`, and the constants `SAMPLING_MAX_VALUES` 4, `SWEEP_MAX_VALUES` 50, `COARSE_DISTANCE_EDGES` 3: shorter than that many mean edge lengths, the interface warns that the mesh is too coarse; the angle is measured all the same), and each specimen's S (`size_s`).
+**S** is the specimen's size, the cube root of its volume, in the coordinate unit. Lengths that go by it are a percentage of it, so that one shape at two sizes has the same angles and the same reduction at the same percentage.
+Without S (the mesh is not closed) what goes by it is empty; without a stated unit nothing is measured, since the other lengths of these measurements (the stations' spacing, the smoothing, the chords, the slab) are in mm.
+
+* `edge`, `bulb`: the distances of the angles: **d = k × S**, along the section from the edge (or the platform's edge). `edge`: the edge angles and a flake's exterior platform angle (EPA), which is the angle of the edge between the platform and the dorsal face; `bulb`: its bulb angle.
+  * `values`: the percentages k added one by one, smallest first, each over 0 and at most 100, to two decimals; at most `SAMPLING_MAX_VALUES` (4). With none, no angle is measured.
+  * `sweep`: while `on`, the percentages from `start` to `end` (included when a step falls on it) every `step`; over `SWEEP_MAX_VALUES` (50) of them, or an end before the start, none. They are worked out only for an export
+    (rows of `edge_angles.csv` and `flake_angles.csv`), and the project file has the settings alone, not the results.
+* `retouch_fit_pct`: the length w the original surface lines are fitted to, in % of S (see "Retouch indices"); over 0 and at most 100, to two decimals; default `ORIGINAL_FIT_DEFAULT_PCT` (15).
+* `bsa_level_mm`: the level (mm, −1 to 1 in steps of 0.01; default `BSA_LEVEL_DEFAULT_MM` 0.1) above the ventral reference plane at which the bulb's outline is taken (see "Flakes").
+
+A key that is missing or not understood takes its default. The stored results say which settings they were taken with (`pcts` of `derived.edgeAngles` and `derived.flake.angles`, `fitPct` of `derived.retouchIndices`, `bsaLevel` of `derived.flake`). A summary export
+measures on the model what was stored with other settings than the folder's now, or does not say which, before writing it; and all of it when the results are marked `unfinished` (see "Derived results").
+
+The manifest has them (`parameters.sampling`: `settings`, and the constants `SAMPLING_MAX_VALUES` 4, `SWEEP_MAX_VALUES` 50, `COARSE_DISTANCE_EDGES` 3: a distance, or w, shorter than that many mean edge lengths has the interface warn that the mesh is too coarse; it is measured all the same), and each specimen's S (`size_s`).
 
 ## Edge angles
 
-Three points and two lines after Schunk et al. 2023 (3D-EdgeAngle); the surface average after Valletta et al. 2020 (Artifact3-D). On a flake, a core or a generic specimen. Measured on curves of any type with `edgeAngle: true` (the box before the curve in the measure mode); without that key, on `core_edge` curves of a core or a flake and `edge` curves of a flake. A generic specimen's curves are measured only with it. Working edges, the sharp edge, the retouch layers and the retouch indices are only for a flake's `edge` curves among them; any other curve has its angles alone.
-Lengths are in the coordinate unit; without a stated unit nothing is measured. The distances d are those of `sampling.edge` (see "Sampling distances").
+Three points and two lines after Schunk et al. 2023 (3D-EdgeAngle); the surface average after Valletta et al. 2020 (Artifact3-D). On a flake, a core or a generic specimen. Measured on curves of any type with `edgeAngle: true` (the box before the curve in the measure mode); without that key, on `core_edge` curves of a core or a flake and `edge` curves of a flake. A generic specimen's curves are measured only with it. Working edges, the retouch layers and the retouch indices are only for a flake's `edge` curves among them; any other curve has its angles alone.
+Lengths are in the coordinate unit; without a stated unit nothing is measured. The distances d are those of `sampling.edge` (see "Settings of the measurements").
 
-* **The line measured**: the curve, but for a flake's `edge` with a closed `platform_outline`: a run of its points within `EDGE_RIM_REACH_MM` (1 mm) of the outline and at least `EDGE_RIM_MIN_MM` (2 mm) long lies along the platform and is no part of the edge. What is measured is the longest stretch off such runs, an open line, each end going on to where it comes nearest the outline; an edge merely reaching the outline keeps all its points. The stations, edge angles, sharp stretches, working edges and retouch indices all go by this line, positions along it. The curve in the file keeps its points and `closed`, and goes on cutting the regions.
+* **The line measured**: the curve, but for a flake's `edge` with a closed `platform_outline`: a run of its points within `EDGE_RIM_REACH_MM` (1 mm) of the outline and at least `EDGE_RIM_MIN_MM` (2 mm) long lies along the platform and is no part of the edge. What is measured is the longest stretch off such runs, an open line, each end going on to where it comes nearest the outline; an edge merely reaching the outline keeps all its points. The stations, edge angles, working edges and retouch indices all go by this line, positions along it. The curve in the file keeps its points and `closed`, and goes on cutting the regions.
 * **Reference curve**: the curve resampled every 1 mm, then a moving average `SMOOTH_WINDOW_MM` long (a closed curve goes round; an open
   one takes fewer points near its ends, which stay). It only sets the sections' direction.
 * **Stations**: every `EDGE_ANGLE_STEP_MM` along it from its start; once round a closed curve (⌈length / step⌉), to the end of an open one (⌊length / step⌋ + 1).
@@ -595,7 +604,7 @@ Lengths are in the coordinate unit; without a stated unit nothing is measured. T
 * `three_points`: the angle Q1 A Q2. `two_lines`: the angle between the chords `TWO_LINES_LENGTH_MM` long centred on Q1 and Q2, pointing away from A.
 * Those two are empty (null) where the line ends before d, or, on a closed line, where the two ways would meet.
 * `surface_average`: with t the section's normal, the triangles whose centre c has |(c − A) · t| ≤ half the slab and lies within d of the line through A along t. The slab is `SURFACE_SLAB_MM` (1 mm) thick, or `SLAB_MIN_EDGES` (2) × the mesh's mean edge length where that is more, so that a coarse mesh has triangles in it. m: the sum of their area-weighted normals. A triangle is on one side or the other by the sign of n · (t × m); N₁, N₂: each side's sum of area-weighted normals. The angle is 180° − ∠(N₁, N₂). Empty when a side has no triangle (a flat surface; or a mesh whose triangles are about as large as d). A rounded edge opens the angle, the more the nearer d is to its radius, as it does for three points.
-* Over a stretch of the edge each method's value is the mean of its stations' angles ("Mean edge angles" under "Working edges"). For the surface average this differs from Artifact3-D, which measures a stretch once, from all its triangles.
+* The angles are each station's own: no mean over a stretch is worked out (a curve often has stretches with very different angles, and their mean is none of them). It is taken from `edge_angles.csv`, over the stations wanted (the example in "CSV export"). For the surface average such a mean differs from Artifact3-D's value, which measures a stretch once, from all its triangles.
 
 Valletta, F., Smilansky, U., Goring-Morris, A. N., & Grosman, L. (2020). On measuring the mean edge angle of lithic tools based on 3-D models – a case study from the southern Levantine Epipalaeolithic. *Archaeological and Anthropological Sciences*, 12, 49. <https://doi.org/10.1007/s12520-019-00954-w>
 
@@ -614,7 +623,7 @@ For each layer: Pk its outer end, s the length from A along the section, Q the p
 
 * `three_points`: the angle Pk A Q. `two_lines`: the angle between the chords `TWO_LINES_LENGTH_MM` long centred on Pk and Q, pointing away from A.
 * `layer_face`: the angle between this layer's own chord (its inner end to Pk) and the chord A to Q.
-* Null where the other side ends before s, or, on a closed line, where the two ways would meet. A station without a layer has no stretch for it.
+* Null where the other side ends before s, or, on a closed line, where the two ways would meet. A layer that has no end goes all the way round: s is then the length of the whole line, on both sides. A station without a layer has no stretch for it.
 
 **Derived** (`derived.retouchAngles`): `curves`: `{ curveId, stations }`, each station `{ position, point, stretches }`, each stretch `{ region, layer, distance, three_points, two_lines, layer_face }`
 (`region`: the id of the region where the layer begins; `distance`: s).
@@ -624,12 +633,12 @@ For each layer: Pk its outer end, s the length from A along the section, Q the p
 Worked out from the retouch regions and the edge, with no further annotation; flakes only.
 
 ```json
-"flake": { "retouch": { "fitLength": null, "axis": "auto", "flip": false } }
+"flake": { "retouch": { "axis": "auto", "flip": false } }
 ```
 
-`fitLength`: w below, in mm (1 to 20, in steps of 0.5, out of range the nearest; null: the default, 5). `axis`: the frame of the plan, `auto` (the technological frame when there is one, else the longest axis), `technological` or `longest`. `flip`: the longest axis the other way round, the two ends exchanged. Files without it: these defaults.
+`axis`: the frame of the plan, `auto` (the technological frame when there is one, else the longest axis), `technological` or `longest`. `flip`: the longest axis the other way round, the two ends exchanged. Files without it: these defaults. The fitted length w below is no specimen's: it is `sampling.retouch_fit_pct` (see "Settings of the measurements"), w = that percentage of the specimen's size S.
 
-Lengths are in the coordinate unit, millimetre parameters converted by `specimen.unit`. Without a stated unit there are no stations, and what needs them is empty.
+Lengths are in the coordinate unit, millimetre parameters converted by `specimen.unit`. Without a stated unit there are no stations, and what needs them is empty. On a mesh that is not closed there is no S, so no w: the original edge angle, the recession, the missing area and what is worked out from them (`removed_volume`, `erp`, `erp_filled_share`) are empty (`mesh_open`); the rest does not go by w and has its values.
 
 **At a station.** The curves are those of type `edge` with edge angles, the stations theirs (one every 1 mm). A station is retouched when a layer lies on either side of it. A weight goes with each: the spacing; the two ends of an open curve half of it, so that 30 mm have 31 stations and weigh 30.
 
@@ -638,9 +647,9 @@ Lengths are in the coordinate unit, millimetre parameters converted by `specimen
 
 **The original surface** (after Morales et al. 2015). On each side a line is fitted to the section from arc length D on, up to w further, stopping earlier where the side leaves its part, where other retouch begins (stretches of less than 2 mean edge lengths do not count) or at the end of the section. Then again, the stretch ending at the side's ridge as well: of the points of the side within its part, the one furthest from the other side's first line; peaks of that distance within a mean edge length of the highest are as high, and the last along the section is taken. A stretch shorter than `ORIGINAL_FIT_MIN_SHARE` × w gives no line (`no_original_surface`; so does a ridge before R). Lines: resampled to `FIT_RESAMPLE_COUNT` points, total least squares.
 
-The two lines meet at A0. Each runs from F (R, or A without retouch) toward the edge; where they meet must lie at least −`MEET_TOLERANCE_EDGES` mean edge lengths along both, and they must be `MIN_MEET_DEG` apart or more, else `lines_do_not_meet`. The missing area: the polygon A0, F₁, along the section to A, along the section to F₂, by the shoelace formula in the section's plane. `original_angle_deg`: between the two lines. `recession`: from A to A0. No upper limit: nearly parallel lines give large values, as they are.
+The two lines meet at A0. Each runs from F (R, or A without retouch) toward the edge; where they meet must lie at least −`MEET_TOLERANCE_EDGES` mean edge lengths along both, and they must be `MIN_MEET_DEG` apart or more, else `lines_do_not_meet`. The missing area: the polygon A0, F₁, along the section to A, along the section to F₂, by the shoelace formula in the section's plane. `original_angle_deg`: between the two lines. `recession`: from A to A0. With A0 farther than `RECESSION_MAX_SIZES` (1) × S from A the two faces are nearly parallel there and say nothing of the original edge: the station has no missing area of its own, nor an original edge angle or a recession (`edge_too_far`).
 
-**The reduction** (Eren et al. 2005). A retouched station without a missing area takes one (`filled`) from the retouched stations on either side along the curve, by position (a closed curve goes round); from one side, that one; none on the curve, 0. `erp_filled_share`: filled stations / retouched stations. `removed_volume`: Σ weight × missing area. `erp`: `removed_volume` / (`removed_volume` + the model's volume).
+**The reduction** (Eren et al. 2005). A retouched station without a missing area takes one (`filled`) from the retouched stations on either side along the curve, by position (a closed curve goes round); from one side, that one. With none on the curve there is nothing to fill in from: `removed_area` and `filled` stay empty (null), never 0; the station still counts as one filled in. `erp_filled_share`: filled stations / retouched stations. `removed_volume`: Σ weight × missing area. `erp`: `removed_volume` / (`removed_volume` + the model's volume).
 
 **GIUR** (Kuhn 1990). The stations with retouch on one side only, dorsal or ventral (both sides: `bifacial`). The reference line: fitted to the ventral side, from R (A when it has no retouch) to where it leaves the ventral face; no such stretch: `no_original_surface`. t (`retouch_height`): the thickness where the retouch ends, from R on the dorsal side to that line; with the retouch on the ventral side, from the first point of the dorsal side straight above R. T (`thickness`): the largest distance to the line of the dorsal side, from A to where it leaves the dorsal face. `giur`: the mean of t/T over those stations, of both faces; `giur_stations`: how many.
 
@@ -656,9 +665,9 @@ The two lines meet at A0. Each runs from F (R, or A without retouch) toward the 
 
 **Not retouched.** A flake without any retouch region has 0 for all of these but the curvature, whatever else is missing, and sixteen rows of 0.
 
-**Empty values.** The reasons are for the screen: neither in the file nor in the tables. In order: the reduction: `no_unit`, `no_retouch_on_edge`, `no_faces` (no retouched station is told), `too_many_gaps` (`erp_filled_share` above `ERP_MAX_FILLED_SHARE`), and for `erp` alone `mesh_open`. GIUR: `no_unit`, `no_retouch_on_edge`, `no_faces`, `no_unifacial_station`. Invasiveness: `no_faces`, `no_axis` (`technological` chosen, no technological frame), `frame_failed`. The perimeter: `no_unit`, `no_edge`; the two faces also `no_faces`. The curvature: `no_unit`, `no_retouch_on_edge`, `whole_edge`, `no_axis`, `frame_failed`.
+**Empty values.** The reasons are for the screen: neither in the file nor in the tables. In order: the reduction: `no_unit`, `no_retouch_on_edge`, `mesh_open`, `no_faces` (no retouched station is told), and with `erp_filled_share` above `ERP_MAX_FILLED_SHARE` `edge_too_far` when at least half of the stations filled in are so, else `too_many_gaps`. GIUR: `no_unit`, `no_retouch_on_edge`, `no_faces`, `no_unifacial_station`. Invasiveness: `no_faces`, `no_axis` (`technological` chosen, no technological frame), `frame_failed`. The perimeter: `no_unit`, `no_edge`; the two faces also `no_faces`. The curvature: `no_unit`, `no_retouch_on_edge`, `whole_edge`, `no_axis`, `frame_failed`.
 
-**Derived** (`derived.retouchIndices`): `parameters` (`FIT_RESAMPLE_COUNT` 200, `ORIGINAL_FIT_MM` 5, `ORIGINAL_FIT_MIN_SHARE` 0.5, `MIN_MEET_DEG` 1, `MEET_TOLERANCE_EDGES` 1, `FIT_LENGTH_RANGE_MM` [1, 20], `ERP_MAX_FILLED_SHARE` 0.25, `OUTLINE_BINS` 200, `INVASIVE_BOUNDARY` 0.5, `RETOUCH_MERGE_GAP_MM` 2, `SLIVER_EDGES` 2: a stretch of section shorter than so many mean edge lengths is no piece of a face, and no layer of `retouch_angles.csv`, see "Retouch layers"); `fitLength` (mm) and `axis` (`technological`, `longest` or null) as used; `frame` (`{ origin, x, y, z, y0, y1 }`, original coordinates; null: none); the values `removed_volume`, `erp`, `erp_filled_share`, `giur`, `giur_stations`, `invasiveness`, `invasiveness_continuous`, `retouch_perimeter`, `retouch_perimeter_dorsal`, `retouch_perimeter_ventral`, `edge_curvature`, `edge_curvature_chord`, `edge_curvature_depth`; `stations` (`{ curveId, station, position, segment, x, y, depth_dorsal, depth_ventral, removed_area, filled, original_angle_deg, recession, retouch_height, thickness, giur }`, the retouched ones); `segments` (`{ curveId, region, layer, face, start_position, end_position, length, chord, depth, middle }`, `region` by id; `middle`: where its middle station is along the curve); `penetration` (`{ face, segment, penetration, score }`, sixteen; none when they cannot be told).
+**Derived** (`derived.retouchIndices`): `parameters` (`FIT_RESAMPLE_COUNT` 200, `ORIGINAL_FIT_DEFAULT_PCT` 15, `ORIGINAL_FIT_MIN_SHARE` 0.5, `MIN_MEET_DEG` 1, `MEET_TOLERANCE_EDGES` 1, `RECESSION_MAX_SIZES` 1, `ERP_MAX_FILLED_SHARE` 0.25, `OUTLINE_BINS` 200, `INVASIVE_BOUNDARY` 0.5, `RETOUCH_MERGE_GAP_MM` 2, `SLIVER_EDGES` 2: a stretch of section shorter than so many mean edge lengths is no piece of a face, and no layer of `retouch_angles.csv`, see "Retouch layers"); `fitPct` (% of S) and `fitLength` (the same in mm; null without S or a stated unit), the fitted length as used; `axis` (`technological`, `longest` or null) as used; `frame` (`{ origin, x, y, z, y0, y1 }`, original coordinates; null: none); the values `removed_volume`, `erp`, `erp_filled_share`, `giur`, `giur_stations`, `invasiveness`, `invasiveness_continuous`, `retouch_perimeter`, `retouch_perimeter_dorsal`, `retouch_perimeter_ventral`, `edge_curvature`, `edge_curvature_chord`, `edge_curvature_depth`; `stations` (`{ curveId, station, position, segment, x, y, depth_dorsal, depth_ventral, removed_area, filled, original_angle_deg, recession, retouch_height, thickness, giur }`, the retouched ones); `segments` (`{ curveId, region, layer, face, start_position, end_position, length, chord, depth, middle }`, `region` by id; `middle`: where its middle station is along the curve); `penetration` (`{ face, segment, penetration, score }`, sixteen; none when they cannot be told).
 
 ## Working edges
 
@@ -679,30 +688,15 @@ A working edge is a stretch of a flake's `edge` curve measured for edge angles (
 * **A curve measured without any** counts as one implied working edge, its whole length. It is not in `workingEdges`; in the tables its `working_edge` is empty, and `curve_id` tells it. A curve with some has no implied edge: what lies outside them counts only for the specimen as a whole.
 * **Stations**: each stands for the stretch from half a step before it to half a step after it, within the curve (round a closed curve the last, possibly shorter, gap is shared in its middle). A station's weight (see "Retouch indices") goes to the working edges by the share of that stretch in each, so that edges parting a curve add up exactly to it. A station belongs to the edge whose stretch holds its position; on the boundary of two, to the one that begins there; at the end of one with nothing after it, to that one. That is the `working_edge` of the per-station tables.
 
-**What is measured** on each, with those weights; on a flake only, except the length and the sharp length:
+**What is measured** on each, with those weights; on a flake only, except the length:
 
-* `removed_volume`: Σ weight × missing area, the missing areas as filled in along the whole curve. `erp_filled_share`: the weight of its filled stations / of its retouched stations; above `ERP_MAX_FILLED_SHARE` its `removed_volume` and `erp` are empty (`too_many_gaps`), whatever the specimen has. `erp`: `removed_volume` / (the specimen's `removed_volume` + the model's volume), so the edges' add up to the specimen's, less the stations in none; empty as the specimen's is, or when the specimen's `removed_volume` is.
+* `removed_volume`: Σ weight × missing area, the missing areas as filled in along the whole curve. `erp_filled_share`: the weight of its filled stations / of its retouched stations; above `ERP_MAX_FILLED_SHARE` its `removed_volume` and `erp` are empty (`too_many_gaps`, or `edge_too_far` as the specimen's), whatever the specimen has. `erp`: `removed_volume` / (the specimen's `removed_volume` + the model's volume), so the edges' add up to the specimen's, less the stations in none; empty as the specimen's is, or when the specimen's `removed_volume` is.
 * `giur`, `giur_stations`: as the specimen's, over the stations that belong to it. `retouched_length`: the weights of its retouched stations. `retouch_perimeter`, `_dorsal`, `_ventral`: those weights (of that side's) / its `length`.
 * `edge_curvature`, `_chord`, `_depth`: R6 / R3, R3, R6 as the specimen's, over all the stations it takes in (both ends included, retouched or not) on the plan. An implied edge on a closed curve has none (`whole_edge`).
-* **Mean edge angles** (`edge_angle_means.csv`, on screen in the table of the edge angles): for each method and distance, the plain arithmetic mean, unweighted, of the stations of the edge that have an angle there; the stations of an edge are those whose `working_edge` in `edge_angles.csv` is its label (all of the curve's for an implied edge). Empty when none has one. The file takes the angles as `edge_angles.csv` writes them (six decimals) and writes the mean to ten, so that R gives the same means to 1e-9 (the example after the table). The standard deviation and the number of stations are shown on screen, not exported.
 * A working edge with no retouched station counts as not retouched: 0 for all of these but the curvature.
-* `length`: the weights of all its stations (the length of its stretch without stations). `sharp_length`: the part of the sharp stretches in it; empty without a threshold.
+* `length`: the weights of all its stations (the length of its stretch without stations).
 
-**Derived** (`derived.workingEdges`, absent while no curve is measured): `parameters` (`WORKING_EDGE_MIN_MM` 2); `edges`: per row of `working_edges.csv`, `{ id, label, name, curveId, start_position, end_position, length, sharp_length, retouched_length, retouch_perimeter, retouch_perimeter_dorsal, retouch_perimeter_ventral, removed_volume, erp, erp_filled_share, giur, giur_stations, edge_curvature, edge_curvature_chord, edge_curvature_depth }` (`id`: the curve's for an implied edge, whose `label` is empty). `start_position`, `end_position`: along the reference curve; round a closed curve the first may lie after the second. `segments` of `derived.retouchIndices` also have `middle`: the position of the region's middle station, which says its working edge.
-
-## Sharp edge
-
-```json
-"sharpEdge": { "method": "three_points", "distance_pct": 10, "threshold": 45 }
-```
-
-`method`: `three_points`, `two_lines` or `surface_average`; `distance_pct`: one of the percentages of `sampling.edge.values`, the user's, null until chosen; `threshold`: degrees, the user's, null until set. Without either, or with a percentage no longer among the values, nothing is judged sharp and the lengths are empty; the rule keeps the percentage, and counts again when it is added again. A rule from before the percentages (`distance`, in mm) has none. In a folder the rule is the
-folder's: `LithicAnalyst/sharp-edge.json` holds it, and it stands in for the value in each project, so every model is judged alike.
-
-A station is sharp when its angle in that series is at most the threshold (no value: not sharp). Gaps of at most `SHARP_MERGE_GAP_MM` (2) are filled, then
-stretches shorter than `SHARP_MIN_RUN_MM` (3) dropped; the ends of an open curve are no gaps. Round a closed curve a stretch may go on past the start (`start` after `end`).
-
-**Derived** (`derived.sharpEdge`): `rule`, `parameters` (those two, and `SHARP_AUTO_BIN_DEG`, `SHARP_AUTO_MIN_GAP_DEG`, `SHARP_AUTO_MAX_VALLEY` of the suggested threshold), `curves`: `{ curveId, length, segments }`, each segment `{ start, end, length }` in the coordinate unit.
+**Derived** (`derived.workingEdges`, absent while no curve is measured): `parameters` (`WORKING_EDGE_MIN_MM` 2); `edges`: per row of `working_edges.csv`, `{ id, label, name, curveId, start_position, end_position, length, retouched_length, retouch_perimeter, retouch_perimeter_dorsal, retouch_perimeter_ventral, removed_volume, erp, erp_filled_share, giur, giur_stations, edge_curvature, edge_curvature_chord, edge_curvature_depth }` (`id`: the curve's for an implied edge, whose `label` is empty). `start_position`, `end_position`: along the reference curve; round a closed curve the first may lie after the second. `segments` of `derived.retouchIndices` also have `middle`: the position of the region's middle station, which says its working edge.
 
 ## Geometric morphometrics
 
@@ -1014,26 +1008,26 @@ Flakes (`<specimen>_flakes.csv`, one row per flake, empty where there is no valu
 `specimen.frame.source`, or `principal` without a frame):
 
 ```
-specimen_id,unit,frame_source,tech_length,tech_width,tech_thickness,morph_length,morph_width,morph_thickness,morph_tech_angle_deg,platform_width_chord,platform_width_path,platform_depth_chord,platform_depth_path,platform_area,ipa,retouch_axis,retouch_fit_length,removed_volume,erp,erp_filled_share,giur,giur_stations,invasiveness,invasiveness_continuous,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,edge_curvature,edge_curvature_chord,edge_curvature_depth,psia,bsa,bsa_level_mm,bsa_ends_moved,vi_0_5mm,vi_1_0mm,vi_1_5mm,pop_mesh_edge
+specimen_id,unit,frame_source,tech_length,tech_width,tech_thickness,morph_length,morph_width,morph_thickness,morph_tech_angle_deg,platform_width_chord,platform_width_path,platform_depth_chord,platform_depth_path,platform_area,ipa,retouch_axis,retouch_fit_pct,retouch_fit_length,removed_volume,erp,erp_filled_share,giur,giur_stations,invasiveness,invasiveness_continuous,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,edge_curvature,edge_curvature_chord,edge_curvature_depth,psia,bsa,bsa_level_mm,bsa_ends_moved,vi_0_5mm,vi_1_0mm,vi_1_5mm,pop_mesh_edge
 ```
 
-The fifteen from `retouch_axis` to `edge_curvature_depth` are the retouch indices, see "Retouch indices": `retouch_axis` `technological` or `longest`, empty without a frame; `retouch_fit_length` in mm; lengths in the unit, `removed_volume` in unit³; shares as decimals from 0 to 1.
+The sixteen from `retouch_axis` to `edge_curvature_depth` are the retouch indices, see "Retouch indices": `retouch_axis` `technological` or `longest`, empty without a frame; `retouch_fit_pct` the fitted length w in % of the specimen's size S, `retouch_fit_length` the same in mm (empty without S); lengths in the unit, `removed_volume` in unit³; shares as decimals from 0 to 1.
 
 The last eight are the proximal end, see "Flakes": `psia`, `bsa` in degrees; `bsa_level_mm` the level the BSA was taken at (mm); `bsa_ends_moved` `true` when its ends were set by hand, else `false`; `vi_0_5mm`, `vi_1_0mm`, `vi_1_5mm` in mm; `pop_mesh_edge` in the unit.
 
-A flake's exterior platform angle and bulb angle (`<specimen>_flake_angles.csv`, one row per angle, distance and method; `angle` `epa` or `bulb`; `method` `three_points` or `two_lines`; `distance_pct` k in % of the specimen's size S, `distance` the same in the coordinate unit; `angle_deg` empty where there is none, `distance` too without S; see "Flakes" and "Sampling distances"; `<specimen>_flake_angle_sweep.csv`: the same at the distances of the two sweeps):
+A flake's exterior platform angle and bulb angle (`<specimen>_flake_angles.csv`, one row per angle, distance and method; `angle` `epa` or `bulb`; `method` `three_points` or `two_lines`; `distance_pct` k in % of the specimen's size S, `distance` the same in the coordinate unit; `angle_deg` empty where there is none, `distance` too without S; see "Flakes"). The distances are those of `sampling.edge` for `epa` and of `sampling.bulb` for `bulb`, with those of a sweep that is on (see "Settings of the measurements"): smallest first, one that is both a value and the sweep's once:
 
 ```
 specimen_id,angle,method,distance_pct,distance,angle_deg
 ```
 
-Retouched stations (`<specimen>_retouch_sections.csv`, one row per retouched station; `station` counts from 0; `segment` the segment of A, 1 to 8, on the plan, whichever face; `x`, `y` A on the plan; `removed_area` in unit²; `filled` `true` when that area comes from the stations on either side, and then `original_angle_deg` and `recession` are empty; `retouch_height`, `thickness`, `giur` empty where the station takes no part in GIUR; `working_edge` the label of the working edge it belongs to, empty when in none or on a curve without any):
+Retouched stations (`<specimen>_retouch_stations.csv`, one row per retouched station; `station` counts from 0; `segment` the segment of A, 1 to 8, on the plan, whichever face; `x`, `y` A on the plan; `removed_area` in unit²; `filled` `true` when that area comes from the stations on either side, and then `original_angle_deg` and `recession` are empty; where there is no area, because no station of the curve has one of its own or the mesh is not closed, all four are empty; `retouch_height`, `thickness`, `giur` empty where the station takes no part in GIUR; `working_edge` the label of the working edge it belongs to, empty when in none or on a curve without any):
 
 ```
 specimen_id,curve_id,station,position,segment,x,y,depth_dorsal,depth_ventral,removed_area,filled,original_angle_deg,recession,retouch_height,thickness,giur,working_edge
 ```
 
-Retouch regions along the curves (`<specimen>_retouch_segments.csv`, one row per region and curve; `retouch_region` by label; `face` `dorsal` or `ventral`; `chord` and `depth` empty where it goes all round a closed curve; `working_edge` that of the region's middle station):
+Retouch regions along the curves (`<specimen>_retouch_regions.csv`, one row per region and curve; `retouch_region` by label; `face` `dorsal` or `ventral`; `chord` and `depth` empty where it goes all round a closed curve; `working_edge` that of the region's middle station):
 
 ```
 specimen_id,curve_id,retouch_region,retouch_layer,face,start_position,end_position,length,chord,depth,working_edge
@@ -1109,7 +1103,7 @@ Automatic measurements (`<specimen>_measurements.csv`, one row):
 specimen_id,unit,length,width,thickness,surface_area,volume,size_s,closed
 ```
 
-`size_s`: S, the specimen's size, the cube root of the volume, in the unit (empty with the volume); the distances of the angles are percentages of it (see "Sampling distances").
+`size_s`: S, the specimen's size, the cube root of the volume, in the unit (empty with the volume); the distances of the angles and the fitted length of the retouch indices are percentages of it (see "Settings of the measurements").
 
 Manual measurements (`<specimen>_manual_measurements.csv`, one row each; unused points empty,
 angles with unit `deg`):
@@ -1179,48 +1173,29 @@ specimen_id,model       <specimen>_gm_models.csv (the path of each specimen's mo
 
 By the grid the files and their bytes are as they always were. The summary of a folder has one `gm_landmarks.csv` and `gm_landmarks.tps` of its specimens (all by the same way of making the points, and with as many), and one definition of each.
 
-Working edges (`<specimen>_working_edges.csv`, one row per working edge of each curve measured, and one per such curve without any, `working_edge` empty; see "Working edges"; lengths in the coordinate unit, the volume in unit³, ratios as 0 to 1; a flake's curves of other types have no row; a core or a generic specimen has a row per curve measured, its `sharp_length` and the columns from `retouched_length` to `edge_curvature_depth` empty; in a folder's summary `sharp_length` is by the folder's rule):
+Working edges (`<specimen>_working_edges.csv`, one row per working edge of each curve measured, and one per such curve without any, `working_edge` empty; see "Working edges"; lengths in the coordinate unit, the volume in unit³, ratios as 0 to 1; a flake's curves of other types have no row; a core or a generic specimen has a row per curve measured, its columns from `retouched_length` to `edge_curvature_depth` empty):
 
 ```
-specimen_id,working_edge,name,curve_id,start_position,end_position,length,sharp_length,retouched_length,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,removed_volume,erp,erp_filled_share,giur,giur_stations,edge_curvature,edge_curvature_chord,edge_curvature_depth,note
+specimen_id,working_edge,name,curve_id,start_position,end_position,length,retouched_length,retouch_perimeter,retouch_perimeter_dorsal,retouch_perimeter_ventral,removed_volume,erp,erp_filled_share,giur,giur_stations,edge_curvature,edge_curvature_chord,edge_curvature_depth,note
 ```
 
 `note`: the working edge's (empty for an implied edge).
 
-Sharp edge (`<specimen>_edge_sharp.csv`, one row per sharp stretch, under the rule, cut in two where a working edge begins or ends: the rows of one stretch have its `segment`, from 1, and their lengths add up to its length; see "Sharp edge"; `distance_pct` the rule's distance in % of the specimen's size S, `distance` the same in the coordinate unit; `working_edge` the working edge it lies in, empty when in none):
-
-```
-specimen_id,curve_id,method,distance_pct,distance,threshold_deg,segment,start_position,end_position,length,working_edge
-```
-
-Edge angles (`<specimen>_edge_angles.csv`, long format: one row per station, distance and method of each curve measured; `station` counts from 0, `position` along the reference curve, `distance_pct` k in % of the specimen's size S, `distance` d = k × S in the coordinate unit (empty without S); `method` `three_points`, `two_lines` or `surface_average`; `angle_deg` empty where there is none; `working_edge` that of the station; see "Edge angles"):
+Edge angles (`<specimen>_edge_angles.csv`, long format: one row per station, distance and method of each curve measured; `station` counts from 0, `position` along the reference curve, `distance_pct` k in % of the specimen's size S, `distance` d = k × S in the coordinate unit (empty without S); `method` `three_points`, `two_lines` or `surface_average`; `angle_deg` empty where there is none; `working_edge` that of the station; see "Edge angles"). The distances are those of `sampling.edge`, with those of its sweep while it is on (see "Settings of the measurements"): smallest first within a station, one that is both a value and the sweep's once. The sweep's angles are worked out for the export; the manifest's `parameters.sampling.settings` says which distances are its own:
 
 ```
 specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg,working_edge
 ```
 
-At the distances of the sweep (`<specimen>_edge_angle_sweep.csv`, only with the sweep on; worked out for the export; the same rows without `working_edge`):
-
-```
-specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg
-```
-
-Mean edge angles (`<specimen>_edge_angle_means.csv`, one row per method and distance of each working edge, and of the whole of each curve measured without any, `working_edge` then empty; `mean_deg` empty when none of its stations has an angle there; see "Working edges"):
-
-```
-specimen_id,curve_id,working_edge,method,distance_pct,distance,mean_deg
-```
-
-In R, the means again from the angles, and the means along the sweep, each specimen and method by `distance_pct` (in a folder's summary; for one specimen's export, its own files):
+In R, the mean angle of each curve and working edge (or of any other stations wanted), by method and distance, and how it goes with the distance, along a sweep (in a folder's summary; for one specimen's export, its own file):
 
 ```r
 angles <- read.csv("edge_angles.csv", colClasses = c(working_edge = "character"))
-# as edge_angle_means.csv (rows without an angle are left out)
+# the mean of the stations of each curve and working edge (rows without an angle are left out)
 means <- aggregate(angle_deg ~ specimen_id + curve_id + working_edge + method + distance_pct, data = angles, FUN = mean)
 
 # how the edge angle goes with the distance from the edge: the mean over all the stations of a specimen
-sweep <- read.csv("edge_angle_sweep.csv")
-by_distance <- aggregate(angle_deg ~ specimen_id + method + distance_pct, data = sweep, FUN = mean)
+by_distance <- aggregate(angle_deg ~ specimen_id + method + distance_pct, data = angles, FUN = mean)
 one <- subset(by_distance, method == "three_points")
 plot(one$distance_pct, one$angle_deg, xlab = "Distance from the edge (% of specimen size)", ylab = "Mean edge angle (°)")
 # (in a summary with several annotators, add annotator beside specimen_id)
@@ -1265,7 +1240,7 @@ Observer agreement (compare mode; not part of the project file):
   unfilled are left out), `relation` (`all`: same), `curve` (pairs:
   `mean_distance`, `hausdorff`; `all`: counts), `technological_axis` (flakes where both drew one, `item_key = axis`:
   `pop_distance`, between the two points of percussion, in the coordinate unit, and `angle_deg`, between the two axes' directions
-  start → end, 0–180°; the ends are not compared, they only set the direction; no `all` row), `region` (type: `iou`, `dice` by area;
+  start → end, 0–180°; the ends are not compared, they only set the direction; no `all` row), `region` (type: `iou` by area;
   scar region pairs likewise), `region_type` (`all`: `agreement`, kappa, `area` typed by both), `landmark` (by the name
   `landmarks.csv` gives it: `distance`), `semilandmark` (`<set>_<k>`: `distance`), `measurement` (manual measurements, by label:
   `difference` = b − a). Empty values are undefined (e.g. κ when only one category occurs).
@@ -1295,8 +1270,7 @@ Folders. When a folder is open, the app keeps its own files in `LithicAnalyst/` 
 <folder>/
   …models (in subfolders too; folders starting with "." are left out)
   LithicAnalyst/
-    sharp-edge.json                               what counts as a sharp edge in this folder
-    sampling.json                                 the distances its angles are taken at, as `sampling` of a project file
+    sampling.json                                 the settings of its measurements, as `sampling` of a project file
     default-frame.json                            the specimen frame given to cores and generic specimens opened without one
     gm-config.json                                which points its specimens have for geometric morphometrics, and the template's
     projects/<model path>.lithicanalyst.json     e.g. projects/site1/EXP03.ply.lithicanalyst.json
@@ -1326,7 +1300,7 @@ Folders. When a folder is open, the app keeps its own files in `LithicAnalyst/` 
   exports, and "Download all project files" (`LithicAnalyst/projects/…`).
 * `manifest.json`: `app` (`name`, `version`, `author`: the authors, joined with commas, `license`, `repository`, `citation`: how to cite
   this version, APA style), `createdAt`, `scope` (`specimen` or `folder`), `folder`, `kind`
-  (`tables` or `figures`), `options` (figures: `format` and `figure`, the figure settings: `views`, `lightElevation`, `overlays` — `arrows`, `curves`, `planes`, `regions`, `landmarks`, `scaleBar`, `sections` (where the sections cut the model, marked on the views), `legend` (what the colours drawn stand for; `false` by default) —, `scale`, `dpi` and `background`: `white` or `transparent`), `parameters` (`flake`, `symmetry`, `edgeAngle`, `measuredLine`, `retouchIndex`, `workingEdge`, `sharpEdge`, `sampling`, `normalFrame`: the named parameters of the flake measurements, the symmetry references, the edge angles, the line measured, the retouch indices, the working edges, the sharp edge, with its `rule`, the distances of the angles, with their `settings` (see "Sampling distances"), and the frame by the surface normals; `defaultFrame`: the folder's default frame, `none`, `normals` or `model`; `gm`: the configuration; `gmTemplate`, `tps`: the laying's and the spline's; from 34d `flake` has `MIN_AXIS_EDGES`, `MIN_STRIP_TRIANGLES` and `BSA_REF_TRIM`, `edgeAngle` `LINE_REACH_EDGES` and `SLAB_MIN_EDGES`, `retouchIndex` `SLIVER_EDGES`), an export of the compare mode `options.agreement` (`distanceLimit`: the distance limit of the pairing, coordinate units, as it was set; `curveSamples` 128 and `curveMatchSamples` 32: how the curves were resampled), `gm` (`surfaceMethod`, `configVersion`, `template`: the template's model, `seed`), `gmSkipped` (`file`, `id`, `missing`: specimens left out of the coordinates of a summary), `gmIncomplete` (the same: those in it with `NA` where they lack), `specimens` (`id`, `file` = model path, `sha256`, `project`
+  (`tables` or `figures`), `options` (figures: `format` and `figure`, the figure settings: `views`, `lightElevation`, `overlays` — `arrows`, `curves`, `planes`, `regions`, `landmarks`, `scaleBar`, `sections` (where the sections cut the model, marked on the views), `legend` (what the colours drawn stand for; `false` by default) —, `scale`, `dpi` and `background`: `white` or `transparent`), `parameters` (`flake`, `symmetry`, `edgeAngle`, `measuredLine`, `retouchIndex`, `workingEdge`, `sampling`, `normalFrame`: the named parameters of the flake measurements, the symmetry references, the edge angles, the line measured, the retouch indices, the working edges, the settings of the measurements, with the `settings` themselves (see "Settings of the measurements"), and the frame by the surface normals; `defaultFrame`: the folder's default frame, `none`, `normals` or `model`; `gm`: the configuration; `gmTemplate`, `tps`: the laying's and the spline's; from 34d `flake` has `MIN_AXIS_EDGES`, `MIN_STRIP_TRIANGLES` and `BSA_REF_TRIM`, `edgeAngle` `LINE_REACH_EDGES` and `SLAB_MIN_EDGES`, `retouchIndex` `SLIVER_EDGES`), an export of the compare mode `options.agreement` (`distanceLimit`: the distance limit of the pairing, coordinate units, as it was set; `curveSamples` 128 and `curveMatchSamples` 32: how the curves were resampled), `gm` (`surfaceMethod`, `configVersion`, `template`: the template's model, `seed`), `gmSkipped` (`file`, `id`, `missing`: specimens left out of the coordinates of a summary), `gmIncomplete` (the same: those in it with `NA` where they lack), `specimens` (`id`, `file` = model path, `sha256`, `project`
   = the project file used, `annotator`, `size_s` = its S in the coordinate unit, null without one, `surface_slab_mm` = the surface average's slab on its mesh, null without edge angles; a summary export lists each project file of a model, as its rows), `duplicateNames`, `failures` (`file`, `reason`) and
   `files` (the files of the export). `failures.csv`: `file,reason`.
 
@@ -1342,15 +1316,20 @@ landmarks differ is the agreement's (`landmarks.csv`, a table, has each project 
 told apart by `specimen.annotator` (else by the project file) —
 `icc.csv`: `measure,n_specimens,n_raters,icc` (ICC(2,1), two-way random, absolute agreement,
 single rater; over the models every observer measured; measures: the manual measurements, by label; written only when there is a
-row). From 34d only what was annotated by hand: before, it also had length, width, thickness, `cortex_ratio`, `nodule_radius` and a
+row). From 34d only what was annotated by hand: before, it also had length, width, thickness, `cortex_ratio` and a
 flake's measures, which are computed from the annotations (and length, width and thickness the same for every observer); their
 agreement can be had from each project file's rows. A model that cannot be read or measured is left out
 and listed in `failures`. The stored results of a model's project files are used instead of
 reading the model when every one of them was written by the same version of the app and holds
 `derived.measurements` (and `derived.vertices` when it has planes); the tables are the same
-either way.
+either way. A project file marked `unfinished` (see "Derived results") is never used so: everything a table takes from the model is measured
+anew by its annotations: the measurements, the regions and their areas, the fitted planes, symmetry, the configuration, a flake's
+measures and angles, the edge angles, the retouch layers and indices, the working edges and the points of geometric morphometrics.
+What cannot be measured is left empty and listed in `failures`. **What goes by the settings of the measurements** is always by the folder's as they are now (a folder without its file: each project's own): the angles, the BSA, the VI and
+IPA, the reduction with its stations, and the columns of `working_edges.csv` that come from it. What a project file stored of them with other settings, or without saying
+which, is measured again on the model, as is every sweep, and the reduction of a flake that has retouch regions but no retouched station stored; where that fails the specimen is listed in `failures` and keeps its other values, and those are empty.
 
-The measurement CSV ends with `area_scar,area_cortex,area_joint,area_damage,cortex_ratio,nodule_radius,nodule_fit_rms,file` (`file`: the model, its path in a folder). The upper and lower volumes of before stage 34 (`volume_upper`, `volume_lower`, `volume_ratio`) are those of a symmetry reference now, in `symmetry.csv`. Symmetry is not in `icc.csv`: observers may choose different references.
+The measurement CSV ends with `area_scar,area_cortex,area_joint,area_damage,cortex_ratio,file` (`file`: the model, its path in a folder). The upper and lower volumes of before stage 34 (`volume_upper`, `volume_lower`, `volume_ratio`) are those of a symmetry reference now, in `symmetry.csv`. Symmetry is not in `icc.csv`: observers may choose different references.
 
 Symmetry (`<specimen>_symmetry.csv`, one row per symmetry reference; see "Symmetry"; the summary export merges them):
 
@@ -1371,7 +1350,7 @@ box (`derived.configuration`) stands for its model like the other stored results
 no box and uses the stored volumes of its symmetry reference (`derived.symmetry`; a file of before stage 34: its stored `derived.split` as S1's).
 
 Enumerated fields are written as their codes, which are the same in every interface language.
-Numbers use `.` as the decimal separator and up to six decimals (the mean edge angles of `edge_angle_means.csv`: ten; `frames.csv`: nine). Text is quoted per RFC 4180.
+Numbers use `.` as the decimal separator and up to six decimals (`frames.csv`: nine). Text is quoted per RFC 4180.
 The optional UTF-8 byte-order mark helps Excel read non-ASCII notes.
 
 Notes on regions, landmarks and working edges (`note`) came without a new format version: a file without them reads as one with empty notes, and a reader that ignores unknown keys reads the new files.

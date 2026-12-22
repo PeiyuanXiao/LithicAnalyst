@@ -1,4 +1,3 @@
-import { EDGE_ANGLE_METHODS } from '../compute/edgeAngle';
 import { parsePct, SAMPLING_MAX_VALUES } from '../compute/sampling';
 import { joinKey, sameAxis } from '../compute/configuration';
 import { isValidShape } from './curveGeometry';
@@ -6,10 +5,9 @@ import { computeDerived, type DerivedResults, type MeshResults } from './derived
 import { BICONE_ROLES, BICONE_SIDES, CONFIG_FACES, CONFIG_MODELS, CONFIG_ROLES, defaultAttributes, defaultCurveAttributes, POLARITIES, SPECIMEN_TYPES, type BiconeRole, type BiconeSide, type ConfigFace } from './fields';
 import { MEASURE_POINTS } from './measurements';
 import { nowIso, uuid } from './ids';
-import { clampFitLength } from '../compute/retouchIndex';
-import { BSA_LEVEL_DEFAULT_MM, bsaSettingsOf, clampBsaLevel } from '../compute/bulb';
+import { clampBsaLevel } from '../compute/bulb';
 import { GM_TEMPLATE_PARAMETERS } from '../compute/gmTemplate';
-import { DEFAULT_FRAMES, defaultGmConfig, defaultSampling, DEFAULT_SHARP_EDGE, SAMPLING_KINDS, GM_CONFIG_VERSION, RETOUCH_AXES, retouchSettingsOf, type BsaSettings, type GmConfig, type ImportRecord, type GmCurveListItem, type GmTemplate, type GmTemplatePoint, type AttributeValue, type ConfigCorrections, type Curve, type CurveCompletion, type DefaultFrame, type FlakeData, type Landmark, type Measurement, type MeasureType, type MeshInfo, type Plane, type PlaneMethod, type ProjectState, type Region, type RegionType, type Relation, type RetouchSettings, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenFrame, type SpecimenInfo, type SymmetryRef, type SymmetrySource, type Vec3, type Sampling, type SharpEdgeRule, type WorkingEdge } from './types';
+import { DEFAULT_FRAMES, defaultGmConfig, defaultSampling, SAMPLING_KINDS, GM_CONFIG_VERSION, RETOUCH_AXES, retouchSettingsOf, type BsaSettings, type GmConfig, type ImportRecord, type GmCurveListItem, type GmTemplate, type GmTemplatePoint, type AttributeValue, type ConfigCorrections, type Curve, type CurveCompletion, type DefaultFrame, type FlakeData, type Landmark, type Measurement, type MeasureType, type MeshInfo, type Plane, type PlaneMethod, type ProjectState, type Region, type RegionType, type Relation, type RetouchSettings, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenFrame, type SpecimenInfo, type SymmetryRef, type SymmetrySource, type Vec3, type Sampling, type WorkingEdge } from './types';
 import { isFiniteVec, normalize } from './vec';
 
 export const PROJECT_FORMAT = 'lithicanalyst-project';
@@ -29,12 +27,10 @@ export interface ProjectFile {
   specimen: SpecimenInfo;
   mesh: MeshInfo | null;
   annotations: { scars: Scar[]; curves: Curve[]; measurements: Measurement[]; planes: Plane[]; sections: Section[]; regions: Region[]; relations: Relation[]; sequences: Sequence[]; landmarks: Landmark[]; semilandmarks: SemilandmarkSet[] };
-  nodule: ProjectState['nodule'];
   symmetry: SymmetryRef[];
   configuration: ConfigCorrections;
   flake: FlakeData;
   sampling: Sampling;
-  sharpEdge: SharpEdgeRule;
   gm: GmConfig;
   workingEdges: WorkingEdge[];
   /** Annotations imported from other programs' files: one record per import. */
@@ -66,12 +62,10 @@ export function serializeProject(state: Readonly<ProjectState>, appVersion: stri
     specimen: structuredClone(state.specimen),
     mesh: state.mesh ? structuredClone(state.mesh) : null,
     annotations: { scars: structuredClone(state.scars), curves: structuredClone(state.curves), measurements: structuredClone(state.measurements), planes: structuredClone(state.planes), sections: structuredClone(state.sections), regions: structuredClone(state.regions), relations: structuredClone(state.relations), sequences: structuredClone(state.sequences), landmarks: structuredClone(state.landmarks), semilandmarks: structuredClone(state.semilandmarks) },
-    nodule: structuredClone(state.nodule),
     symmetry: structuredClone(state.symmetry),
     configuration: structuredClone(state.configuration),
-    flake: { ...structuredClone(state.flake), retouch: { ...retouchSettingsOf(state.flake) }, bsa: structuredClone(bsaSettingsOf(state.flake)) },
+    flake: { ...structuredClone(state.flake), retouch: { ...retouchSettingsOf(state.flake) }, bsa: { ends: structuredClone(state.flake.bsa?.ends ?? null) } },
     sampling: structuredClone(state.sampling),
-    sharpEdge: { ...state.sharpEdge },
     gm: structuredClone(state.gm),
     workingEdges: structuredClone(state.workingEdges),
     imports: structuredClone(state.imports),
@@ -175,9 +169,11 @@ export function upgradeTechnical<T>(v: T): T {
 
 /**
  * A project file's stored results (`derived`) with the codes of before 34d made new (`upgradeTechnical`): the frame's source, the
- * retouch indices' axis, what geometric morphometrics missed. The rest as written.
+ * retouch indices' axis, what geometric morphometrics missed. The rest as written; of a file written before they were all computed
+ * (`unfinished`) nothing but that: which of them are the annotations' cannot be told.
  */
 export function upgradeDerived(derived: Record<string, unknown>): Record<string, unknown> {
+  if (derived.unfinished === true) return { unfinished: true };
   const d = { ...derived };
   const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
   const flake = obj(d.flake);
@@ -349,12 +345,14 @@ function parseRegion(raw: unknown, i: number): Region {
   };
 }
 
-/** The distances of the angles (of a project file, or of a folder's file): percentages only, each once, smallest first; what is not understood takes its default. */
+/** The settings of the measurements (of a project file, or of a folder's file): the angles' distances as percentages only, each once, smallest first; what is not understood takes its default. */
 export function parseSampling(raw: unknown): Sampling {
   const out = defaultSampling();
-  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, { values?: unknown; sweep?: unknown } | null | undefined>;
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  if (typeof r.retouch_fit_pct === 'number') out.retouch_fit_pct = parsePct(r.retouch_fit_pct) ?? out.retouch_fit_pct;
+  if (typeof r.bsa_level_mm === 'number' && Number.isFinite(r.bsa_level_mm)) out.bsa_level_mm = clampBsaLevel(r.bsa_level_mm);
   for (const kind of SAMPLING_KINDS) {
-    const set = r[kind];
+    const set = r[kind] as { values?: unknown; sweep?: unknown } | null | undefined;
     const values = Array.isArray(set?.values) ? set.values.map((v) => (typeof v === 'number' ? parsePct(v) : null)).filter((v): v is number => v !== null) : [];
     const s = (set?.sweep && typeof set.sweep === 'object' ? set.sweep : {}) as Record<string, unknown>;
     const d = out[kind].sweep;
@@ -365,16 +363,6 @@ export function parseSampling(raw: unknown): Sampling {
     };
   }
   return out;
-}
-
-/** The rule for a sharp edge (of a project file, or of a folder's file); what is not understood takes its default. A rule of before 34j, at a distance in mm, has its distance to be chosen again. */
-export function parseSharpEdge(raw: unknown): SharpEdgeRule {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  return {
-    method: EDGE_ANGLE_METHODS.find((m) => m === r.method) ?? DEFAULT_SHARP_EDGE.method,
-    distance_pct: typeof r.distance_pct === 'number' ? parsePct(r.distance_pct) : null,
-    threshold: typeof r.threshold === 'number' && Number.isFinite(r.threshold) ? r.threshold : null,
-  };
 }
 
 /** The most points asked of one curve or side of a grid. */
@@ -567,22 +555,18 @@ function parseConfiguration(raw: unknown): ConfigCorrections {
   };
 }
 
-/** The settings of the retouch indices, when they are not the default: what is not understood takes its default, a length out of range the nearest in it. */
+/** The settings of the retouch indices, when they are not the default: what is not understood takes its default. */
 function parseRetouchSettings(raw: unknown): RetouchSettings | null {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const fitLength = typeof r.fitLength === 'number' && Number.isFinite(r.fitLength) ? clampFitLength(r.fitLength) : null;
   const axis = RETOUCH_AXES.find((x) => x === upgradeTechnical(r.axis)) ?? 'auto';
   const flip = r.flip === true;
-  return fitLength === null && axis === 'auto' && !flip ? null : { fitLength, axis, flip };
+  return axis === 'auto' && !flip ? null : { axis, flip };
 }
 
-/** The BSA's settings, or null for the default (files without them: the default); a level out of range is brought into it, ends that are not two points are dropped. */
+/** What was set by hand of the BSA, or null for nothing; ends that are not two points are dropped. */
 function parseBsaSettings(raw: unknown): BsaSettings | null {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const level = typeof r.level === 'number' && Number.isFinite(r.level) ? clampBsaLevel(r.level) : BSA_LEVEL_DEFAULT_MM;
-  const e = r.ends;
-  const ends = Array.isArray(e) && e.length === 2 && isFiniteVec(e[0]) && isFiniteVec(e[1]) ? ([[e[0][0], e[0][1], e[0][2]], [e[1][0], e[1][1], e[1][2]]] as [Vec3, Vec3]) : null;
-  return level === BSA_LEVEL_DEFAULT_MM && !ends ? null : { level, ends };
+  const e = (raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}).ends;
+  return Array.isArray(e) && e.length === 2 && isFiniteVec(e[0]) && isFiniteVec(e[1]) ? { ends: [[e[0][0], e[0][1], e[0][2]], [e[1][0], e[1][1], e[1][2]]] } : null;
 }
 
 /** A flake's own data (files without it: none). An axis without numeric ends is dropped. */
@@ -716,15 +700,10 @@ export function parseProjectFile(input: unknown): ProjectState {
     sequences,
     landmarks,
     semilandmarks,
-    nodule: (() => {
-      const nd = (raw.nodule ?? {}) as Record<string, unknown>;
-      return { exclude: Array.isArray(nd.exclude) ? nd.exclude.filter((x): x is string => typeof x === 'string') : [], show: nd.show === true };
-    })(),
     symmetry: sym.symmetry,
     configuration: { ...parseConfiguration(raw.configuration), biconeRef: sym.biconeRef },
     flake: parseFlake(raw.flake),
     sampling: parseSampling(raw.sampling),
-    sharpEdge: parseSharpEdge(raw.sharpEdge),
     gm: parseGmConfig(raw.gm),
     imports: parseImports(raw.imports, new Set(scars.map((x) => x.id))),
     nextLabelNumber: Math.max(positiveInt(raw.nextLabelNumber), maxLabelNumber(scars.map((a) => a.label), 'S') + 1),

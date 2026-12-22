@@ -102,7 +102,7 @@ test('the edge of the bicone: results and edge_angles.csv; the curve drawn by it
   await box.check();
   await expect.poll(async () => (await angles(page, id))?.stations.length ?? 0).toBeGreaterThan(150);
   await expect(page.locator('#edge-results')).toBeAttached();
-  await expect(page.locator('#edge-mean-table')).toBeVisible();
+  await expect(page.locator('#edge-chart')).toBeVisible();
   await page.locator('#btn-undo').click();
   await expect(box).not.toBeChecked();
   await page.locator('#btn-undo').click();

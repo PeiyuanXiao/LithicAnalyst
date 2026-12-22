@@ -1,9 +1,9 @@
 import { CommandHistory } from './commands';
 import { nowIso } from './ids';
-import { defaultGmConfig, defaultSampling, DEFAULT_SHARP_EDGE, type GmConfig, type ImportRecord, type ConfigCorrections, type Curve, type FlakeData, type Landmark, type Measurement, type MeshInfo, type Plane, type ProjectState, type Region, type Relation, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenInfo, type Sampling, type SharpEdgeRule, type SymmetryRef, type WorkingEdge } from './types';
+import { defaultGmConfig, defaultSampling, type GmConfig, type ImportRecord, type ConfigCorrections, type Curve, type FlakeData, type Landmark, type Measurement, type MeshInfo, type Plane, type ProjectState, type Region, type Relation, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenInfo, type Sampling, type SymmetryRef, type WorkingEdge } from './types';
 import { distance } from './vec';
 
-export type ChangeKind = 'imports' | 'gm' | 'sampling' | 'sharpEdge' | 'flake' | 'scars' | 'curves' | 'workingEdges' | 'measurements' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'nodule' | 'symmetry' | 'configuration' | 'specimen' | 'reset';
+export type ChangeKind = 'imports' | 'gm' | 'sampling' | 'flake' | 'scars' | 'curves' | 'workingEdges' | 'measurements' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'symmetry' | 'configuration' | 'specimen' | 'reset';
 
 export interface Change {
   kind: ChangeKind;
@@ -26,12 +26,10 @@ export function emptyProject(): ProjectState {
     sequences: [],
     landmarks: [],
     semilandmarks: [],
-    nodule: { exclude: [], show: false },
     symmetry: [],
     configuration: { roles: {}, joins: {}, surfaceType: {}, axis: {}, polarity: null, model: 'box', biconeRef: null, bicone: { roles: {} } },
     flake: { axis: null, otherFrame: null },
     sampling: defaultSampling(),
-    sharpEdge: { ...DEFAULT_SHARP_EDGE },
     gm: defaultGmConfig(),
     imports: [],
     nextLabelNumber: 1,
@@ -305,10 +303,6 @@ export class ProjectStore {
     this._state.nextSymmetryNumber = d.nextSymmetryNumber;
   }
 
-  _setNodule(n: ProjectState['nodule']): void {
-    this._state.nodule = n;
-  }
-
   _setConfiguration(c: ConfigCorrections): void {
     this._state.configuration = c;
   }
@@ -319,10 +313,6 @@ export class ProjectStore {
 
   _setSampling(sampling: Sampling): void {
     this._state.sampling = sampling;
-  }
-
-  _setSharpEdge(rule: SharpEdgeRule): void {
-    this._state.sharpEdge = rule;
   }
 
   _setGm(config: GmConfig): void {

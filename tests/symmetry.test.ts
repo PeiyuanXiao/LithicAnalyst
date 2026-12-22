@@ -26,7 +26,7 @@ import { measurementsCsv, symmetryCsv } from '../src/io/csv';
 import { gmLandPairsCsv } from '../src/io/landmarks';
 import { pageBackend, type SymmetryReply, type SymmetryRequest } from '../src/io/symmetryJobs';
 import { SYMMETRY_CACHE_SIZE, SymmetryRunner, type SymmetryModel } from '../src/ui/symmetryRunner';
-import { flakeT1, S_BODY, sphere, symmetryS1, symmetryS2, T1, type Mesh } from './meshes';
+import { flakeT1, reordered, S_BODY, sphere, symmetryS1, symmetryS2, T1, type Mesh } from './meshes';
 
 /** S1: an ellipsoid of three different half-axes, symmetric about each coordinate plane; S2: with a bump on its +X end. */
 const { a: A, b: B, c: C } = S_BODY;
@@ -229,6 +229,18 @@ describe('the three symmetries', () => {
     expect(weightedQuantile([4, 1, 3, 2], [1, 1, 1, 1], 0.5)).toBe(2);
     expect(weightedQuantile([1, 2, 3], [0.5, 0.5, 9], 0.04)).toBe(1);
     expect(weightedQuantile([1, 2, 3], [0.5, 0.5, 9], 0.2)).toBe(3);
+  });
+});
+
+describe('the samples on the surface', () => {
+  it('the same points whatever the order of the triangles', () => {
+    for (const m of [S2, BALL]) {
+      const [a, b] = [m, reordered(m)].map((x) => runSync(symmetryMeshSteps(x.positions, x.index, false)));
+      expect(a.surfaceSamples.length).toBe(3 * SYMMETRY_PARAMETERS.SYM_DEVIATION_SAMPLES);
+      let most = 0;
+      for (let i = 0; i < a.surfaceSamples.length; i++) most = Math.max(most, Math.abs(a.surfaceSamples[i] - b.surfaceSamples[i]));
+      expect(most).toBeLessThan(1e-9);
+    }
   });
 });
 

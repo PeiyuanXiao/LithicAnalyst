@@ -54,7 +54,10 @@ export interface LithicApi {
   exportFlakesCsvText(): string;
   /** A flake's retouch indices as stored, and why what is empty is empty. */
   retouch(): (import('../src/compute/retouchIndex').RetouchIndices & { reasons: Partial<Record<import('../src/compute/retouchIndex').RetouchSummaryKey, import('../src/compute/retouchIndex').RetouchEmptyReason>>; stationReasons: Array<{ curveId: string; station: number; reason: string | null; giurReason: string | null }> }) | null;
-  retouchSettings(change: { fitLength?: number | null; axis?: 'auto' | 'technological' | 'longest'; flip?: boolean }): void;
+  retouchSettings(change: { axis?: 'auto' | 'technological' | 'longest'; flip?: boolean }): void;
+  /** The settings a folder shares besides the distances: the fitted length (% of S), and the level of the bulb's outline (mm). */
+  setRetouchFitPct(pct: number): void;
+  setBsaLevel(mm: number): void;
   retouchView(): {
     station: { curveId: string; station: number; position: number } | null;
     marker: Vec3 | null;
@@ -65,13 +68,14 @@ export interface LithicApi {
     tool: string | null;
     face: string;
     mark: number | null;
-    fitCurve: Array<{ length: number; removed: number | null }> | null;
+    /** The fitted length being typed (% of S; null: none). */
+    typed: number | null;
     segments: Array<{ segment: number; model: number[] }> | null;
   };
   edgeAngles(curveId: string): import('../src/compute/edgeAngle').EdgeAngleResult | null;
   edgeColors(): { key: string; min: string | null; max: string | null } | null;
-  exportEdgeAnglesCsvText(): string;
-  exportEdgeAngleMeansCsvText(): string;
+  /** (a sweep that is on is measured for it) */
+  exportEdgeAnglesCsvText(): Promise<string>;
   flakeAngles(): import('../src/compute/flake').FlakeAngles | null;
   exportFlakeAnglesCsvText(): string;
   sampling(): { size: number | null; set: import('../src/core/types').Sampling; shown: Record<SamplingKind, number | null>; typed: Record<SamplingKind, number | null> };
@@ -92,7 +96,6 @@ export interface LithicApi {
   /** The points on the view. */
   gmDrawn(): { shown: boolean; points: number; flagged: number } | null;
   retouchAngles(curveId: string): import('../src/compute/retouchAngle').RetouchAngleResult | null;
-  sharpEdge(curveId: string): import('../src/compute/sharpEdge').SharpResult | null;
   exportRetouchAnglesCsvText(): string;
   workingEdges(): {
     rows: Array<import('../src/compute/workingEdge').WorkingEdgeRow & { reasons: Partial<Record<string, string>>; focus: number | null }>;
@@ -102,7 +105,6 @@ export interface LithicApi {
   };
   exportWorkingEdgesCsvText(): string;
   exportFramesCsvText(): string;
-  exportEdgeSharpCsvText(): string;
   /** What the 3D view draws now: by id, the semilandmarks counted, and the curve coloured by its edge angles. */
   drawn(): { arrows: string[]; curves: string[]; landmarks: string[]; semilandmarks: number; regions: string[]; workingEdges: string[]; edgeColored: string | null };
   /** The ids hidden for the session. */
@@ -162,7 +164,6 @@ export interface LithicApi {
     range: { value: number; min: number; max: number; step: number; unit: string };
     contours: { thin: number; thick: number; shown: boolean } | null;
   };
-  nodule(): (import('../src/compute/sphere').SphereFit & { regions: string[] }) | null;
   exportRegionsCsvText(): string;
   figure(format: 'png' | 'svg'): Promise<{ layout: import('../src/render/figure').FigureLayout; data: string } | null>;
   axisGizmo(): { shown: boolean; letters: string[]; caption: string; frame: string; ends: Array<[number, number]> } | null;
@@ -319,6 +320,10 @@ export async function toScreen(page: Page, p: Vec3): Promise<{ x: number; y: num
   return { x: s.x, y: s.y };
 }
 
+/** Everything computed, and the folder's copy written since (without a folder there is none to write). */
+export const settled = (page: Page) =>
+  expect.poll(() => page.evaluate(() => window.lithicanalyst.idle() && !window.lithicanalyst.folderSavePending()), { timeout: 60_000 }).toBe(true);
+
 export const state = (page: Page): Promise<ProjectState> => page.evaluate(() => window.lithicanalyst.state());
 
 export const counts = (page: Page): Promise<{ arrows: number; curves: number }> =>
@@ -417,7 +422,7 @@ export const dist = (a: Vec3, b: Vec3): number => Math.hypot(a[0] - b[0], a[1] -
 /** Points of the measurement being taken. */
 export const measureDraftLength = (page: Page): Promise<number> => page.evaluate(() => window.lithicanalyst.measureDraft()?.length ?? 0);
 
-/** Distances added to one of the three samplings (34j), in % of the specimen's size: without one its angles are not measured. The last is the one shown. */
+/** Distances added to one of the two samplings (the edge's, which is EPA's too, and the bulb angle's), in % of the specimen's size: without one its angles are not measured. The last is the one shown. */
 export async function addDistances(page: Page, kind: SamplingKind, pcts: readonly number[]): Promise<void> {
   for (const p of pcts) await page.evaluate(([k, v]) => window.lithicanalyst.addSampling(k, v), [kind, p] as [SamplingKind, number]);
 }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { BSA_LEVEL_DEFAULT_MM, BSA_MIN_PROMINENCE, bsaSettingsOf, bulb, planeCoords, proximalPlane, referencePlane, surfaceOver } from '../src/compute/bulb';
+import { BSA_MIN_PROMINENCE, bulb, planeCoords, proximalPlane, referencePlane, surfaceOver } from '../src/compute/bulb';
 import { compareObservers } from '../src/compute/agreement';
 import { batchSpecimen, iccCsv, type BatchProject } from '../src/io/batch';
-import { emptyFlakeMeasures, EPA_METHODS, flakeMeasures, FLAKE_PROXIMAL_COLUMNS, type FlakeInput, type FlakeMeasures, type FlakeResult } from '../src/compute/flake';
+import { BULB_LEVEL_MEASURES, emptyFlakeMeasures, EPA_METHODS, flakeMeasures, FLAKE_PROXIMAL_COLUMNS, type FlakeInput, type FlakeMeasures, type FlakeResult } from '../src/compute/flake';
 import { flakeAngleHint, flakeHint, type HintArc, type MeasureHint } from '../src/compute/measureHint';
 import { addMeasurement, setBsaEnds, setBsaLevel } from '../src/core/actions';
 import { parseProjectFile, serializeProject } from '../src/core/schema';
@@ -10,7 +10,7 @@ import { emptyProject, ProjectStore } from '../src/core/store';
 import { flakesCsv } from '../src/io/csv';
 import { buildEdges, meshTopology, signedVolume } from '../src/compute/meshGeometry';
 import { frameMatrix } from '../src/core/frame';
-import type { Vec3 } from '../src/core/types';
+import { BSA_LEVEL_DEFAULT_MM, type Vec3 } from '../src/core/types';
 import { namedAngles, anglesAtMm } from './proximal';
 import { flakeT8, T8, t8Bulb, t8Dorsal, T8_RETOUCH, type Mesh } from './meshes';
 import { IPA_BAND_END, IPA_BAND_FALLBACK_START } from '../src/compute/ipa';
@@ -322,47 +322,77 @@ describe('the BSA\'s settings', () => {
     return s;
   };
 
-  it('the level: a step, in range, one undo step while typing; the default leaves the key out', () => {
+  it('the level is one of the settings the folder shares: a step, in range, one undo step while typing', () => {
     const s = flakeStore();
-    expect(bsaSettingsOf(s.state.flake)).toEqual({ level: 0.1, ends: null });
+    expect(s.state.sampling.bsa_level_mm).toBe(BSA_LEVEL_DEFAULT_MM);
     setBsaLevel(s, 0.2);
     setBsaLevel(s, 0.25);
     setBsaLevel(s, 0.256);
-    expect(s.state.flake.bsa).toEqual({ level: 0.26, ends: null });
+    expect(s.state.sampling.bsa_level_mm).toBeCloseTo(0.26, 9);
     setBsaLevel(s, 7);
-    expect(s.state.flake.bsa!.level).toBe(1);
+    expect(s.state.sampling.bsa_level_mm).toBe(1);
     setBsaLevel(s, -3);
-    expect(s.state.flake.bsa!.level).toBe(-1);
-    s.history.undo();
+    expect(s.state.sampling.bsa_level_mm).toBe(-1);
     expect(s.state.flake.bsa).toBeUndefined();
+    s.history.undo();
+    expect(s.state.sampling.bsa_level_mm).toBe(BSA_LEVEL_DEFAULT_MM);
     expect(s.history.canUndo).toBe(false);
   });
 
-  it('the ends: kept as set, back to the outline\'s by reset; each an undo step', () => {
+  it('the ends are this flake\'s own: kept as set, back to the outline\'s by reset; each an undo step', () => {
     const s = flakeStore();
     const ends: [Vec3, Vec3] = [[-1, 2, 0], [1, 2, 0]];
     setBsaEnds(s, ends);
-    expect(s.state.flake.bsa).toEqual({ level: 0.1, ends });
+    expect(s.state.flake.bsa).toEqual({ ends });
+    // (whatever the level)
     setBsaLevel(s, 0.3);
+    expect(s.state.flake.bsa).toEqual({ ends });
     setBsaEnds(s, null);
-    expect(s.state.flake.bsa).toEqual({ level: 0.3, ends: null });
+    expect(s.state.flake.bsa).toBeUndefined();
     s.history.undo();
     expect(s.state.flake.bsa!.ends).toEqual(ends);
+    expect(s.state.sampling.bsa_level_mm).toBe(0.3);
   });
 
-  it('the project file keeps them; a file from before has the default', () => {
+  it('the project file keeps both, each in its place; a level of the flake\'s own, from before, is not read', () => {
     const s = flakeStore();
     setBsaLevel(s, -0.05);
     setBsaEnds(s, [[-1, 2, 0.5], [1, 2, 0.5]]);
     const file = JSON.parse(JSON.stringify(serializeProject(s.state, 'test')));
-    expect(file.flake.bsa).toEqual({ level: -0.05, ends: [[-1, 2, 0.5], [1, 2, 0.5]] });
+    expect(file.sampling.bsa_level_mm).toBe(-0.05);
+    expect(file.flake.bsa).toEqual({ ends: [[-1, 2, 0.5], [1, 2, 0.5]] });
     expect(parseProjectFile(file).flake.bsa).toEqual(s.state.flake.bsa);
-    delete file.flake.bsa;
-    expect(bsaSettingsOf(parseProjectFile(file).flake)).toEqual({ level: BSA_LEVEL_DEFAULT_MM, ends: null });
+    expect(parseProjectFile(file).sampling.bsa_level_mm).toBe(-0.05);
     // a file always has them, the default too
-    expect(JSON.parse(JSON.stringify(serializeProject(flakeStore().state, 'test'))).flake.bsa).toEqual({ level: 0.1, ends: null });
+    const blank = JSON.parse(JSON.stringify(serializeProject(flakeStore().state, 'test')));
+    expect([blank.flake.bsa, blank.sampling.bsa_level_mm]).toEqual([{ ends: null }, BSA_LEVEL_DEFAULT_MM]);
+    // an older file: its ends stay, its level is the default
+    const older = { ...file, flake: { ...file.flake, bsa: { level: 0.3, ends: [[-1, 2, 0.5], [1, 2, 0.5]] } } };
+    delete older.sampling.bsa_level_mm;
+    expect(parseProjectFile(older).flake.bsa).toEqual({ ends: [[-1, 2, 0.5], [1, 2, 0.5]] });
+    expect(parseProjectFile(older).sampling.bsa_level_mm).toBe(BSA_LEVEL_DEFAULT_MM);
     // out of range, brought into it; ends that are not two points, dropped
-    expect(parseProjectFile({ ...file, flake: { ...file.flake, bsa: { level: 4, ends: [[1, 2]] } } }).flake.bsa).toEqual({ level: 1, ends: null });
+    const odd = parseProjectFile({ ...file, sampling: { ...file.sampling, bsa_level_mm: 4 }, flake: { ...file.flake, bsa: { ends: [[1, 2]] } } });
+    expect(odd.sampling.bsa_level_mm).toBe(1);
+    expect(odd.flake.bsa ?? { ends: null }).toEqual({ ends: null });
+  });
+
+  it('another level: another BSA, and another IPA, whose band begins at the bulb\'s end; the VI, taken up to the bulb\'s top, is there while the bulb is; the rest as it was', () => {
+    const at = (level: number) => run({ bsa: { level, ends: null } });
+    const r = run(), other = at(0.3), over = at(0.95);
+    expect([r, other, over].map((x) => x.bsaLevel)).toEqual([BSA_LEVEL_DEFAULT_MM, 0.3, 0.95]);
+    const VI = ['vi_0_5mm', 'vi_1_0mm', 'vi_1_5mm'] as const;
+    expect(Math.abs(other.measures.bsa! - r.measures.bsa!)).toBeGreaterThan(1);
+    expect(r.ipaBand!.from - other.ipaBand!.from).toBeGreaterThan(1);
+    expect(other.measures.ipa).not.toBe(r.measures.ipa);
+    for (const k of VI) expect(other.measures[k]).toBe(r.measures[k]);
+    // over the bulb's top there is none
+    for (const k of ['bsa', ...VI] as const) expect([r.measures[k] !== null, over.measures[k]], k).toEqual([true, null]);
+    expect(over.ipaBand!.fallback).toBe(true);
+    // the rest does not go by it
+    const same = Object.fromEntries(Object.entries(r.measures).filter(([k]) => !(BULB_LEVEL_MEASURES as readonly string[]).includes(k)));
+    expect(Object.keys(same).length).toBeGreaterThan(10);
+    for (const x of [other, over]) expect(x.measures).toMatchObject(same);
   });
 
   it('flakes.csv: the level and whether the ends were moved, among the proximal columns', () => {
@@ -710,7 +740,7 @@ describe('flake measures between observers (34d: annotations only)', () => {
   it('icc.csv: only the manual measurements of every observer, on two specimens or more', () => {
     const auto = { length: 1, width: 1, thickness: 1, surfaceArea: 1, volume: 1, sizeS: 1, closed: true };
     // each project stored its flake measures; they are not compared
-    const project = (annotator: string, r: FlakeResult, path: string, length: number): BatchProject => ({ path, state: flakeState(annotator, length), derived: { flake: { measures: r.measures }, regionTotals: { cortexRatio: 0.2 }, nodule: { radius: 3 } }, appVersion: 'x' });
+    const project = (annotator: string, r: FlakeResult, path: string, length: number): BatchProject => ({ path, state: flakeState(annotator, length), derived: { flake: { measures: r.measures }, regionTotals: { cortexRatio: 0.2 } }, appVersion: 'x' });
     const specimen = (file: string, ra: FlakeResult, rb: FlakeResult, la: number, lb: number) => {
       const ps = [project('A', ra, `${file}.A.json`, la), project('B', rb, `${file}.B.json`, lb)];
       return batchSpecimen(file, { project: ps[0], measures: { auto, vertices: null, box: null } }, ps.map((p) => ({ project: p, measures: { auto, vertices: null, box: null } })));

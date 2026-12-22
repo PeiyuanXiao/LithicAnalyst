@@ -2,8 +2,11 @@ import { backRidges, isBoundaryCurve, isUpperRegion, layerCurves, PLATFORM_OUTLI
 import type { Curve, ProjectState, Vec3 } from '../core/types';
 import { buildAdjacency } from './curvature';
 import { gmSteps, type GmRegionSource, type GmResult } from './gm';
-import { buildEdgesSteps } from './meshGeometry';
+import { buildEdgesSteps, type EdgeTable } from './meshGeometry';
+import { regionPlaneSteps } from './planes';
 import { assignBands, bandPiecesSteps, mergePieces, retouchSideSteps } from './retouchBand';
+import type { RetouchPiece } from './retouchAngle';
+import { faceCodeOf } from './retouchIndex';
 import { backPiece, facesOfPiecesSteps, flakeFacePieces, joinOpenEndsSteps, JOIN_REACH_EDGES, overPiecesSteps, piecesBesideSteps, polylineEdgesSteps, regionsSteps, smallerPieceSteps, type Partition } from './regions';
 import { runSync, type Steps } from './steps';
 import { PathSearch } from './surfacePath';
@@ -43,6 +46,28 @@ export function upperComponentsOf(st: RegionInput, part: Partition, platformSeed
   return out;
 }
 
+type Regions = ProjectState['regions'];
+
+/** The pieces the regions of these types lie in (`component`: the piece of each region in its layer, −1: none). */
+export const regionPieces = (regions: Regions, component: readonly number[], types: readonly string[]): Set<number> =>
+  new Set(regions.flatMap((r, i) => (types.includes(r.type) && (component[i] ?? -1) >= 0 ? [component[i]] : [])));
+
+/** What is told of each piece by the regions in it: the first that says something (null: nothing). */
+function byPiece<T>(regions: Regions, component: readonly number[], of: (r: Regions[number]) => T | null): Map<number, T> {
+  const out = new Map<number, T>();
+  regions.forEach((r, i) => {
+    const c = component[i] ?? -1, v = of(r);
+    if (v !== null && c >= 0 && !out.has(c)) out.set(c, v);
+  });
+  return out;
+}
+
+/** The pieces in a retouch layer. */
+export const retouchLayerPieces = (regions: Regions, lowerComponent: readonly number[]): Map<number, RetouchPiece> =>
+  byPiece(regions, lowerComponent, (r) => (r.type === 'retouch' ? { region: r.id, layer: r.retouchLayer ?? 1 } : null));
+
+/** The part of a flake (`FACE_…`) each upper piece is; a core-edge flake's back is of the dorsal side. */
+export const facePieces = (regions: Regions, upperComponent: readonly number[]): Map<number, number> => byPiece(regions, upperComponent, (r) => faceCodeOf(r.type) || null);
 
 /** Each retouch band's pieces (those a region of its own holds stay that region's), by the id of the region following its curve. */
 export function bandGroupsOf(st: Pick<ProjectState, 'specimen' | 'regions'>, part: Partition, bands: ReadonlyMap<string, { pieces: number[]; area: number }>, pieceAt: (part: Partition, p: Vec3) => number): Map<string, number[]> {
@@ -105,8 +130,16 @@ export interface RegionMesh {
   offset: Vec3;
 }
 
-/** A project's regions on a mesh, as the app finds them: its curves as mesh edges, cut into two layers, its retouch bands one piece each, and each region's piece. */
-export function* projectLayersSteps(st: RegionInput, mesh: RegionMesh): Steps<RegionLayers> {
+/** What finds an annotation's place on a mesh without the view: the face nearest a point, the vertex of it, and the way between two vertices along the edges. */
+export interface MeshFinder {
+  edges: EdgeTable;
+  meanEdge: number;
+  faceAt: (p: Vec3) => number;
+  nearestVertex: (p: Vec3) => number;
+  path: (a: number, b: number) => ArrayLike<number> | null;
+}
+
+export function* meshFinderSteps(mesh: RegionMesh): Steps<MeshFinder> {
   const { positions: pos, index: idx, offset: o } = mesh;
   const n = Math.floor(pos.length / 3);
   const edges = yield* buildEdgesSteps(idx, n);
@@ -141,6 +174,16 @@ export function* projectLayersSteps(st: RegionInput, mesh: RegionMesh): Steps<Re
     search.start(a, null);
     return search.reach(b) ? search.path(b) : null;
   };
+  return { edges, meanEdge, faceAt, nearestVertex, path };
+}
+
+/** A project's layers on its mesh, and the upper piece each lower one lies in. */
+export type ProjectLayers = RegionLayers & { upper: Partition; over: Int32Array };
+
+/** A project's regions on a mesh, as the app finds them: its curves as mesh edges, cut into two layers, its retouch bands one piece each, and each region's piece. */
+export function* projectLayersSteps(st: RegionInput, mesh: RegionMesh, finder: MeshFinder | null = null): Steps<ProjectLayers> {
+  const { positions: pos, index: idx, offset: o } = mesh;
+  const { edges, meanEdge, faceAt, nearestVertex, path } = finder ?? (yield* meshFinderSteps(mesh));
   const type = st.specimen.type;
   const chainsOf = function* (curves: readonly Curve[]): Steps<number[][]> {
     const chains: number[][] = [];
@@ -152,7 +195,7 @@ export function* projectLayersSteps(st: RegionInput, mesh: RegionMesh): Steps<Re
   const raw = yield* regionsSteps(pos, idx, edges, cuts.lower.flatMap((c) => c.chain));
   const boundary = cuts.upper.flatMap((c) => c.chain);
   const upper = yield* regionsSteps(pos, idx, edges, boundary);
-  yield* overPiecesSteps(raw, upper);
+  const rawOver = yield* overPiecesSteps(raw, upper);
   const pieceAt = (part: Partition, p: Vec3): number => {
     const f = faceAt(p);
     return f >= 0 ? part.region[f] : -1;
@@ -171,6 +214,8 @@ export function* projectLayersSteps(st: RegionInput, mesh: RegionMesh): Steps<Re
   const groups = bandGroupsOf(st, raw, bands, pieceAt);
   const { partition: lower, map } = mergePieces(raw, [...groups.values()]);
   const bandPiece = new Map([...groups].map(([id, pieces]) => [id, map[pieces[0]]]));
+  const over = new Int32Array(lower.count);
+  rawOver.forEach((u, piece) => (over[map[piece]] = u));
   // the platform: the smaller of what the outline parts
   let platformSeed: Vec3 | null = null;
   const outline = type === 'flake' ? st.curves.find((c) => c.attributes.type === PLATFORM_OUTLINE && c.closed) : undefined;
@@ -186,9 +231,30 @@ export function* projectLayersSteps(st: RegionInput, mesh: RegionMesh): Steps<Re
   return {
     lower,
     upper,
+    over,
     lowerComponent: st.regions.map((r) => (!inLowerLayer(st, r) ? -1 : r.curveId ? (bandPiece.get(r.id) ?? -1) : pieceAt(lower, r.seed))),
     upperComponent: upperComponentsOf(st, upper, platformSeed, pieceAt, ridges),
   };
+}
+
+/** The planes fitted to surface regions (`method: 'region'`), each to the triangles its regions lie on, by the plane's id; none for a plane without any. */
+export function* regionFitsSteps(st: Pick<ProjectState, 'planes' | 'regions'>, layers: RegionLayers, mesh: RegionMesh): Steps<Map<string, { centroid: Vec3; normal: Vec3; count: number }>> {
+  const out = new Map<string, { centroid: Vec3; normal: Vec3; count: number }>();
+  for (const p of st.planes) {
+    if (p.method !== 'region') continue;
+    const lower = new Set<number>(), upper = new Set<number>();
+    for (const id of p.regionIds) {
+      const i = st.regions.findIndex((r) => r.id === id);
+      if ((layers.lowerComponent[i] ?? -1) >= 0) lower.add(layers.lowerComponent[i]);
+      if ((layers.upperComponent[i] ?? -1) >= 0) upper.add(layers.upperComponent[i]);
+    }
+    if (!lower.size && !upper.size) continue;
+    const below = yield* facesOfPiecesSteps(layers.lower, lower);
+    const above = layers.upper && upper.size ? yield* facesOfPiecesSteps(layers.upper, upper) : [];
+    const fit = yield* regionPlaneSteps(mesh.positions, mesh.index, Uint32Array.from(new Set([...below, ...above])), mesh.offset);
+    if (fit) out.set(p.id, fit);
+  }
+  return out;
 }
 
 /** A specimen's points on its mesh, from the project alone, by the template (no surface semilandmarks by a grid: those look for the mesh along lines, with the view's tree). */

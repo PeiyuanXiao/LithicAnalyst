@@ -5,8 +5,8 @@ import { EDGE_ANGLE_STEP_MM, referenceOf } from './edgeAngle';
 import { measuredLine } from './measuredLine';
 import { arcLengths, nearestArc, pointAtArc } from './landmarks';
 import type { RetouchStation } from './retouchAngle';
-import { chordDepth, ERP_MAX_FILLED_SHARE, onPlan, RETOUCH_MERGE_GAP_MM, type LongestStretch, type RetouchEmptyReason, type RetouchIndexResult, type RetouchStationRow } from './retouchIndex';
-import { runsOf, withGapsFilled, type SharpSegment } from './sharpEdge';
+import { chordDepth, ERP_MAX_FILLED_SHARE, gapsReason, onPlan, RETOUCH_MERGE_GAP_MM, type LongestStretch, type RetouchEmptyReason, type RetouchIndexResult, type RetouchStationRow } from './retouchIndex';
+import { runsOf, withGapsFilled } from './runs';
 
 /**
  * Working edges: stretches of a curve that are measured on their own. The curve keeps its stations; a stretch only says
@@ -261,42 +261,6 @@ export function edgeLabels(state: { curves: readonly Curve[]; workingEdges: read
   };
 }
 
-/** A sharp stretch, or the part of one in a working edge (`segment`: the stretch's number, from 1). */
-export interface SharpPiece {
-  segment: number;
-  start: number;
-  end: number;
-  length: number;
-  /** The working edge it lies in, by label; empty: none. */
-  edge: string;
-}
-
-/** The sharp stretches of a curve, cut where a working edge begins or ends: the lengths still add up to the stretch's. */
-export function sharpPieces(segments: readonly SharpSegment[], placed: readonly PlacedEdge[], length: number, closed: boolean): SharpPiece[] {
-  const out: SharpPiece[] = [];
-  const tiny = TOLERANCE * Math.max(1, length);
-  segments.forEach((s, i) => {
-    const from = s.start, upto = s.start + s.length;
-    const cuts: number[] = [];
-    for (const e of placed) {
-      for (const at of [e.range.from, e.range.to]) {
-        // round a closed line, the place again each time round
-        for (const x of closed ? [at, at + length, at - length] : [at]) if (x > from + tiny && x < upto - tiny) cuts.push(x);
-      }
-    }
-    const marks = [from, ...[...new Set(cuts)].sort((a, b) => a - b), upto];
-    const wrap = (x: number) => (closed && length > 0 ? ((x % length) + length) % length : x);
-    for (let k = 0; k + 1 < marks.length; k++) {
-      const a = marks[k], b = marks[k + 1];
-      if (b - a <= tiny) continue;
-      const owner = placed[ownerAt(placed, wrap((a + b) / 2), length)];
-      const end = wrap(b);
-      out.push({ segment: i + 1, start: wrap(a), end: end === 0 && b > 0 ? length : end, length: b - a, edge: owner?.edge.label ?? '' });
-    }
-  });
-  return out;
-}
-
 // ---------------------------------------------------------------- the edges' own measures
 
 /** One curve measured. */
@@ -306,8 +270,6 @@ export interface EdgeCurve {
   closed: boolean;
   /** Its stations (none without a stated unit). */
   stations: ReadonlyArray<{ position: number; point: Vec3 | null }>;
-  /** Its sharp stretches; null: no threshold set. */
-  sharp: readonly SharpSegment[] | null;
 }
 
 /** One row of working_edges.csv; an implied edge (the whole of a curve without any) has an empty label. */
@@ -320,7 +282,6 @@ export interface WorkingEdgeRow {
   start_position: number;
   end_position: number;
   length: number;
-  sharp_length: number | null;
   retouched_length: number | null;
   retouch_perimeter: number | null;
   retouch_perimeter_dorsal: number | null;
@@ -379,7 +340,7 @@ export function workingEdgeDetails(input: WorkingEdgeInput): WorkingEdgeDetail[]
     const owners = positions.map((p) => ownerAt(own, p, L));
     const rowsAt = new Map<number, RetouchStationRow>();
     for (const r of retouch?.indices.stations ?? []) if (r.curveId === c.id) rowsAt.set(r.station, r);
-    const pieces = c.sharp ? sharpPieces(c.sharp, own, L, c.closed) : null;
+    const tooFarAt = new Set((retouch?.details ?? []).flatMap((d) => (d.curveId === c.id && d.reason === 'edge_too_far' ? [d.station] : [])));
     const targets: Array<{ placed: PlacedEdge | null; range: EdgeRange; index: number }> = own.length ? own.map((p, index) => ({ placed: p, range: p.range, index })) : [{ placed: null, range: { from: 0, to: L, length: L }, index: -1 }];
     for (const target of targets) {
       const { placed, range } = target;
@@ -396,7 +357,6 @@ export function workingEdgeDetails(input: WorkingEdgeInput): WorkingEdgeDetail[]
         start_position: range.from,
         end_position: range.to,
         length: n ? total : range.length,
-        sharp_length: pieces ? pieces.filter((p) => (implied ? true : p.edge === placed!.edge.label)).reduce((s, p) => s + p.length, 0) : null,
         retouched_length: null,
         retouch_perimeter: null,
         retouch_perimeter_dorsal: null,
@@ -426,7 +386,7 @@ export function workingEdgeDetails(input: WorkingEdgeInput): WorkingEdgeDetail[]
       }
 
       // the stretch's own retouched stations
-      let retouched = 0, filled = 0, removed = 0, dorsal = 0, ventral = 0, told = false, knownFaces = false;
+      let retouched = 0, filled = 0, tooFar = 0, removed = 0, dorsal = 0, ventral = 0, told = false, knownFaces = false;
       let largest = -1, focus: number | null = null;
       const taken = new Set(span);
       for (let k = 0; k < n; k++) {
@@ -435,7 +395,9 @@ export function workingEdgeDetails(input: WorkingEdgeInput): WorkingEdgeDetail[]
         const weight = weights[k];
         if (weight > 0) {
           retouched += weight;
-          if (r.filled) filled += weight;
+          // (one that nothing could fill in is a gap too)
+          if (r.filled !== false) filled += weight;
+          if (tooFarAt.has(k)) tooFar += weight;
           removed += weight * (r.removed_area ?? 0);
           if (r.depth_dorsal !== null) {
             told = true;
@@ -459,14 +421,14 @@ export function workingEdgeDetails(input: WorkingEdgeInput): WorkingEdgeDetail[]
         row.removed_volume = 0;
         if (volume === null) empty('mesh_open', ['erp']);
         else row.erp = 0;
-      } else {
+      } else if (whole.fitLength === null || volume === null) empty('mesh_open', ['removed_volume', 'erp', 'erp_filled_share']);
+      else {
         row.erp_filled_share = filled / retouched;
         if (!knownFaces) empty('no_faces', ['removed_volume', 'erp']);
-        else if (filled / retouched > ERP_MAX_FILLED_SHARE) empty('too_many_gaps', ['removed_volume', 'erp']);
+        else if (filled / retouched > ERP_MAX_FILLED_SHARE) empty(gapsReason(filled, tooFar), ['removed_volume', 'erp']);
         else {
           row.removed_volume = removed;
-          if (volume === null) empty('mesh_open', ['erp']);
-          else if (whole.removed_volume === null) empty(retouch.reasons.removed_volume ?? 'too_many_gaps', ['erp']);
+          if (whole.removed_volume === null) empty(retouch.reasons.removed_volume ?? 'too_many_gaps', ['erp']);
           else row.erp = whole.removed_volume + volume > 0 ? removed / (whole.removed_volume + volume) : null;
         }
       }

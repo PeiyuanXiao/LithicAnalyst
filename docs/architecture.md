@@ -147,7 +147,7 @@ keeps the selection and the undo history.
   panels (`ui/popover.ts`, one `Popovers` shared through `AppApi.popovers`) close on a press
   outside or Esc. The display settings are a panel over the view
   (`Sidebar.displayEl`, mounted by `App.buildDisplayControl`): rows of a label and its control, with
-  the switches of the configuration and Harris panels (annotate mode) and of a flake's profile panel, and the light ball
+  the switches of the configuration and Harris panels (annotate mode) and of a flake's profile panel (annotate and measure modes: `App.profileShown`, with `display.profile` left as it is, so the panel is back as it was after the present mode), and the light ball
   (`ui/lightBall.ts`, a 2D canvas drawn only when the light changes; it shares `lightFromDisc` in
   `render/lighting.ts` with the L key in `tools/toolController.ts`). The sidebar's left edge resizes
   it (`sidebarWidth` preference).
@@ -196,7 +196,7 @@ turn and comes back to this one. Planes keep their own `visible`, which is data.
 The type is one code in `SPECIMEN_TYPES`, and what it means is said where each thing is decided:
 
 * `core/fields.ts`: `offeredOptions` leaves a field that takes free text with nothing else, so `keyedOptions` gives `['custom']`, and `customValue` keeps what was typed; `isUpperRegion(type, specimen)` and `isBoundaryCurve` say there is no upper layer, `layerCurves` that the lower layer is cut by all the curves. `isCustomValue` knows nothing of the type: a preset code from another type keeps its label and is shown, not offered (`customField`), as older codes are.
-* `hasEdgeAngles` (`core/fields.ts`) is true of all three types, `hasWorkingEdges` of a flake alone. `measuresEdgeAngle` says which curves are measured: as the user said (`curve.edgeAngle`), else a `core_edge` on a core or a flake and an `edge` on a flake; none of a generic specimen's, whose types are free text. `takesWorkingEdges` is narrower: a flake's `edge` curves, while measured. Working edges (the W tool, E1…), the sharp edge, the retouch layers and the retouch indices go by it, so ticking another curve gives that curve its angles and nothing else. On a core, a generic specimen and a flake's other curves the tables' `working_edge` is empty (`edgeLabels`), and `sharpOf`, `sharpDerived` and `edge_sharp.csv` give nothing. What a type does not have stays in the state and the file (`workingEdges`, `sharpEdge`), and comes back with the type. A core's and a generic specimen's are called 边缘角度 in Chinese, a flake's 刃角, all of them edge angles in English, never EPA: the texts with a `.core` twin (`edgeAngleKey`). `batchSpecimen` leaves out what a file stored under another type, so the tables say the same as the open model. The symmetry references are every type's.
+* `hasEdgeAngles` (`core/fields.ts`) is true of all three types, `hasWorkingEdges` of a flake alone. `measuresEdgeAngle` says which curves are measured: as the user said (`curve.edgeAngle`), else a `core_edge` on a core or a flake and an `edge` on a flake; none of a generic specimen's, whose types are free text. `takesWorkingEdges` is narrower: a flake's `edge` curves, while measured. Working edges (the W tool, E1…), the retouch layers and the retouch indices go by it, so ticking another curve gives that curve its angles and nothing else. On a core, a generic specimen and a flake's other curves the tables' `working_edge` is empty (`edgeLabels`). What a type does not have stays in the state and the file (`workingEdges`), and comes back with the type. They are called edge angles, 边缘角度 in Chinese, on every type; EPA is a flake's angle at the platform alone. `batchSpecimen` leaves out what a file stored under another type, so the tables say the same as the open model. The symmetry references are every type's.
 * `core/actions.ts`: `isScarRegion` keeps "scar" a word, with no scar made; `setSpecimenType` moves frames only across `flake`, so `core` and `generic` share one, and `updateSpecimen` clears a core's corrections by face whichever of the two turned it.
 * `App.isCore`, `isGeneric` and the sections' `visible` choose tools, panels and exports (`App.exportables`, `batchOutputs`, whose kinds may name who they are for). `compute/planes.ts` holds `planeMethodsOf`. `arrowColorModeOf` falls back to one colour without changing the user's display setting, which comes back with the type. `App.inLowerLayer` keeps out the regions with `auto: true` that a flake left, which on a core go by being upper.
 
@@ -351,7 +351,7 @@ camera moves: no coordinates change.
 
 ### How a measure was taken
 
-A row of a measure in the measure mode shows on the model how it was taken. What is drawn is only what the measuring functions returned, so what is drawn is what was computed: they return the numbers and their construction together (`MorphDimensions.construction`, `TechDimensions.construction`, `FlakeResult.construction` in original coordinates, `FrameMeasures.box`, `SymmetryComputed.parts` and `.plane`, the stations of `EdgeAngleResult`, `SharpResult.mask`, `SphereFit`). None of this is stored: `symmetryValues` hands on the values alone, and `computeDerived` picks what it stores from a `FlakeResult`.
+A row of a measure in the measure mode shows on the model how it was taken. What is drawn is only what the measuring functions returned, so what is drawn is what was computed: they return the numbers and their construction together (`MorphDimensions.construction`, `TechDimensions.construction`, `FlakeResult.construction` in original coordinates, `FrameMeasures.box`, `SymmetryComputed.parts` and `.plane`, the stations of `EdgeAngleResult`). None of this is stored: `symmetryValues` hands on the values alone, and `computeDerived` picks what it stores from a `FlakeResult`.
 
 * `compute/measureHint.ts` (pure) turns those into a `MeasureHint`: lines, dots, arcs and pieces of surface, each `current` (the measure of the row) or `other` (the rest of the drawing). An arc carries its vertex and its two directions, so the tests can read the angle back. An empty value gives null. `MEASURE_HINT_PARAMETERS` holds the delay and the shares that size arcs and such.
 * `render/hintLayer.ts` draws one in the overlay (so figures leave it out): `Line2` lines of a constant width on the screen, point sprites, CSS labels that let the pointer through, all without a depth test and over everything else. Pieces of surface share the mesh's vertex buffer; the platform shows through the model, a whole model or a symmetry reference's side A is tinted where it is seen (seen through, it would only add up to a blur). A symmetry reference's plane is drawn by the fitted planes' own `PlaneVisual` (`render/planeLayer.ts`: disc, normal toward side A, and where it cuts the model), so the two look alike whatever the planes' look becomes; over the deviation the mesh shows its colours for a while (`MeshView.setOverrideColors`).
@@ -390,7 +390,7 @@ camera on the frame (looking along −Z, +Y up); nothing transforms the model or
   The constants are `NORMAL_FRAME`, written with the frame and into the manifest. The mesh's closedness comes from the
   measure pass, so `App.frameByNormals` waits for it. A frame turned afterwards keeps its `normals`.
 * **A folder's default frame** (`App.defaultFrame`, `LithicAnalyst/default-frame.json`; none, `normals` or `model`; none
-  at first): shared in the folder like the sharp edge's rule. At the end of `openWorkspaceMesh`, `giveDefaultFrame` sets
+  at first): shared in the folder like the settings of the measurements. At the end of `openWorkspaceMesh`, `giveDefaultFrame` sets
   it (`applyDefaultFrame`, one undo step) on a core or a generic specimen that has no frame and never was given one
   (`wantsDefaultFrame`), and notes `specimen.defaultFrameApplied`. The note is in the step's *before* state too, so that
   neither undoing it nor clearing the frame lets it come back. Left alone: a specimen with a frame, whatever the setting
@@ -698,11 +698,11 @@ tools, panels and exports; nothing loads or goes when it changes. `setSpecimenTy
   panel and `derived.flake`. The summary export reads `derived.flake` from the project files, as it does the regions.
 * **Profile panel** (`ui/profilePanel.ts`, a `floatingPanel`): SVG drawings of `FlakeResult.section` and of the cross-section, one scale for both;
   `App.moveProfile` cuts at most once a frame (`crossSectionAt`), `ringLayer` (a solid `BorderLayer`) shows it on the model. Its place and the
-  position of the slider are view state, never in the file.
+  position of the slider are view state, never in the file. The names of the distances shown stand beside their points, and a side is made wider than its margin where one would not be whole.
 
 ## The proximal end
 
-PSIA, BSA, VI and the mesh's edge at P are flake measures like the rest (EPA and the bulb angle are apart, at the user's distances, see "Sampling distances"): `flakeMeasuresSteps` computes them with the others,
+PSIA, BSA, VI and the mesh's edge at P are flake measures like the rest (EPA and the bulb angle are apart, at the user's distances, see "Settings of the measurements"): `flakeMeasuresSteps` computes them with the others,
 each with its construction, `FLAKE_EMPTY_REASONS` (now also `no_ventral`, `no_bulb`, `bulb_one_side`, `band_too_small`, `pop_off_platform`,
 `bulb_open`) says why one is empty, and `derived.flake.measures` keeps the latest. The bulb's own work is in `compute/bulb.ts` (pure, in
 steps); its named constants go into `FLAKE_PARAMETERS`.
@@ -736,7 +736,7 @@ The depth runs from S₀ (`FlakeConstruction.depth.S`), the vertex of the bulb a
   stays the same (`BSA_REF_TRIM` σ̂). σ̂ is the surface's noise (`FlakeResult.bsaReference`, stored). The ventral face is the upper-layer region of that type,
   as the regions cut it (`App.ventralFaces`).
 * **The main bulb** (`bulbSteps`): the heights of the ventral vertices over the plane; the vertices at or above the level L
-  (`state.flake.bsa.level`, mm) joined along the triangles' edges (union–find) into parts; the main bulb is the part that comes nearest P,
+  (`sampling.bsa_level_mm`) joined along the triangles' edges (union–find) into parts; the main bulb is the part that comes nearest P,
   within `BSA_NEAR_POP_MM` (of two as near, the larger). Its outline is the iso-line at L on the triangles round it (marching triangles, the
   segments joined into lines), not the region's border.
 * **Is it a bulb** (32b): not when its top stands less than `BSA_MIN_PROMINENCE` σ̂ over the plane (`no_bulb`), whatever the ends; not
@@ -764,10 +764,11 @@ The depth runs from S₀ (`FlakeConstruction.depth.S`), the vertex of the bulb a
   profile panel's marks and line. `FlakeResult.ipaBand` goes into `derived.flake.ipaBand`.
 * **Mesh at P** (`meshEdgeNearSteps`): the mean length of the mesh's edges with both ends within `POP_MESH_RADIUS_MM` of P, from the edge table
   built once a model. It says how far the bulb's numbers can be trusted; the list shows it receding.
-* **Settings**: `setBsaLevel` (clamped to `BSA_LEVEL_RANGE_MM`, `BSA_LEVEL_STEP_MM`) and `setBsaEnds` are `SetFlakeCommand`s; changes of the
-  level less than `MERGE_WINDOW_MS` apart make one undo step. A flake without `bsa` uses `defaultBsaSettings()`.
+* **Settings**: the level is one of the settings of the measurements, a folder's: `setBsaLevel` (clamped to `BSA_LEVEL_RANGE_MM`, `BSA_LEVEL_STEP_MM`) is a
+  `SetSamplingCommand`, changes less than `MERGE_WINDOW_MS` apart make one undo step, and `FlakeResult.bsaLevel` says which level the measures were taken at. The ends are
+  the flake's own: `setBsaEnds` is a `SetFlakeCommand`, and a flake has no `bsa` while none was moved.
 * **Measure list**: the flake's groups are technological axis, morphology, whole, proximal end; the proximal end lists platform width and depth,
-  platform area, the EPA with its distances before it (the method of `#epa-method`, a column a distance), IPA, PSIA, the bulb angle with its own (a table: three points, two lines, by distance), BSA with its level before it, VI (a table: 0.5, 1.0,
+  platform area, the EPA (a column a distance, those of the edge angles), the bulb angle with its settings before it (a column a distance), both by the method of `#epa-method` under the group's title, IPA, PSIA, BSA with its level before it, VI (a table: 0.5, 1.0,
   1.5 mm) and the mesh's edge at P. Each cell's hint draws only the returned geometry: PSIA's lines and arc; the bulb angle's points, chord and
   arc; BSA's plane (a `patch` prim: a disc of radius R round P, as far as it was fitted), outline, ends, lines and arc; VI's strip, its top
   and its highest and lowest samples; IPA's band (above); the platform depth from S₀; the mesh's edges round P.
@@ -789,44 +790,54 @@ The profile panel has two pages (`profile-page`: sections, bulb; view state). `u
 plane's normal, +Y up: the lines of equal height over a window round the bulb and P (`windowContoursSteps`, `bulbWindow`; at most
 `WINDOW_CONTOUR_MAX` levels, else the interval doubles), the level's outline thicker, P, the two ends, the lines to them and the arc, the top,
 the VI strips, a faint circle of radius R round P where the plane was fitted (the window stays the bulb's, so the circle may run off it),
-and a scale bar. The level box sets `bsa.level` on change; an end dragged lets go onto the outline (Shift: onto the ventral
+and a scale bar. The level box, with the folder's mark, sets the level on change; an end dragged lets go onto the outline (Shift: onto the ventral
 surface under the pointer, `surfaceOverSteps`, in slices) and `App.dropBulbEnd` keeps the other end where it is; "Reset" clears `bsa.ends`. Why the BSA
 is empty shows as a warning pill, over the drawing when there is one (an open bulb's ends can still be set). The page has no image export.
 
-## Sampling distances
+## Settings of the measurements
 
-Where an edge angle, a flake's EPA and its bulb angle are taken: **d = k × S** along the section from its corner, k a percentage the user gives, S the specimen's size,
-the cube root of its volume (`specimenSize`; `AutoMeasurements.sizeS`). One shape at two sizes has the same angles at one k, which a distance in mm does not give. A mesh that is not
-closed has no volume and no S, so none of these angles (`not_closed`). What else the sections use stays in mm (the stations' spacing, the smoothing,
-the two lines' chord, the surface average's slab), so without a stated unit nothing is measured either. S is shown once a card: in the settings' own title row, or, where a card has two blocks of settings (a flake's proximal angles), in the group's title (`SizeText`).
-The folder at the end of each block's title row says that a folder shares the distances.
+What a measurement is taken with and no annotation shows is a folder's, never one specimen's: the distances of the angles, the fitted length of the retouch indices (w) and the level of the bulb's outline. They are
+`ProjectState.sampling` (`core/types.ts`): `edge` and `bulb` (up to `SAMPLING_MAX_VALUES` values and a sweep: start, end, step), `retouch_fit_pct` and `bsa_level_mm`. Every change is one `SetSamplingCommand` (`addSamplingValue`,
+`removeSamplingValue`, `setSamplingSweep`, `setRetouchFitPct`, `setBsaLevel`). In a folder `App.keepFolderSampling` copies them to `LithicAnalyst/sampling.json` (a read-only folder: for the session, and in the ZIP of projects), and `applyProject` and a new
+project take the folder's without being marked as edited; a single model's stay in its project file. The folder at the end of each one's row says that a folder shares it (`sharedMark`).
 
-* **The settings** are `ProjectState.sampling` (`core/types.ts`), by kind (`edge`, `epa`, `bulb`): up to `SAMPLING_MAX_VALUES` values and a sweep (start, end, step). Nothing is measured
-  until a value is added. `compute/sampling.ts` (pure) has the rules: `parsePct` (over 0, at most 100, two decimals), `distanceAt`, `sweepValues` (none over `SWEEP_MAX_VALUES`), `tooCoarseFor`
-  (`COARSE_DISTANCE_EDGES` mean edges). Changes are Commands (`addSamplingValue`, `removeSamplingValue`, `setSamplingSweep`). In a folder `App.keepFolderSampling` copies them to
-  `LithicAnalyst/sampling.json`, and each project opened takes the folder's, as with the sharp edge's rule; a single model's stay in its project file.
+What goes by the specimen's size is a percentage of **S**, the cube root of its volume (`specimenSize`; `AutoMeasurements.sizeS`): an angle is taken at **d = k × S** along the section from its corner, the original surface lines are fitted to w = k × S. One shape at two
+sizes has the same angles and the same ERP at one k, which a length in mm does not give. A mesh that is not closed has no volume and no S, so none of these (`not_closed`, `mesh_open`). What else the sections use stays in mm (the stations' spacing, the smoothing,
+the two lines' chord, the surface average's slab), so without a stated unit nothing is measured either. `compute/sampling.ts` (pure) has the rules: `parsePct` (over 0, at most 100, two decimals), `distanceAt`, `sweepValues` (none over `SWEEP_MAX_VALUES`), `allPcts` (the values and
+the sweep's, each once, smallest first), `tooCoarseFor` (`COARSE_DISTANCE_EDGES` mean edges).
+
+* **The distances of the angles**: no angle is measured until a value is added. `edge` serves the edge angles and a flake's EPA, which is the angle of the edge between the platform and the dorsal face; `bulb` the bulb angle (`FLAKE_ANGLE_SAMPLING`). The block of settings is `ui/samplingBlock.ts`: the
+  edge's in the card of the edge angles, the bulb angle's in that of the proximal angles, where the EPA without a distance is a button to the edge's box (`App.openEdgeSampling`), and a column of the EPA's table picks the same value as the chip there. S is shown once a card: in the settings' own title row, or in the
+  group's title (`SizeText`). Which value is shown (`samplingShown`) and what is typed (`samplingTyped`) are view state, never in the file.
 * **What is computed** (`App.updateEdgeAngles`, `EdgeAngleEntry`): the sections once a curve (`edgeSectionsSteps`: both ways from the edge, as far as the largest distance needs and some
   room), then the angles at the distances not computed yet (`edgeAnglesOnSteps`), each set kept as a part. So a value added is one pass over sections there already; they are cut again only when they end
   before it. A value deleted computes nothing: `pickPcts` picks the values there are from the parts, and an undo finds the rest of them still there. The distances and the reach are read together, before the sections are cut: a value added meanwhile may lie past their ends, and is left to the computation it asks for. EPA and the bulb angle come from the long section's two sides at once (`flakeAngles`).
-* **Typing** (`App.typeSampling`) computes no angle: it draws the distance. The settings block is `ui/samplingBlock.ts`, one for each kind; which value is shown (`samplingShown`) and what is typed (`samplingTyped`) are view state, never in the file.
-* **The coverage on the model** (`App.syncCoverage`, `render/coverageLayer.ts`): at most once a frame, in the measure mode while the card with the settings is open and "Sampling coverage" is on in the Display menu.
+* **Typing** (`App.typeSampling`) computes no angle: it draws the distance. The fitted length is typed the same way (see "The retouch mode").
+* **The coverage on the model** (`App.syncCoverage`, `render/coverageLayer.ts`): at most once a frame, in the measure mode while the card with the settings is open (for the EPA, either of the two cards) and "Sampling coverage" is on in the Display menu.
   `edgeCoverage` gives, per distance, the points at d on both ways of every station, joined into a line on each side (broken where a section ends before d), and for the value shown and the one
   typed the rows of points between them and the edge, laid as a strip. Of the edge angles only one curve's are drawn, `App.edgeCurveShown`: the curve selected, or the only one measured; with several measured and none selected, nothing. They follow the sections, so they lie on the surface; the layer pulls them a little toward the eye. The one shown is
   solid with its strip, the other values dashed, the one typed dashed with a pale strip, a sweep's thin. EPA's and the bulb angle's are the length of the long section itself, with a dot at each distance.
 * **One station's section** (`ui/edgeSectionPage.ts`, the profile panel's edge page): the section at `App.edgeStationAt`, with the points of every distance and the construction of the one shown; a slider, the chart and the station's section on the model go together.
-* **The sweep** is worked out only for an export, with its progress, and is never kept: `App` takes the open model's from the sections (cutting them farther when they must), a folder's from `projectAnglesSteps`
-  (`compute/projectAngles.ts`, run in the batch worker by `io/meshMeasurer.ts`), which also takes the angles of a project whose stored ones are of other distances than the folder's. `expectedSweepRows` says how many rows there will be, for the dialog, where the edge angles' sweep and that of a flake's EPA and bulb angle are two items (`SWEEP_FILES`), each to be left out by itself.
+* **The sweep** is worked out only for an export and is never kept: its rows go into `edge_angles.csv` and `flake_angles.csv` with those of the values. `App.sweptEdgeAngles` takes the open model's from the sections (cutting them farther when they must), with its progress; a folder's come from the batch worker (below).
+  `expectedAngleRows` says how many rows the two files will have, for the dialog.
+* **A folder's summary** goes by the folder's settings as they are now. `withSampling` gives them to every specimen, `resultsToMeasure` (`io/batch.ts`) says which of its stored results were taken with others, or do not say with which: the angles by their percentages, a flake's measures by `bsaLevel`, the retouch
+  indices by `fitPct`; every sweep is one of them. One whose results are marked `unfinished` ("Results that are not out yet") has all of them measured, the regions, planes and symmetry too (`ResultsAsked.regions`), and a flake with retouch regions but no station stored its retouch: files written
+  before there was the mark may hold indices of 0. `App.resultsOfFolder` has them measured from the model, one specimen after the other, in the batch worker (`MeshMeasurer.results`; counted in the progress, stopped by its button), by `projectResultsSteps` (`compute/projectResults.ts`, pure): the functions the app itself uses,
+  on the regions of `projectLayersSteps`, with a `TriangleBvh` in place of the view's tree. One that fails is listed in `failures.csv` and keeps its other tables; what goes by the settings is then empty (`withResults`), never as other settings gave it, and so is all the rest of one marked `unfinished`. The points for geometric morphometrics are made in their own pass (`App.gmOfFolder`), also for one so marked; where that fails they are empty and listed.
+  The view's tree sorts the triangles its own way and the worker leaves them as the file has them, so nothing measured may go by their order: the samples of the mirror deviation follow the vertices' numbers, and which of a section's two ways is the first goes by a direction (`ways` in `compute/retouchAngle.ts`).
 
 Timed on the generated model of about 2 million triangles, 214 mm of edge, 213 stations (`npm run bench`; the longest stretch between two yields in brackets): the sections 35 ms (2) for 10 % of S and
 84 ms (3) for 30 %; a distance added, 28 ms (4) at 10 % and 82 ms (2) at 30 %; a distance typed, 2 ms; a sweep of 15 distances, 246 ms (2). In the app on a model as large: from Enter to the new angles 60 to 150 ms, the 40 ms
 they wait for further changes included, with no pause over 15 ms; what typing draws is made in 4 to 9 ms and shown with the next frame; deleting takes 6 ms.
+Another fitted length (10e) refits those 213 stations, all retouched, in 0.2 s (1). In the app, on T8 with 2.1 million triangles and 62 retouched stations, the new indices are on the screen about 160 ms after Enter (260 ms the first time), the 60 ms they wait
+for further changes included, with no pause over 30 ms.
 
 ## Edge angles
 
-**Which curves.** The card of the edge angles (`edgeAngleSection`) is always there in the measure mode, whatever the type: it lists every curve with a box that says whether it is measured (`setCurveEdgeAngle`, a Command; the box does not select the row), and nothing in the annotate mode asks. The rows are kept while the curves are the same ones, since the results come in curve by curve. Without a curve its title says so, without a stated unit too. The chart, the means and the rest (`#edge-results`) are there once a curve is measured and a distance given, and are `App.edgeCurveShown`'s.
+**Which curves.** The card of the edge angles (`edgeAngleSection`) is always there in the measure mode, whatever the type: it lists every curve with a box that says whether it is measured (`setCurveEdgeAngle`, a Command; the box does not select the row), and nothing in the annotate mode asks. The rows are kept while the curves are the same ones, since the results come in curve by curve. Without a curve its title says so, without a stated unit too. The chart and the rest (`#edge-results`) are there once a curve is measured and a distance given, and are `App.edgeCurveShown`'s.
 
 `compute/edgeAngle.ts` is pure: `referenceCurve`, then per station a section (`sectionByPlane` with a `SectionReach`: the BVH, `render/bvhPlane.ts`, also prunes by the
-sphere), A on it and the two ways along the line, for three points and two lines; and from the same A the surface average (below). `App.updateEdgeAngles` runs it in slices, per curve and only for what changed ("Sampling distances"), and keeps the results
+sphere), A on it and the two ways along the line, for three points and two lines; and from the same A the surface average (below). `App.updateEdgeAngles` runs it in slices, per curve and only for what changed ("Settings of the measurements"), and keeps the results
 in `App.edgeResults`; they go to `derived.edgeAngles`, which the summary export reads as it does the regions. In the measure mode the selected curve is drawn by `render/edgeAngleLayer.ts` (`Line2`
 with vertex colours, one hue, along the curve's own points by `valuesAlongCurve`: straight lines between stations would cut through the mesh; the curve layer then draws only its label, `drawnElsewhere`, since two lines at one depth fight) with a scale of two numbers (`#edge-legend`), and `ui/edgeAngleChart.ts` draws the angle along it in the section
 of the edge angles.
@@ -841,37 +852,32 @@ sides' area-weighted normal sums, and the angle is 180° less the angle between 
 coarse that no centre falls within d. The candidates come from the same BVH with `SectionReach.slab`, so each station looks at the triangles near it
 alone, inside the same `Steps`.
 
-**A stretch's value** is, for all three methods, the plain mean of its stations' angles. The surface average is taken once per station, not once
-over the whole stretch as Artifact3-D does it: the sums of normals of a curved or closed edge would partly cancel out. Nothing but the angles is kept.
+**Station by station, and no mean**: a curve often has stretches with very different angles, and a mean over them is none of them, so a mean is left to
+R, over the stations the user wants (the example in `docs/project-format.md`). The surface average is taken once per station too, not once
+over a whole stretch as Artifact3-D does it: the sums of normals of a curved or closed edge would partly cancel out. Nothing but the angles is kept.
 
-**One method at a time.** `#edge-method` over the chart is `App.edgeMethod`: the chart's lines, the means, the colours of the edge and a
-working edge's means are all by it. `#epa-method` over the proximal angles is `App.epaMethod` (three points or two lines: the EPA has no surface
-average) and picks the EPA row of the flake's card. Each is a preference of its own (`edgeMethod`, `epaMethod`; three points at first), never in
-the project file. Exports have every method and distance whichever is shown. The sharp edge's rule keeps a method of its own, as it is written to
-the file and shared in the folder; changing the rule moves the buttons to its method.
+**One method and one distance at a time.** `#edge-method` over the chart is `App.edgeMethod`: the chart's line, the colours of the edge and the station's
+section are by it. `#epa-method` under the title of the proximal angles is `App.epaMethod` (three points or two lines: neither has a surface
+average) and picks the row of the EPA and of the bulb angle alike. Each is a preference of its own (`edgeMethod`, `epaMethod`; three points at first), never in
+the project file. The distance shown is `App.samplingPick('edge')`, a chip of the settings. Exports have every method and distance whichever is shown.
+
+**The chart** (`ui/edgeAngleChart.ts`) takes its lines as `ChartSeries`, built by the sidebar: the distance shown in one hue, retouch layers in one ordered hue with dashes. Where the method and the distance shown have no angle at any station of the
+stretch shown (all of the curve, or a working edge's stations by `edgeLabels`, as `edge_angles.csv` says them), one line stands in its place with the reason (`ChartInput.empty`, `noAngle` in the sidebar): the mesh is not closed, the section ends too soon, no triangles
+on one side, or a mesh too coarse for the surface average (with the mean edge length when the slab was made thicker for it, `coarseMeshMm`, and the distance is one the mesh is too coarse for, `tooCoarseFor`; the tooltip of a single gap says it too).
 
 **A station's drawing.** With the surface average shown, `EdgeAngleChart.onHover` and `onPress` say the value nearest the pointer; the hint
 `edgesfa:<curve>|<station>|<percentage>` tints the two groups of triangles. They are worked out for that station alone
 (`surfaceAverageStation`, `App.surfaceFacesAt`), by the function that measured it; no lists of triangles are kept.
 
-**The table of means** (`compute/edgeAngle.ts`: `edgeAngleMeans`, pure; `App.edgeAngleMeansOf`): under the chart, a `measureTable` of one row,
-the method shown, by distance, over the stretch the chart shows (`edgeChoice`: all of the curve, or a working edge's
-stations by `edgeLabels`, as `edge_angles.csv` says them). The chart, the colours of the edge and the station's section show one distance, `App.samplingPick('edge')`; a chip of the settings or a cell of the table sets
-it (the cell is marked, `is-chosen`), and so does the sharp edge's rule. A cell's tooltip gives the
-SD and the number of stations, or why it is empty (a surface average without triangles on one side: "Mesh too coarse" with the mean edge length when
-the slab was made thicker for it, `coarseMeshMm`, and the distance is one the mesh is too coarse for, `tooCoarseFor`; the chart's tooltip says it too); the pointer on it draws its mean on the chart (`EdgeAngleChart.setMean`, dashed) and,
-after the usual delay, its stations on the model (hint `edgemean:<curve>|<edge>|<method>|<percentage>`, never pinned). In
-`edge_angle_means.csv` the same means come from the angles as `edge_angles.csv` writes them, to ten decimals, so R gets them back to 1e-9.
-
-**The line measured** (`compute/measuredLine.ts`, pure): `measuredLine(curve, state)` is what a curve is measured along: a flake's edge without what runs along the closed platform outline, any other curve as it is. It needs the state alone, no mesh, so the app, the tables and the summary export all get the same line, and it is kept per `points` array (curves change by being replaced). Everything that measures goes through it: the stations (`updateEdgeAngles`, `updateRetouchAngles`, `sectionAtStation`), `sharpOf`, the working edges (`edgeAxis`, `edgeLabels`, the actions and the layer), the colours along the curve. What cuts the regions or draws the curve itself reads the curve. `App.lineOf` is the shorthand. GM goes on cutting the edge at the platform ends itself (`edgeLine`).
+**The line measured** (`compute/measuredLine.ts`, pure): `measuredLine(curve, state)` is what a curve is measured along: a flake's edge without what runs along the closed platform outline, any other curve as it is. It needs the state alone, no mesh, so the app, the tables and the summary export all get the same line, and it is kept per `points` array (curves change by being replaced). Everything that measures goes through it: the stations (`updateEdgeAngles`, `updateRetouchAngles`, `sectionAtStation`), the working edges (`edgeAxis`, `edgeLabels`, the actions and the layer), the colours along the curve. What cuts the regions or draws the curve itself reads the curve. `App.lineOf` is the shorthand. GM goes on cutting the edge at the platform ends itself (`edgeLine`).
 
 ## Retouch layers
 
-`compute/retouchAngle.ts` is pure, and shares the stations with the edge angles (`stationPlan`). It takes the partition's piece of each triangle and the pieces in a layer: `SectionLine.faces` says which triangle each stretch of a section lies in, so a layer's ends come from the regions themselves, with no choice of curves to make. `App.updateRetouchAngles` runs after the regions are resolved, in slices, along the curves that take working edges, only for what changed (`partitionVersion` and the pieces are in the key), and only when there is a retouch region: the section there is the whole plane, not the sphere of the edge angles.
+`compute/retouchAngle.ts` is pure, and shares the stations with the edge angles (`stationPlan`). It takes the partition's piece of each triangle and the pieces in a layer: `SectionLine.faces` says which triangle each stretch of a section lies in, so a layer's ends come from the regions themselves, with no choice of curves to make. `App.updateRetouchAngles` runs after the regions are resolved, in slices, along the curves that take working edges, only for what changed (`partitionVersion` and the pieces are in the key), and only when there is a retouch region: the section there is the whole plane, not the sphere of the edge angles. On a closed section each way goes all round it, back to the edge, so both are as long.
 
 ## Retouch indices
 
-`compute/retouchIndex.ts` is pure and takes no mesh edges or regions as such: `faceOf` says which part of the flake each triangle lies in, `pieceOfFace` and `pieces` which are in a retouch layer, so tests hand them over triangle by triangle. `compute/retouchAngle.ts` keeps what it cut: `retouchSectionsSteps` returns, beside the angles, each retouched station's two ways along the section (`StationSection`: polyline, triangle of each stretch, arc lengths) and the layers along them. These stay in memory, in `App.retouchResults`, and never reach the file, so a change of the fitted length refits without cutting the mesh again. `App.updateRetouchIndices` runs after the retouch layers (`updateRetouchAngles` schedules it) and on changes of the flake's data or the specimen, in slices and keyed by all it reads; the frame of the plan and its outline (`segmentFrameSteps`, `segmentOutlineSteps`, each a pass over the mesh) and the triangles' parts (`faceOfTrianglesSteps`) are kept while their own inputs stay. `RetouchIndexResult` holds what is stored (`indices`), and what is only for the screen: `reasons`, and `details`, per station, with the reason and the fit. The settings are `flake.retouch`, changed by `setRetouchFitLength`, `setRetouchAxis` and `setRetouchFlip`; in the state the key is absent while they are the default (`retouchSettingsOf`), a file always has it. The summary export reads `derived.retouchIndices`, as it does the retouch layers.
+`compute/retouchIndex.ts` is pure and takes no mesh edges or regions as such: `faceOf` says which part of the flake each triangle lies in, `pieceOfFace` and `pieces` which are in a retouch layer, so tests hand them over triangle by triangle. `compute/retouchAngle.ts` keeps what it cut: `retouchSectionsSteps` returns, beside the angles, each retouched station's two ways along the section (`StationSection`: polyline, triangle of each stretch, arc lengths) and the layers along them. These stay in memory, in `App.retouchResults`, and never reach the file, so a change of the fitted length refits without cutting the mesh again. `App.updateRetouchIndices` runs after the retouch layers (`updateRetouchAngles` schedules it; while the regions or the layers are still due it does nothing, for with no station yet the indices would come out 0, and `retouchResult` has none to show) and on changes of the flake's data or the specimen, in slices and keyed by all it reads; the frame of the plan and its outline (`segmentFrameSteps`, `segmentOutlineSteps`, each a pass over the mesh) and the triangles' parts (`faceOfTrianglesSteps`) are kept while their own inputs stay. `RetouchIndexResult` holds what is stored (`indices`), and what is only for the screen: `reasons`, and `details`, per station, with the reason and the fit. The flake's own settings are `flake.retouch`, changed by `setRetouchAxis` and `setRetouchFlip`; in the state the key is absent while they are the default (`retouchSettingsOf`), a file always has it. The fitted length is a folder's (`sampling.retouch_fit_pct`, "Settings of the measurements"): what goes by it is empty without the specimen's size (`mesh_open`), and the rest, from GIUR to the curvature, does not go by it. Where the two lines meet farther from the edge than `RECESSION_MAX_SIZES` times that size, the faces are nearly parallel and the station says nothing of the original edge (`edge_too_far`, `originalSurface`); it is filled in from its neighbours like any other gap (`fillGaps`; with no area known on the curve it stays empty), and `gapsReason` gives the specimen and a working edge that reason when at least half of their gaps have it. Stretches of stations with their short gaps bridged come from `compute/runs.ts`. The summary export reads `derived.retouchIndices`, as it does the retouch layers, while they were taken with the folder's length.
 
 ## The retouch mode
 
@@ -879,33 +885,29 @@ after the usual delay, its stations on the model (hint `edgemean:<curve>|<edge>|
 
 * **One drawing** (`render/retouchDrawing.ts`, no DOM): `sectionModel` lays a station's section out on the page's plane; `sectionDrawing` and `planDrawing` turn that and the plan into a list of primitives in a palette. The panels (`ui/retouchPanels.ts`) write them as SVG in `SCREEN_PALETTE` (the shell's variables, so the theme follows); an export takes the same primitives in `PRINT_PALETTE` to scale (`svgFile`, in mm), and `drawingPng` rasterises that SVG, or calls `drawPrims` on a canvas where the browser will not hand back one an SVG was drawn on.
 * **The plan** (`compute/retouchPlan.ts`, pure): `planShape` from the outline's cells; `planRegionsSteps` projects the borders of the retouch regions, not their triangles, so the drawing stays small on any scan. `segmentLinesSteps` gives the same lines on the model as level lines of a field over the vertices (`isoLines`), kept while the frame stays. `penetrationAt` runs on across the rows, so the line between the zones is one level line and closes by itself: on the model over the vertices, on the plan over a grid of the outline's cells (`levelRings`). `drawnOutline` closes notches of three cells or less for drawing only: a cell holds the furthest vertex that falls into it, so with rim vertices further apart than the cells the raw outline is a saw. The indices use the raw cells.
-* **The fitted length**: dragging its slider sets `App.fitPreview`, which `updateRetouchIndices` takes in place of the stored value, so the panels and the numbers follow with nothing written; letting go is one `setRetouchFitLength`. `removedVolumeCurveSteps` runs the stations' pass at each length of the small curve, again only when `retouchFitKey` (all the inputs but the length) changed.
+* **The fitted length** (`#retouch-fit-value`, in % of the specimen's size, with its millimetres beside it): typing computes no index. `App.typeFitPct` (view state, `fitTyped`) has the section panel draw the stretches that length would take, dashed, beside those in force: `stationFits` returns them from the same fit the indices use (`originalFits`), `sectionModel` lays them out (`typed`), and an exported drawing never has them. Enter or leaving the box is one `setRetouchFitPct`, which refits every station; Esc drops what was typed.
 * **The chart**: `ui/edgeAngleChart.ts` takes an id prefix, a cursor and a press; the measure mode's shows one distance, this mode's the layers, each with its own method and series (`edgeMethod`, `retouchMethod`). `syncEdgeColors` colours the selected curve in the measure mode and the station's curve here.
 
 ## Working edges
 
 `ProjectState.workingEdges` holds stretches of a flake's `edge` curves (`takesWorkingEdges`), as two points each; `compute/workingEdge.ts` (pure) places them on the curve's reference line whenever they are used (`edgeAxis`, `placedEdges`), so a curve that changes takes them along with no change to the data. Every change is one `SetWorkingEdgesCommand` (the list and its counter), through `addWorkingEdge`, `updateWorkingEdge`, `otherWorkingEdgeStretch`, `deleteWorkingEdge` and `generateWorkingEdges`, which check them first (`refusalOf`, by label when it overlaps); `deleteCurve` and a replaced platform outline take theirs in the same step.
 
-Nothing is cut or fitted again for them: `workingEdgeDetails` shares out what the stations already have (`stationWeights`, `ownerAt`). It needs the edge angles' stations and a finished `RetouchIndexResult`, and is cheap, so `App.workingEdgeDetails` keeps it until a store change or a new result clears it. `derived.workingEdges` holds its rows; the screen also takes the reasons, the chord on the plan and the station to go to, which are not stored. The per-station columns of the tables are worked out when they are written (`edgeLabels`, from the state alone), so a summary reads the same from stored results as the open model does; `working_edges.csv` judges `sharp_length` anew for the folder's rule, as `edge_sharp.csv` does (`sharpPieces`).
+Nothing is cut or fitted again for them: `workingEdgeDetails` shares out what the stations already have (`stationWeights`, `ownerAt`). It needs the edge angles' stations and a finished `RetouchIndexResult`, and is cheap, so `App.workingEdgeDetails` keeps it until a store change or a new result clears it. `derived.workingEdges` holds its rows; the screen also takes the reasons, the chord on the plan and the station to go to, which are not stored. The per-station columns of the tables are worked out when they are written (`edgeLabels`, from the state alone), so a summary reads the same from stored results as the open model does.
 
 `tools/workingEdgeTool.ts` takes two clicks on such a curve (`App.edgePlaceAt`: `CurveLayer.pickAmong`; near an end of another edge, that very point, so the two share it). The select tool drags ends through `ToolContext.edgeEnds`; `clampedEnd` keeps the end from passing its neighbour's (it stops on that point) or coming too close to its own other end. `render/workingEdgeLayer.ts` draws a band in the annotate mode and ticks in the measure and retouch modes, with the labels, and holds the handles. In the charts `EdgeAngleChart` takes `edges` (the strip over the axis) and `view` (one stretch, which may run on past the curve's start: `along`, `onAxis`); the choice is `edgeChoice` in the sidebar, view state of each chart. The row picked in the table of the indices (`App.planEdgeId`) puts that edge and its own chord on the plan (`PlanOptions.edge`).
-
-## Sharp edge
-
-`compute/sharpEdge.ts` is pure, and needs no mesh: the stretches come from the stored stations and the rule, so the summary export can judge every model by the folder's rule. The rule's distance is one of the edge angles' values, as a percentage; while there is none, or it was deleted, nothing is judged (`sharpRuleLack`), and the card says why. `ProjectState.sharpEdge` is a Command like any other; in a folder `App.keepFolderSharp` copies it to `LithicAnalyst/sharp-edge.json` (read-only folder: `App.folderSharp` for the session, and in the ZIP of projects), and `applyProject` puts the folder's rule into each project opened, without marking it as edited. `ui/edgeAngleChart.ts` takes its lines as `ChartSeries`, built by the sidebar: the distance shown in one hue, retouch layers in one ordered hue with dashes.
 
 ## Geometric morphometrics
 
 `compute/gm.ts` is pure: `gmSteps` takes the annotations (`state.gm`, the frame, the landmarks, the curves) and the mesh, in slices. `GmMesh.candidates` hands over the triangles a line may cross (`bvhRayCandidates`; without it, all of them). `gmMissingInputs` tells what is lacking without a mesh. The app holds the result in `App.gm`, keyed by what it was made from (`gmKey`), and draws the semilandmarks with `render/gmLayer.ts` when asked. The curves' ends are single points (`anchorAt`), as the landmark table's sets do with their end landmarks.
 
-`state.gm` is a Command; in a folder `App.keepFolderGm` copies it to `LithicAnalyst/gm-config.json`, and each project opened takes the folder's. Points depend on the mesh, so a summary cannot judge them from stored results as it does the sharp edge: `App.gmOfFolder` takes those stored with this configuration, and opens the others' models in turn (as the figures of a folder do); `gmOutputs` writes the complete ones and lists the rest.
+`state.gm` is a Command; in a folder `App.keepFolderGm` copies it to `LithicAnalyst/gm-config.json`, and each project opened takes the folder's. Points depend on the mesh, so a summary cannot make them from the annotations alone: `App.gmOfFolder` takes those stored with this configuration, and opens the others' models in turn (as the figures of a folder do); `gmOutputs` writes the complete ones and lists the rest.
 
 **By a template** (`gmOfListsSteps` for a core or a general specimen, the end of `gmSteps` for a flake; both call `templatePointsSteps`):
 
 * `compute/gmTemplate.ts` (pure): `layPatchSteps` lays a region's points; `gmInUse`, `usesTemplate`, `gmConfigSummary` (the configuration without the points, as results and manifests hold it), `gmManifest`, `gmCacheKey`, and the anchors' and regions' hashes.
 * `compute/tps.ts` (pure): `similarityFit`, `tpsFitSteps`, `anchorWarpSteps`. The system is solved directly: `M = −ΠKΠ + cUUᵀ` on the space across the affine part (`Π` the projection across it, `U` its basis), by a Cholesky in blocks of columns with four dot products at a time, which takes half the time of the plain one and keeps 2000 anchors under a second (`scripts/bench.ts`, 11a, 11b). Conjugate gradients were tried: on anchors spread over a surface they took 80 to 200 iterations, slower than this.
 * `compute/triangleBvh.ts` (pure, no three.js): an AABB tree over some of a mesh's triangles, for the nearest point. `GmRegionSource.find(type)` gives a region's triangles and its tree on demand; `App.gmRegions` keeps the trees while the pieces stay the same.
-* `compute/projectRegions.ts` (pure): where a project's regions lie on a mesh, from its curves and seeds alone: `projectLayersSteps` is what `App` does with the view's tree and tools, with `TriangleBvh` in their place; `upperComponentsOf`, `bandGroupsOf` are shared by the two, so that what decides which piece a region is stands in one place. `gmOfProjectSteps` makes a specimen's points from a project and a mesh.
+* `compute/projectRegions.ts` (pure): where a project's regions lie on a mesh, from its curves and seeds alone: `projectLayersSteps` is what `App` does with the view's tree and tools, with `TriangleBvh` in their place; `upperComponentsOf`, `bandGroupsOf` are shared by the two, as are `regionPieces`, `retouchLayerPieces` and `facePieces` (the pieces of a type, of the retouch layers, of a flake's faces), so that what decides which piece a region is stands in one place. `gmOfProjectSteps` makes a specimen's points from a project and a mesh.
 * The summary: `gmOfFolder` keeps what is stored while `gmCacheKey` is the same (`derived.gm.key`), the rest goes to the batch worker (`MeshJobs.gm`, job `gm`, `MeshMeasurer.gm`). Grid flakes still open their models in turn: their rays need the view's tree.
 * `App.layGmTemplate` checks the anchors (`gmAnchorRows`, no mesh needed) and the regions, lays each patch in slices, and sets `state.gm.template` as one Command. `App.gmTemplateInfo` compares the template's hashes with its annotations, from the open project or the folder's index. The template's anchors are in the configuration, so passing on does not read its project or its model; `App.templateThere` looks only whether its model is listed.
 * `App.gmSeen`: how points came out in this session, for the folder's list, since an unedited project is not saved. Cleared when the configuration changes.
@@ -961,7 +963,7 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   same name, any case). Each model is hashed and judged in the batch worker (`MeshJobs.iges`, job `iges`), passed by when its
   project has that file's checksum imported already. After the summary, those on their model are imported into a `ProjectStore`
   of their project (or a fresh one, `App.freshProject`) and written as the folder's copy is (read-only: kept for the session), with
-  the results the file stored (`storedMeshResults`); the open model takes them in its own store. The others go into
+  the results the file stored (`storedMeshResults`; without any, the file is marked `unfinished`); the open model takes them in its own store. The others go into
   `App.pendingAlign` (session state: "To align" in the list, counted by Shift+PageDown); opening one goes into the mode with its
   file (`alignFromFolder`), and confirming takes the mark away.
 
@@ -1006,7 +1008,8 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   vertices and measuring run in the batch worker (`io/batchWorker.ts`, imported with
   `?worker&inline` into the single file; `io/meshJobs.ts` is the shared work, `io/meshMeasurer.ts`
   the client); where no worker can be made or it does not answer, the same jobs run on the page in
-  slices. The open model uses what is on screen.
+  slices. The open model uses what is on screen. What goes by the settings of the measurements and was stored with others than the
+  folder's now is measured again after that, with every sweep (`App.resultsOfFolder`, see "Settings of the measurements").
 * **Figures for the whole folder** (`App.batchFigures`, "whole folder" in the figure section)
   open each model in the viewer, wait until regions and sections are computed (`App.settled`) and
   render the figure with the current settings. They need the page in front: a wake lock keeps the
@@ -1025,7 +1028,8 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   `parseProjectFile`; they live in the app only (`App.observers`), never in a project file.
 * Each observer's arrows, curves and landmarks are drawn by its own `ArrowLayer`, `CurveLayer`
   and `LandmarkLayer` (`fixedColor`; labels only for the open project); the open project's
-  normal layers step aside meanwhile.
+  normal layers step aside meanwhile. Landmarks go by the names the other modes show, a flake's platform ends by the side
+  on each observer's own technological frame (`App.labelledLandmarks`).
 * The sidebar groups the long table by object and observer pair. The paired scar regions' rows are named
   "Scar regions"; a κ with no value (one category throughout) shows "—" and says why, one near 0
   (`KAPPA_NEAR_ZERO`) gives the agreement rate in its tip. A click on a row of arrows,
@@ -1048,13 +1052,6 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   writes `options.agreement` (`App.agreementParameters`: the distance limit and the resampling) into
   the manifest.
 
-## Cortex sphere
-
-`compute/sphere.ts` fits a sphere (algebraic start, Gauss–Newton on the geometric residuals,
-relative to the centroid). The app refits whenever the regions or `ProjectState.nodule` (which
-cortex regions are left out, whether the sphere is drawn) change, using the vertices of the
-chosen cortex pieces, and keeps the result for `derived.nodule` and the measurement CSV.
-
 ## Symmetry
 
 `state.symmetry` holds the references (`SymmetryRef`: a source, `upHint`, `swap`); every change is a `SetSymmetryCommand`
@@ -1067,7 +1064,7 @@ over the list and its counter (labels and notes merge while typed). The results 
   plane turned by `upHint`; a frame's axis through the point of percussion or the surface centroid). Once a model,
   `meshMomentsSteps` (area, volume, box, surface centroid) and `symmetryMeshSteps`: the edge table, a `TriangleBvh` over all the
   triangles, and two sets of samples — `SYM_DEVIATION_SAMPLES` points on the surface (systematic along the running sum of the
-  triangles' areas, the place within a triangle from the R2 low-discrepancy sequence) and, on a closed mesh, the points of a regular grid
+  triangles' areas, in the order of their vertices' numbers, `trianglesInOrderSteps`; the place within a triangle from the R2 low-discrepancy sequence) and, on a closed mesh, the points of a regular grid
   (step (V / `SYM_OVERLAP_SAMPLES`)^(1/3), half a step in from the box's corner) that lie inside it. Each reference has three parts, each
   its own `Steps`: ① `symmetrySidesSteps` parts the sides (along the curve, or by the plane) for the volumes, areas and the volume and
   area symmetries; ② `deviationStatsSteps` mirrors the surface samples and takes their nearest points on the surface (no mirrored mesh;
@@ -1212,6 +1209,21 @@ Harris matrix) are downloads as before (`io/saveFile.ts`).
 * Writes into the folder follow each other (`folderWriting`), so an earlier state never lands after a
   later one, and `flushFolderSave` waits for one under way before a model is closed or another opened.
 
+### Results that are not out yet
+
+A save, and going to another model, never wait for a computation, so a project file may be written before its results are out. It then says so:
+`derived.unfinished` (`docs/project-format.md`).
+
+* **What is due** (`App.due`, by `StoredResult`): every result that goes into `derived` is asked for through `deriveSoon` or `derive`, which note it as
+  due at the moment its input changes and take it off when what they ran is out and nothing newer was asked for. One that fails stays due. The symmetry
+  runner says so for its own (`valuesDue`). What no project file stores (curvature, the compare mode, the figures' preview) is not noted.
+* **Written** by every place that writes a project file from `projectFile` (Save, a download) or `keptProjectFile` (the folder's copy, a
+  read-only folder's session copy, the autosave), so there is one judgement of it (`resultsDue`). `computeDerived` puts the mark in, also when it is given no results at all.
+* **Written again** (`resultsIn`) once the last one is out, when the app's own copy had the mark (`savedUnfinished`), and after a folder's model with such a file
+  has been opened (`openWorkspaceMesh`). A file saved elsewhere is only written when the user saves.
+* **Read** by nobody: `upgradeDerived` leaves nothing of such results but the mark. A folder's summary measures them again ("Settings of the measurements"); one model's own
+  export waits for them (`resultsOut`, with the busy cover); the export dialog estimates its rows meanwhile, and the folder's list does not take the points for geometric morphometrics as complete.
+
 ### The browser's autosave
 
 `io/autosave.ts` keeps the edits that are in no project file yet, so a crash loses little. It is
@@ -1223,7 +1235,7 @@ small (about 5 MB in all) and only a convenience: the project file is the durabl
   there is none by path and it can be this model's (`autosaveFits`).
 * **Written** 600 ms after the last change, and at once on leaving the page or the model
   (`flushAutosave`), while there are edits in no project file (`unsaved`). Derived results that come in
-  later are written too (`keepResults`), once the project has been edited since it was opened (`edited`).
+  later are written too (`resultsIn`: "Results that are not out yet").
 * **Offered** when the model opens, if it has later changes than the project file kept with the model
   (`autosaveToRestore`). Declined, empty or unreadable, that project file opens instead
   (`afterMeshLoaded`): an empty project in its place would be written over it with the next edit.

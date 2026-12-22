@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { boxPly, boxPoint, t1Ply, type Vec3 } from './fixtures/meshes';
 import { addFlakeDistances, annotate, drawEdge, epaAt } from './flakeSetup';
-import { addDistances, expect, fileMenu, loadMesh, nextFrames, openApp, openSection, state, test, viewFromTop } from './helpers';
+import { expect, fileMenu, loadMesh, nextFrames, openApp, openSection, state, test, viewFromTop } from './helpers';
 
 const SHOTS = 'test-results/23';
 
@@ -292,7 +292,7 @@ test('a generic specimen: the same three lines, and the same for the whole model
   await expect.poll(() => shown(page)).toBe('auto:area');
 });
 
-test('the EPA by one method at a time, the bulb angle by both; the choice stays for the next time, as the edge angles\' does; both are exported', async ({ page, pageErrors }) => {
+test('the EPA and the bulb angle by one method at a time, one switch for both; the choice stays for the next time, as the edge angles\' does; both methods are exported', async ({ page, pageErrors }) => {
   await flakeInMeasureMode(page);
   const cells = () => page.locator('#flake-epa-table td').evaluateAll((els) => els.map((e) => e.id));
   await expect(page.locator('[id^="epa-method-"]')).toHaveText(['Three points', 'Two lines']);
@@ -307,8 +307,9 @@ test('the EPA by one method at a time, the bulb angle by both; the choice stays 
   await expect(page.locator('#epa-method-two_lines')).toBeFocused();
   const two = (await page.evaluate(() => window.lithicanalyst.flakeAngles()!.epa.two_lines[1]))!.toFixed(1);
   await expect(page.locator('#flake-epa-two_lines-10')).toHaveText(two);
-  // the others are there whichever is chosen
-  for (const k of ['bulb-three_points-5', 'bulb-two_lines-5', 'ipa', 'psia']) await expect(page.locator(`#flake-${k}`)).toBeVisible();
+  // the bulb angle by it too; the others are there whichever is chosen
+  for (const k of ['bulb-two_lines-5', 'ipa', 'psia']) await expect(page.locator(`#flake-${k}`)).toBeVisible();
+  await expect(page.locator('#flake-bulb-three_points-5')).toHaveCount(0);
   await page.locator('#sec-flake').screenshot({ path: 'test-results/34g/epa-card.png' });
   const out = (await page.evaluate(() => window.lithicanalyst.exportFlakeAnglesCsvText())).trim().split('\n').map((l) => l.split(','));
   expect(out[0]).toEqual(['specimen_id', 'angle', 'method', 'distance_pct', 'distance', 'angle_deg']);
@@ -318,7 +319,6 @@ test('the EPA by one method at a time, the bulb angle by both; the choice stays 
   const edge = (await state(page)).curves.find((c) => c.attributes.type === 'edge')!.id;
   await page.evaluate((id) => window.lithicanalyst.selectForTest(id), edge);
   await openSection(page, 'edge-angle');
-  await addDistances(page, 'edge', [10]);
   await expect(page.locator('#edge-method-three_points')).toHaveAttribute('aria-checked', 'true');
   await page.locator('#edge-method-surface_average').click();
   await expect(page.locator('#epa-method-two_lines')).toHaveAttribute('aria-checked', 'true');

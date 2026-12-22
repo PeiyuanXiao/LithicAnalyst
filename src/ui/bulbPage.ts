@@ -7,6 +7,7 @@ import { scaleBarLength } from '../render/figure';
 import { numRow } from './controls';
 import { clear, h } from './dom';
 import { t } from './i18n';
+import { sharedMark } from './samplingBlock';
 
 const SVG = 'http://www.w3.org/2000/svg';
 function svg(tag: string, attrs: Record<string, string | number> = {}): SVGElement {
@@ -78,7 +79,7 @@ export class BulbPage {
     this.reset = h('button', { type: 'button', class: 'btn btn-quiet btn-sm', id: 'bulb-reset', hidden: true, onclick: () => this.onReset() }, t('bulb.reset')) as HTMLButtonElement;
     this.readings = h('dl', { class: 'num-grid profile-readings', id: 'bulb-readings' });
     this.reason = h('span', { class: 'pill pill-warn', id: 'bulb-reason', hidden: true });
-    const controls = h('div', { class: 'bulb-controls' }, h('label', { class: 'ctl-label', for: 'bulb-level' }, t('bulb.level')), this.level, h('span', { class: 'mono' }, 'mm'), this.reset);
+    const controls = h('div', { class: 'bulb-controls' }, h('label', { class: 'ctl-label', for: 'bulb-level' }, t('bulb.level')), this.level, h('span', { class: 'mono' }, 'mm'), sharedMark('bulb-level-shared'), this.reset);
     this.el = h('div', { class: 'profile-content bulb-page', id: 'bulb-page' }, this.reason, h('div', { class: 'profile-drawings' }, this.drawing), controls, this.readings);
     this.drawing.addEventListener('pointermove', (e) => this.moveDrag(e));
     this.drawing.addEventListener('pointerup', (e) => this.endDrag(e));

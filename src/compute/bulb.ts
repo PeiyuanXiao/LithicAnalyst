@@ -1,4 +1,4 @@
-import type { BsaSettings, Vec3 } from '../core/types';
+import type { Vec3 } from '../core/types';
 import { symmetricEigen3 } from './linalg';
 import { MAD_TO_SIGMA, weightedMedian } from './robust';
 import { runSync, YIELD_EVERY, type Steps } from './steps';
@@ -10,8 +10,7 @@ import { runSync, YIELD_EVERY, type Steps } from './steps';
  * Pure: no DOM, no three.js; long loops yield.
  */
 
-/** The level of the bulb's outline above the reference plane (mm): its default, the range a specimen may set, and its step. */
-export const BSA_LEVEL_DEFAULT_MM = 0.1;
+/** The level of the bulb's outline above the reference plane (mm): the range the user may set (its default is `BSA_LEVEL_DEFAULT_MM`, core/types.ts), and its step. */
 export const BSA_LEVEL_RANGE_MM = [-1, 1] as const;
 export const BSA_LEVEL_STEP_MM = 0.01;
 /** A part above the level counts as the main bulb when it comes this near P (mm). */
@@ -42,9 +41,6 @@ export const HEIGHT_RANGE_MM = { default: 0.25, min: 0.05, max: 5, step: 0.05 } 
 export const HEIGHT_RANGE_DIAGONAL = 0.005;
 export const HEIGHT_CONTOUR_SHARE = 0.4;
 
-export const defaultBsaSettings = (): BsaSettings => ({ level: BSA_LEVEL_DEFAULT_MM, ends: null });
-/** A flake's settings of the BSA (the default while it has none). */
-export const bsaSettingsOf = (flake: { bsa?: BsaSettings }): BsaSettings => flake.bsa ?? defaultBsaSettings();
 /** A level as it may be set: in the range, to the step. */
 export const clampBsaLevel = (v: number): number => {
   const [lo, hi] = BSA_LEVEL_RANGE_MM;

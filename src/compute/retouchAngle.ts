@@ -1,5 +1,6 @@
 import { mmPerUnit } from '../core/format';
 import type { Vec3 } from '../core/types';
+import { dot } from '../core/vec';
 import { LINE_REACH_EDGES, nearestOnLines, stationPlan, type EdgeCurveInput } from './edgeAngle';
 import { angleDeg, TWO_LINES_LENGTH_MM } from './flake';
 import { arcLengths, pointAtArc } from './landmarks';
@@ -81,7 +82,7 @@ export interface StationSection {
   /** The edge on the section. */
   A: Vec3;
   ways: [RetouchWay, RetouchWay];
-  /** The section is a closed line: the first way goes all round it. */
+  /** The section is a closed line: each way goes all round it, back to A. */
   closed: boolean;
   /** The layers along each way. */
   runs: [RetouchRun[], RetouchRun[]];
@@ -95,7 +96,14 @@ export interface RetouchSections {
   length: number;
 }
 
-function ways(line: SectionLine, seg: number, at: Vec3): [RetouchWay, RetouchWay] {
+/** A direction no edge has a reason to follow: which of a section's two ways comes first goes by it. */
+const FIRST_WAY: Vec3 = [0.5377, 0.3219, 0.7792];
+
+/**
+ * The two ways from `at` along a section. Which way round the section runs depends on the order its triangles were come upon (the page's tree has
+ * another than the batch worker's); which way is the first does not: it goes by where they are a mean edge length on.
+ */
+function ways(line: SectionLine, seg: number, at: Vec3, meanEdge: number): [RetouchWay, RetouchWay] {
   const pts = line.points, fs = line.faces, n = pts.length;
   const fwd: Vec3[] = [at], bck: Vec3[] = [at];
   const ff: number[] = [], bf: number[] = [];
@@ -107,6 +115,11 @@ function ways(line: SectionLine, seg: number, at: Vec3): [RetouchWay, RetouchWay
     for (let k = 0; k < n; k++) {
       bck.push(pts[(seg - k + n) % n]);
       bf.push(fs[(seg - k + n) % n]);
+    }
+    // all the way round, back to where they began: as long the one as the other
+    for (const [points, faces] of [[fwd, ff], [bck, bf]] as const) {
+      points.push(at);
+      faces.push(fs[seg]);
     }
   } else {
     for (let i = seg + 1; i < n; i++) {
@@ -122,7 +135,9 @@ function ways(line: SectionLine, seg: number, at: Vec3): [RetouchWay, RetouchWay
     const cum = arcLengths(points, false);
     return { points, faces, cum, length: cum[cum.length - 1] };
   };
-  return [way(fwd, ff), way(bck, bf)];
+  const a = way(fwd, ff), b = way(bck, bf);
+  const apart = away(along(b, meanEdge), along(a, meanEdge));
+  return dot(apart, FIRST_WAY) < 0 ? [b, a] : [a, b];
 }
 
 const along = (w: RetouchWay, d: number): Vec3 => pointAtArc(w.points, false, w.cum, d);
@@ -191,7 +206,7 @@ export function* retouchSectionsSteps(input: RetouchAngleInput): Steps<RetouchSe
       stations.push(empty);
       continue;
     }
-    const [one, other] = ways(near.line, near.seg, near.point);
+    const [one, other] = ways(near.line, near.seg, near.point, input.meanEdge);
     const whole = near.line.closed ? one.length : Infinity;
     const stretches: RetouchStretch[] = [];
     const runs: [RetouchRun[], RetouchRun[]] = [layersAlong(one, input, sliver), layersAlong(other, input, sliver)];
@@ -217,7 +232,7 @@ export function sectionAtStation(input: RetouchAngleInput, k: number): StationSe
   if (!s.normal || !s.crossing) return null;
   const near = nearestOnLines(sectionByPlane(input.positions, input.index, s.reference, s.normal, input.candidates ?? null), s.crossing);
   if (!near || near.distance > LINE_REACH_EDGES * input.meanEdge) return null;
-  const [one, other] = ways(near.line, near.seg, near.point);
+  const [one, other] = ways(near.line, near.seg, near.point, input.meanEdge);
   const sliver = SLIVER_EDGES * input.meanEdge;
   return { normal: s.normal, A: near.point, ways: [one, other], closed: near.line.closed, runs: [layersAlong(one, input, sliver), layersAlong(other, input, sliver)] };
 }

@@ -242,16 +242,22 @@ const TIER_1 = [30, 24] as const, TIER_2 = [24, 12] as const;
 export const heightAt = (r: number): number => (r >= 24 ? 30 - r : r >= 12 ? 6 + (24 - r) / 6 : 8 + (12 - r) / 24);
 export const SEGMENTS = 240;
 
-/** Rings of vertices on it, so that the tiers' borders lie along mesh edges; the rings' first vertices by radius. */
-export function steppedTool(): Mesh & { ringAt: (r: number, up: boolean) => number } {
+/**
+ * The same tiers on a dome: what is left of its dorsal surface leaves the second at about 27° to the flat face (12 mm beyond the edge the
+ * two would meet) and flattens toward the middle, so that it tells where the edge was, by how much of it is fitted.
+ */
+export const domeAt = (r: number): number => (r >= 24 ? 1.2 * (30 - r) : r >= 12 ? 7.2 + 0.65 * (24 - r) : 15 + 0.52 * (12 - r) - 0.012 * (12 - r) ** 2);
+
+/** Rings of vertices on it, so that the tiers' borders lie along mesh edges; the rings' first vertices by radius. `at`: the height of its dorsal side. */
+export function steppedTool(at: (r: number) => number = heightAt): Mesh & { ringAt: (r: number, up: boolean) => number } {
   const up: number[] = [];
   for (let r = TIER_1[0]; r > TIER_1[1] + 1e-9; r -= 0.6) up.push(r);
   for (let r = TIER_2[0]; r > TIER_2[1] + 1e-9; r -= 0.8) up.push(r);
   for (let r = 12; r > 0.5; r -= 1.5) up.push(r);
   const down: number[] = [];
   for (let r = 30 - 0.8; r > 0.5; r -= 0.8) down.push(r);
-  const rings = [...up.map((r) => [r, heightAt(r)]), ...down.reverse().reverse().map((r) => [r, 0])];
-  const pos: number[] = [0, 0, heightAt(0)];
+  const rings = [...up.map((r) => [r, at(r)]), ...down.reverse().reverse().map((r) => [r, 0])];
+  const pos: number[] = [0, 0, at(0)];
   const starts: number[] = [];
   for (const [r, z] of rings) {
     starts.push(pos.length / 3);
@@ -301,13 +307,16 @@ const RETOUCH_PRISMS = {
 
 export type RetouchPrismKind = keyof typeof RETOUCH_PRISMS;
 
+/** T7, the retouch prism. */
+export const retouchPrism = (kind: RetouchPrismKind) => sectionPrism(RETOUCH_PRISMS[kind]);
+
 /**
- * T7, the retouch prism: a polygon in (x, z) extruded along y from 0 to 40, its sides in pieces of at most 0.5 mm with the corners among the
- * vertices, 0.5 mm steps along y, each end a fan from the polygon's centre. Closed, triangles outward. `side`: the polygon's side
- * each triangle lies on, by its two corners (`AR`, `RC`, …), null for the ends.
+ * A polygon in (x, z) extruded along y from 0 to 40, its sides in pieces of at most 0.5 mm with the corners among the vertices,
+ * 0.5 mm steps along y, each end a fan from the polygon's centre. Closed, triangles outward. `side`: the polygon's side each triangle
+ * lies on, by its two corners (`AR`, `RC`, …), null for the ends.
  */
-export function retouchPrism(kind: RetouchPrismKind): Mesh & { side: Array<string | null> } {
-  const corners = Object.entries(RETOUCH_PRISMS[kind]) as Array<[string, readonly [number, number]]>;
+export function sectionPrism(section: Readonly<Record<string, readonly [number, number]>>): Mesh & { side: Array<string | null> } {
+  const corners = Object.entries(section);
   const ring: Array<[number, number]> = [];
   const ofRing: string[] = [];
   corners.forEach(([name, a], i) => {
@@ -752,4 +761,10 @@ export function halfCone(a: number, c: number, h: number): Mesh {
   // (the last band meets the base's fan at its centre)
   tris.push([at(rings - 1, 1), at(rings - 1, -1), o], [at(rings - 1, -1), at(rings, -1), o], [at(rings - 1, 1), o, at(rings, 1)]);
   return welded(tris);
+}
+
+/** The same model with its triangles in another order (the last first, then by strides through the rest), each with its vertices as they were: as the view's tree sorts them. */
+export function reordered<T extends Mesh>(m: T): T {
+  const n = m.index.length / 3, stride = [7919, 7907].find((p) => n % p !== 0)!;
+  return { ...m, index: Uint32Array.from({ length: 3 * n }, (_, i) => m.index[3 * ((n - 1 + stride * Math.floor(i / 3)) % n) + (i % 3)]) };
 }
