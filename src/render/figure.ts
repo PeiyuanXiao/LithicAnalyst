@@ -1,6 +1,7 @@
 import { mmPerUnit } from '../core/format';
 import * as THREE from 'three';
 import { simplifyLoop, traceOutlines } from '../compute/contour';
+import { axisExtents } from '../compute/extents';
 import { frameAxes } from '../core/frame';
 import type { Vec3 } from '../core/types';
 import { pngWithDpi } from '../io/png';
@@ -347,42 +348,13 @@ export function renderFigure(ctx: FigureContext, frame: number[], unit: string, 
   return drawFigure(ctx, settings, overlays, { ...plan, layoutViews });
 }
 
-/** The last extents of each mesh's vertices (by its positions, which never change), with the frame and offset they were taken along. */
-const extentCache = new WeakMap<object, { key: string; lo: Record<Axis, number>; hi: Record<Axis, number> }>();
-
-/** The model's extent along each specimen axis (original coordinates); the same frame again (the preview, the size shown) is not measured again. */
-function extentsAlong(ctx: FigureContext, frame: readonly number[], axes: Record<Axis, Vec3>): { lo: Record<Axis, number>; hi: Record<Axis, number> } {
-  const p = ctx.positions;
-  const key = `${frame.join()}|${ctx.offset.join()}`;
-  const hit = typeof p === 'object' ? extentCache.get(p) : undefined;
-  if (hit?.key === key) return { lo: { ...hit.lo }, hi: { ...hit.hi } };
-  // (plain numbers: a million vertices are gone through each time the specimen is turned)
-  const [ox, oy, oz] = ctx.offset;
-  const [xx, xy, xz] = axes.x, [yx, yy, yz] = axes.y, [zx, zy, zz] = axes.z;
-  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
-  for (let i = 0; i + 2 < p.length; i += 3) {
-    const a = p[i] + ox, b = p[i + 1] + oy, c = p[i + 2] + oz;
-    const x = a * xx + b * xy + c * xz, y = a * yx + b * yy + c * yz, z = a * zx + b * zy + c * zz;
-    if (x < x0) x0 = x;
-    if (x > x1) x1 = x;
-    if (y < y0) y0 = y;
-    if (y > y1) y1 = y;
-    if (z < z0) z0 = z;
-    if (z > z1) z1 = z;
-  }
-  const lo = { x: x0, y: y0, z: z0 };
-  const hi = { x: x1, y: y1, z: z1 };
-  if (typeof p === 'object') extentCache.set(p, { key, lo: { ...lo }, hi: { ...hi } });
-  return { lo, hi };
-}
-
 function planFigure(ctx: FigureContext, frame: number[], unit: string, settings: FigureSettings, sections: SectionDrawing[], pixelScale = 1) {
   const views = FIGURE_VIEWS.filter((v) => settings.views.includes(v));
   if (!views.length && !sections.length) throw new FigureError('noViews', 'No view chosen.');
   const axes = frameAxes(frame);
   const axis = ([a, s]: [Axis, number]): Vec3 => [axes[a][0] * s, axes[a][1] * s, axes[a][2] * s];
 
-  const { lo, hi } = extentsAlong(ctx, frame, axes);
+  const { lo, hi } = axisExtents(ctx.positions, ctx.offset, axes);
   const range = (a: [Axis, number]): [number, number] => (a[1] > 0 ? [lo[a[0]], hi[a[0]]] : [-hi[a[0]], -lo[a[0]]]);
 
   const mm = mmPerUnit(unit);
@@ -500,15 +472,22 @@ function drawFigure(ctx: FigureContext, settings: FigureSettings, overlays: Figu
       raycaster.set(new THREE.Vector3(q[0] + toward[0] * eps, q[1] + toward[1] * eps, q[2] + toward[2] * eps), towardV);
       return raycaster.intersectObject(ctx.mesh, false).length === 0;
     };
-    // visible runs of a polyline (a segment counts when both of its ends are seen)
+    // visible runs of a polyline (a segment counts when both of its ends are seen; a point less than a pixel from the last one looked at goes by it)
     const runs = (pts: Vec3[], closed: boolean): Array<Array<[number, number]>> => {
       const out: Array<Array<[number, number]>> = [];
-      const seen = pts.map(visible);
+      const at = pts.map(toPx);
+      let last = 0;
+      const seen: boolean[] = [];
+      at.forEach((p, i) => {
+        if (i && Math.hypot(p[0] - at[last][0], p[1] - at[last][1]) < 1) return void seen.push(seen[last]);
+        last = i;
+        seen.push(visible(pts[i]));
+      });
       let cur: Array<[number, number]> = [];
       const n = pts.length + (closed ? 1 : 0);
       for (let i = 0; i < n; i++) {
         const k = i % pts.length;
-        if (seen[k]) cur.push(toPx(pts[k]));
+        if (seen[k]) cur.push(at[k]);
         else {
           if (cur.length > 1) out.push(cur);
           cur = [];
