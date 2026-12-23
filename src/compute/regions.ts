@@ -415,6 +415,41 @@ export function* piecesBesideSteps(part: Partition, edges: EdgeTable, chain: rea
   return out;
 }
 
+/** A triangle at a curve, and how much of the curve (its length) it lies at. */
+export interface FaceAtCurve {
+  face: number;
+  length: number;
+}
+
+/**
+ * The triangles directly on the left and on the right of a curve, seen from outside, as it runs (`chain`: its mesh edges in that order, as vertex pairs; `sign`: −1 when the triangles
+ * are wound inward). An edge it goes along there and back again parts nothing, and is left out.
+ */
+export function* facesAlongSteps(positions: ArrayLike<number>, index: ArrayLike<number>, edges: EdgeTable, chain: readonly number[], sign: 1 | -1): Steps<{ left: FaceAtCurve[]; right: FaceAtCurve[] }> {
+  /** How often the curve goes along an edge from its first vertex to its second, less the times it goes back. */
+  const runs = new Map<number, number>();
+  for (let i = 0; i + 1 < chain.length; i += 2) {
+    const e = edgeId(edges, chain[i], chain[i + 1]);
+    if (e >= 0) runs.set(e, (runs.get(e) ?? 0) + (chain[i] === edges.v0[e] ? 1 : -1));
+  }
+  const on = new Uint8Array(edges.v0.length);
+  for (const [e, n] of runs) if (n) on[e] = 1;
+  const left: FaceAtCurve[] = [], right: FaceAtCurve[] = [];
+  for (let t = 0; 3 * t + 2 < index.length; t++) {
+    if (t % YIELD_EVERY === 0) yield;
+    for (let k = 0; k < 3; k++) {
+      const e = edges.ofSide[3 * t + k];
+      if (!on[e]) continue;
+      const a = 3 * edges.v0[e], b = 3 * edges.v1[e];
+      const length = Math.hypot(positions[b] - positions[a], positions[b + 1] - positions[a + 1], positions[b + 2] - positions[a + 2]);
+      // a triangle wound outward lies on the left of its own sides
+      const along = (index[3 * t + k] === edges.v0[e]) === runs.get(e)! > 0;
+      (along === sign > 0 ? left : right).push({ face: t, length });
+    }
+  }
+  return { left, right };
+}
+
 /**
  * The back of a core-edge flake beside a back ridge: of the pieces on either side of the ridge (`beside`), the one that is none of the
  * flake's other faces (platform, ventral, dorsal) nor taken already; −1 when the ridge parts nothing from them (it does not reach the

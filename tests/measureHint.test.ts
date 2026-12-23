@@ -1,10 +1,11 @@
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { describe, expect, it } from 'vitest';
 import { EPA_METHODS, flakeMeasures, FLAKE_MEASURES, morphDimensions, type FlakeMeasure, type FlakeResult } from '../src/compute/flake';
-import { arcAngle, dimensionsHint, flakeAngleHint, flakeHint, HINT_LOOK, hintLook, sinuosityHint, stationsHint, symmetryHint, wholeModelHint, type HintArc, type HintDots, type HintFaces, type HintLine, type HintPrim, type MeasureHint } from '../src/compute/measureHint';
+import { arcAngle, dimensionsHint, flakeAngleHint, flakeHint, HINT_LOOK, hintLook, partingLineHint, sinuosityHint, stationsHint, symmetryHint, wholeModelHint, type HintArc, type HintDots, type HintFaces, type HintLine, type HintPrim, type MeasureHint } from '../src/compute/measureHint';
 import { buildEdges, surfaceArea, signedVolume } from '../src/compute/meshGeometry';
 import { autoMeasurements, surfaceMeasures } from '../src/compute/measure';
-import { edgeWaves } from '../src/compute/sinuosity';
+import { edgePlaces, placePoints } from '../src/compute/edgeRing';
+import { edgeWaves, sharpPlaces } from '../src/compute/sinuosity';
 import { splitByLoopSteps, splitByPlaneSteps, type SplitParts, type SplitResult } from '../src/compute/split';
 import { runSync } from '../src/compute/steps';
 import { technologicalFrame } from '../src/compute/technologicalFrame';
@@ -335,6 +336,15 @@ describe('the other measures', () => {
     expect(chain.segments).toBe(true);
     expect(chain.points).toHaveLength(ring.length);
     for (const p of chain.points) close(p[2], 1.5);
+    // where no curve was drawn the line is faint: every third edge of it here
+    const filled = Uint8Array.from({ length: ring.length / 2 }, (_, i) => (i % 3 === 0 ? 1 : 0));
+    const at = (i: number): Vec3 => [0, 1, 2].map((k) => cube.positions[3 * ring[i] + k] + 1) as Vec3;
+    const open = symmetryHint(s.parts, false, [1, 1, 1], filled);
+    expect(open.flatMap((p) => (p.kind === 'line' ? [[p.part, hintLook(p).opacity]] : []))).toEqual([['symmetry-curve-filled', HINT_LOOK.OTHER_OPACITY], ['symmetry-curve', 1]]);
+    for (const [part, on] of [['symmetry-curve-filled', 1], ['symmetry-curve', 0]] as const) expect(line(open, part).points).toEqual(ring.flatMap((_, i) => (filled[i >> 1] === on ? [at(i)] : [])));
+    // the line alone, as it stays on the model coloured by a reference
+    expect(partingLineHint(s.parts, [1, 1, 1], filled)).toEqual(open.filter((p) => p.kind === 'line'));
+    expect(partingLineHint(s.parts, [1, 1, 1], null)).toEqual(h.filter((p) => p.kind === 'line'));
   });
 
   it('what the results keep is the volumes and areas only', () => {
@@ -353,14 +363,17 @@ describe('the other measures', () => {
 });
 
 describe('an edge\'s waviness and roughness', () => {
-  const w = edgeWaves(Array.from({ length: 720 }, (_, i): Vec3 => {
+  const places = edgePlaces(Array.from({ length: 720 }, (_, i): Vec3 => {
     const t = (Math.PI * i) / 360;
     return [50 * Math.cos(t), 40 * Math.sin(t), 0.6 * Math.sin(6 * t) + 0.3 * Math.sin(12 * t)];
   }))!;
+  const still = new Float64Array(1000), w = { ...edgeWaves(places, still), extent: places.extent };
+  const on = (...stretches: Array<[number, number]>) => ({ ring: [], places, drawn: new Uint8Array(1000).fill(1), sharp: sharpPlaces(stretches), shift: still });
+  const edge = on([0, 249], [500, 999]);
   // sharp but for a quarter; the stretch across the start is the longest
   const blunt = (i: number) => i >= 250 && i < 500;
   const mean = (v: Float64Array) => v.reduce((s, x, i) => s + (blunt(i) ? 0 : x), 0) / 750;
-  const r = { waviness: (100 * mean(w.waviness)) / w.extent, roughness: (100 * mean(w.roughness)) / w.extent, sharp: 75, stretches: [[0, 249], [500, 999]] as Array<[number, number]> };
+  const r = { waviness: (100 * mean(w.waviness)) / w.extent, roughness: (100 * mean(w.roughness)) / w.extent, sharp: 75 };
   const parts = (h: MeasureHint) => h.map((p) => [p.part, 'role' in p ? p.role : '', hintLook(p)]);
   const strong = { opacity: 1, label: false }, named = { opacity: 1, label: true }, faint = { opacity: HINT_LOOK.OTHER_OPACITY, label: false };
 
@@ -370,14 +383,14 @@ describe('an edge\'s waviness and roughness', () => {
       ['roughness', 'high', 'full', w.high, w.full],
     ] as const;
     for (const [item, from, to, a, b] of cases) {
-      const h = sinuosityHint(item, w, r);
+      const h = sinuosityHint(item, edge, r);
       expect(parts(h)).toEqual([[`${from}-blunt`, 'second', faint], [from, 'second', strong], [`${to}-blunt`, 'current', faint], [to, 'current', named]]);
       // the whole way round, by the stretches from place to place: 249 + 500 of them between two sharp places, and the one across the start
       for (const [part, points] of [[from, a], [to, b]] as const) {
         const sharp = line(h, part), rest = line(h, `${part}-blunt`);
         expect([sharp.segments, rest.segments, sharp.points.length / 2, rest.points.length / 2]).toEqual([true, true, 749, 251]);
-        expect(sharp.points[0]).toBe(points[0]);
-        expect(rest.points[0]).toBe(points[249]);
+        expect(sharp.points[0]).toEqual(points[0]);
+        expect(rest.points[0]).toEqual(points[249]);
       }
       const [p, q] = [line(h, from).points, line(h, to).points];
       let apart = 0;
@@ -385,18 +398,30 @@ describe('an edge\'s waviness and roughness', () => {
       expect(Math.abs((100 * apart) / w.extent / r[item] - 1)).toBeLessThan(0.01);
       // the value at the middle of the longest sharp stretch, which goes across the start
       expect(line(h, to).label).toBe(`${r[item].toFixed(2)}%`);
-      expect(line(h, to).labelAt).toBe(b[874]);
+      expect(line(h, to).labelAt).toEqual(b[874]);
     }
   });
 
   it('its sharp part: the edge, the blunt stretch faint', () => {
-    const h = sinuosityHint('sharp', w, r);
+    const h = sinuosityHint('sharp', edge, r);
     expect(parts(h)).toEqual([['edge-blunt', 'current', faint], ['edge', 'current', named]]);
-    expect([line(h, 'edge').label, line(h, 'edge').labelAt]).toEqual(['75%', w.places[874]]);
+    expect([line(h, 'edge').label, line(h, 'edge').labelAt]).toEqual(['75%', placePoints(places, still)[874]]);
     // sharp all round: one line and nothing faint; nowhere: the edge, faint, and nothing written
-    expect(parts(sinuosityHint('sharp', w, { ...r, sharp: 100, stretches: [[0, 999]] }))).toEqual([['edge', 'current', named]]);
-    expect(line(sinuosityHint('sharp', w, { ...r, sharp: 100, stretches: [[0, 999]] }), 'edge').points).toHaveLength(2000);
-    expect(parts(sinuosityHint('sharp', w, { ...r, sharp: 0, stretches: [] }))).toEqual([['edge-blunt', 'current', faint]]);
+    expect(parts(sinuosityHint('sharp', on([0, 999]), { ...r, sharp: 100 }))).toEqual([['edge', 'current', named]]);
+    expect(line(sinuosityHint('sharp', on([0, 999]), { ...r, sharp: 100 }), 'edge').points).toHaveLength(2000);
+    expect(parts(sinuosityHint('sharp', on(), { ...r, sharp: 0 }))).toEqual([['edge-blunt', 'current', faint]]);
+  });
+
+  it('of open curves, what was filled in between them is faint as well, sharp or not', () => {
+    const drawn = Uint8Array.from({ length: 1000 }, (_, i) => (i < 900 ? 1 : 0));
+    for (const item of ['waviness', 'sharp'] as const) {
+      const h = sinuosityHint(item, { ...edge, drawn }, r), part = item === 'sharp' ? 'edge' : 'high';
+      // (249 stretches between two places of the first part, 399 of the second)
+      expect([line(h, part).points.length / 2, line(h, `${part}-blunt`).points.length / 2]).toEqual([249 + 399, 1000 - 249 - 399]);
+    }
+    // the value stands on what was drawn: the middle of the longest stretch that counts
+    const all = placePoints(places, still);
+    expect(line(sinuosityHint('sharp', { ...edge, drawn }, r), 'edge').labelAt).toEqual(all[699]);
   });
 
   it('the round ends that the faint lines are drawn without are still what the shader calls them', () => {

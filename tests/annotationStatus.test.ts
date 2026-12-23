@@ -56,6 +56,20 @@ describe('the scar regions of a core', () => {
   });
 });
 
+describe('the points for geometric morphometrics', () => {
+  const item = (st: ProjectState, found: Parameters<typeof annotationStatus>[2] = null) => annotationStatus(st, null, found).items.find((i) => i.key === 'gm');
+
+  it('come up once they are asked for, and are done when whole with nothing to look at: points the check flagged, curves that may run either way', () => {
+    const st = project('core', 'mm');
+    expect(item(st)).toBeUndefined();
+    st.gm = { ...st.gm, coreMethod: 'grid' };
+    expect(item(st)).toEqual({ key: 'gm', done: false, optional: true });
+    expect(item(st, { complete: true })).toEqual({ key: 'gm', done: true, optional: true });
+    expect(item(st, { complete: true, flagged: [3, 9] })).toEqual({ key: 'gm', done: false, optional: true, flagged: 2 });
+    expect(item(st, { complete: true, uncertain: ['core_edge'] })).toEqual({ key: 'gm', done: false, optional: true, uncertain: ['core_edge'] });
+  });
+});
+
 describe('the annotation status of a flake', () => {
   it('has five items that count and one that does not, none done on a blank specimen', () => {
     const s = annotationStatus(project('flake'));

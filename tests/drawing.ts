@@ -13,7 +13,7 @@ import { addCurve, addScarVector, fillRegions, setCurveAttribute, setSpecimenTyp
 import { assembleCurve } from '../src/core/curveGeometry';
 import { emptyProject, ProjectStore } from '../src/core/store';
 import type { Curve, ProjectState, Vec3 } from '../src/core/types';
-import { buildLoadedMesh } from '../src/io/loadMesh';
+import { buildLoadedMesh, type LoadedMesh } from '../src/io/loadMesh';
 import { SurfaceSnap } from '../src/tools/surfaceSnap';
 import type { Discoid, Mesh } from './meshes';
 
@@ -121,6 +121,7 @@ export function byHand(outline: Vec3[], off: number, random: () => number): Vec3
 
 /** The curve tool on a generated mesh, without the view: the points clicked are given. */
 export interface Pen {
+  loaded: LoadedMesh;
   snap: SurfaceSnap;
   meanEdge: number;
   /** A curve through these points: each at the vertex nearest it, or on a curve there already is when one runs that near. `along` false: no curve is followed. */
@@ -135,6 +136,7 @@ export async function penOn(m: Mesh, mode: SnapMode = 'ridge'): Promise<Pen> {
   await snap.prepare(mode);
   const { meanEdge, size } = lengthsOf(m);
   return {
+    loaded,
     snap,
     meanEdge,
     draw(s, points, closed, along = true) {

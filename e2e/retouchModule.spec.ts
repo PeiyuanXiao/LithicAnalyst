@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { pngDpi } from '../src/io/png';
 import { openToolPly, t1Ply, toolPly, type MeshFile, type Vec3 } from './fixtures/meshes';
-import { curveClick, expect, exportFile, loadMesh, nextFrames, openApp, openSection, parseCsv, state, test, toScreen } from './helpers';
+import { curveClick, expect, exportFile, loadMesh, nextFrames, openApp, openSection, parseCsv, settled, state, test, toScreen } from './helpers';
 import { annotatedDome, annotatedTool, drawLoop, look, onTool, regionAt, retouch, setType } from './retouchSetup';
 
 const view = (page: Page) => page.evaluate(() => window.lithicanalyst.retouchView());
@@ -435,6 +435,8 @@ test('retouch on the ventral face alone: GIUR from the ventral line, t and T on 
   await annotatedTool(page, toolPly(), true);
   await page.locator('#app-mode-retouch').click();
   await expect.poll(async () => (await retouch(page))?.giur ?? null).not.toBeNull();
+  // (a first value comes before the surface is parted along the ventral line)
+  await settled(page);
   const r = (await retouch(page))!;
   expect(r.reasons.giur).toBeUndefined();
   expect(r.giur!).toBeGreaterThan(0);

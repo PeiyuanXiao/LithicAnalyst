@@ -6,6 +6,7 @@ import { discoid, sphere, type Discoid } from '../tests/meshes';
 import { t8Dorsal, toBinaryPly, type Vec3 } from './fixtures/meshes';
 import { curveClick, dist, dragArrow, expect, loadMesh, mockFolder, openApp, openMockFolder, openSection, parseCsv, settled, specimenPanel, state, test, toScreen, viewFromTop } from './helpers';
 import { inFolder } from './projectFiles';
+import { look } from './retouchSetup';
 import { openT8 } from './t8Setup';
 
 /** Stage 34n: the pieces of surface the curves part filled with regions at once, on a discoid core (tests/meshes.ts): nine scars a side. */
@@ -250,7 +251,8 @@ test('arrows from a core’s edge, which is drawn beside it: each is of the scar
   // a region clicked takes the arrow of the scar it is in, on the side the drawn edge has run onto as on the other
   await page.evaluate(() => window.lithicanalyst.setTool('region'));
   for (const [i, z] of [[2, 1], [12, -1], [15, -1]]) {
-    await page.evaluate((s) => window.lithicanalyst.view([0, 0, s], [0, 1, 0]), z);
+    // (a place on the screen goes by the view as last drawn)
+    await look(page, [0, 0, z], [0, 1, 0]);
     const at = await toScreen(page, CORE.scars[i].seed), before = (await state(page)).regions.length;
     await page.mouse.click(at.x, at.y);
     await expect.poll(async () => (await state(page)).regions.length).toBe(before + 1);

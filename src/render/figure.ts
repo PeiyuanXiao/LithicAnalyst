@@ -132,8 +132,8 @@ export interface FigureOverlays {
   arrows: Array<{ start: Vec3; end: Vec3; startNormal: Vec3; endNormal: Vec3; color: string; legend?: LegendEntry }>;
   curves: Array<{ points: Vec3[]; closed: boolean; color: string; legend?: LegendEntry }>;
   planes: Array<{ lines: Array<{ points: Vec3[]; closed: boolean }>; color: string; legend?: LegendEntry }>;
-  /** Fixed landmarks (`fixed`) and semilandmarks, drawn as dots where they are seen. */
-  landmarks: Array<{ point: Vec3; color: string; fixed: boolean; legend?: LegendEntry }>;
+  /** Drawn as dots where they are seen. */
+  landmarks: Array<{ point: Vec3; color: string; legend?: LegendEntry }>;
   /** Section drawings placed to the right of the views. */
   sections: SectionDrawing[];
   /** The regions painted on the model, as the legend lists them (none: no legend items for regions). */
@@ -242,7 +242,7 @@ interface RenderedView extends FigureLayoutView {
   outline: Array<Array<[number, number]>>;
   arrows: Array<{ runs: Array<Array<[number, number]>>; head: [number, number, number, number] | null; color: string }>;
   lines: Array<{ runs: Array<Array<[number, number]>>; color: string; kind: 'curve' | 'plane' }>;
-  dots: Array<{ at: [number, number]; color: string; fixed: boolean }>;
+  dots: Array<{ at: [number, number]; color: string }>;
   /** Sections marked on this view: the seen runs of the cut, and where its label goes at either end (the centre of the text). */
   traces: Array<{ runs: Array<Array<[number, number]>>; label: string; ends: Array<[number, number]> }>;
 }
@@ -535,7 +535,7 @@ function drawFigure(ctx: FigureContext, settings: FigureSettings, overlays: Figu
       ? overlays.landmarks.flatMap((l, k) => {
           if (!visible(l.point)) return [];
           seen.landmarks.add(k);
-          return [{ at: toPx(l.point), color: l.color, fixed: l.fixed }];
+          return [{ at: toPx(l.point), color: l.color }];
         })
       : [];
 
@@ -706,7 +706,7 @@ interface Strokes {
   line: number;
   outline: number;
   head: number;
-  /** Radius of a fixed landmark to the outside of its outline (semilandmarks are smaller). */
+  /** Radius of a landmark to the outside of its outline. */
   dot: number;
   /** A marked section position's dashes: drawn, left out. */
   dash: [number, number];
@@ -716,7 +716,7 @@ interface Strokes {
 
 const dotOutline = (stroke: Strokes) => stroke.outline * 0.8;
 /** The radius to draw at: the outline lies half outside it. */
-const dotRadius = (d: { fixed: boolean }, stroke: Strokes) => (d.fixed ? stroke.dot : stroke.dot * 0.65) - dotOutline(stroke) / 2;
+const dotRadius = (stroke: Strokes) => stroke.dot - dotOutline(stroke) / 2;
 
 /** Arrowhead triangle at the tip (x1, y1) of the segment from (x0, y0). */
 function headPoints(seg: [number, number, number, number], size: number): Array<[number, number]> {
@@ -776,7 +776,7 @@ function drawOverlays(g: CanvasRenderingContext2D, v: RenderedView, stroke: Stro
   }
   for (const d of v.dots) {
     g.beginPath();
-    g.arc(d.at[0], d.at[1], dotRadius(d, stroke), 0, 2 * Math.PI);
+    g.arc(d.at[0], d.at[1], dotRadius(stroke), 0, 2 * Math.PI);
     g.fillStyle = d.color;
     g.fill();
     g.strokeStyle = '#000';
@@ -867,7 +867,7 @@ interface LegendShapes {
 function legendSample(it: FigureLayoutLegend, stroke: Strokes, mmToPx: (mm: number) => number): LegendShapes {
   const block = mmToPx(LEGEND_MM.block), line = mmToPx(LEGEND_MM.line);
   if (it.kind === 'region') return { blocks: it.colors.map((c, i) => ({ x: it.x + (i * block) / it.colors.length, y: it.y - block / 2, w: block / it.colors.length, h: block, color: c })), edged: it.colors.some(lightColor) };
-  if (it.kind === 'landmark') return { dot: { x: it.x + block / 2, y: it.y, r: dotRadius({ fixed: it.key === 'fixed' }, stroke), color: it.colors[0] } };
+  if (it.kind === 'landmark') return { dot: { x: it.x + block / 2, y: it.y, r: dotRadius(stroke), color: it.colors[0] } };
   const seg: [number, number, number, number] = [it.x, it.y, it.x + line, it.y];
   const width = it.kind === 'arrow' ? stroke.arrow : stroke.line;
   const casing = lightColor(it.colors[0]) ? width + 2 * dotOutline(stroke) : undefined;
@@ -997,7 +997,7 @@ async function composeSvg(views: RenderedView[], sections: DrawnSection[], layou
     out.push('</g>');
     if (v.dots.length) {
       out.push(`<g class="landmarks" stroke="#000" stroke-width="${f2(dotOutline(stroke))}">`);
-      for (const d of v.dots) out.push(`<circle class="${d.fixed ? 'fixed' : 'curve'}" cx="${f2(d.at[0])}" cy="${f2(d.at[1])}" r="${f2(dotRadius(d, stroke))}" fill="${esc(d.color)}"/>`);
+      for (const d of v.dots) out.push(`<circle class="fixed" cx="${f2(d.at[0])}" cy="${f2(d.at[1])}" r="${f2(dotRadius(stroke))}" fill="${esc(d.color)}"/>`);
       out.push('</g>');
     }
     if (v.traces.length) {

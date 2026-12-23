@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { BOX, boxPly, boxPoint } from './fixtures/meshes';
-import { dist, download, expect, loadMesh, nextFrames, openApp, openSection, setUnit, state, test, toScreen, viewFromTop } from './helpers';
+import { dist, download, expect, loadMesh, nextFrames, openApp, openSection, setUnit, state, test, toScreen, unfold, viewFromTop } from './helpers';
 
 /** Drag a line across the box (seen from above) along y = const. */
 async function drawSection(page: Page, y: number): Promise<void> {
@@ -431,6 +431,7 @@ test('puts a section at a number, turns it to a direction, and adds the equal di
   await page.keyboard.press('ControlOrMeta+z');
   expect(await chosen(page)).toEqual(['cross']);
   // the frame turned a quarter: the section stays, its name follows (what was low is now on the right)
+  await unfold(page, 'frame-turning');
   await page.locator('#frame-rot-ccw').click();
   await expect(rowText(page)).toHaveText('Longitudinal section 75%');
   near((await stored(page)).normal, [0, 1, 0], 9);

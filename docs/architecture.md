@@ -102,7 +102,8 @@ off the interaction path (after loading, in idle time or a worker), never per po
   set of segments (`LineSegments2`) for the core line.
 * **Complete loop**: `compute/completeLoop.ts` (pure, in steps) fits a plane to an open curve,
   takes the outline of the model over the gap seen along its normal (the vertex furthest from the
-  centre in each stretch of about 2°), snaps those onto ridges (`snapToFeature`) and traces them
+  centre in each stretch of about 2°: `outlineSteps` of `compute/edgeRing.ts`, which an edge drawn
+  open is filled in with too, see "An edge as a ring"), snaps those onto ridges (`snapToFeature`) and traces them
   (`PathSearch`, ridge costs) from the curve's end back to its start; then it keeps about one of
   those stops per 12° and traces again between them, keeping more where that runs more than two mean
   edge lengths from the dense line (splitting at the stop furthest from it). It returns vertex
@@ -172,14 +173,14 @@ and keys that change annotations are ignored. Switching modes keeps the selectio
 
 ## Hidden for the session
 
-The rows of the lists of arrows, curves, regions, fixed landmarks, semilandmark sets and working edges have an eye (`rowEye` in
+The rows of the lists of arrows, curves, regions, landmarks and working edges have an eye (`rowEye` in
 `ui/sidebar.ts`, the plane list's `plane-eye` style); a press on it hides or shows that object and does not select its row. What is
 hidden is view state: `App.hiddenBy`, ids by the open model's checksum, never in the file, never a Command (nothing to undo, no
 unsaved dot). `releaseMesh` clears it — another model, File ▸ Close —, but not during a batch run, which opens the folder's models in
 turn and comes back to this one. Planes keep their own `visible`, which is data.
 
 * **Drawing.** `App.syncAnnotations` hands the arrow and curve layers `shownState()` (the state without what is hidden), the landmark
-  layer the shown landmarks and sets; `syncWorkingEdges` leaves out a hidden edge and the edges of a hidden curve; `paintRegions`
+  layer the shown landmarks; `syncWorkingEdges` leaves out a hidden edge and the edges of a hidden curve; `paintRegions`
   colours no hidden region (the first shown region of a piece gets it). What a layer does not draw it cannot pick: the select tool,
   labels and handles go by the layers. The region tool and the relation tool skip a hidden region's piece (no new region is made on it).
   `syncEdgeColors` does not colour a hidden curve, `hintOf` draws nothing for one.
@@ -187,7 +188,7 @@ turn and comes back to this one. Planes keep their own `visible`, which is data.
 * **Figures** (`App.figureOverlays`) leave out what is hidden; the regions' colours come from the paint, which already does.
 * **The lists**: a hidden row is faded (`.is-hidden`) but can be selected, its details shown, without showing it again. Beside a list's
   title, "n hidden" (`hiddenPill`, `#<list>-hidden`) while any of it is hidden: a press shows them all (in a card's summary it does not
-  fold the card). The semilandmark sets have theirs beside their sub-title. The sidebar refreshes with the kind `hidden`.
+  fold the card). The sidebar refreshes with the kind `hidden`.
 * `window.lithicanalyst.drawn()` reads what the layers drew (`drawnIds`, `LandmarkLayer.drawn`, the painted regions, the curve
   coloured by its edge angles); `hidden()` and `setHidden()` are the state.
 * The compare mode draws the other observers with their own layers, which this does not touch.
@@ -202,7 +203,7 @@ turn and comes back to this one. Planes keep their own `visible`, which is data.
 
 ## Annotation status
 
-`core/annotationStatus.ts` is pure: `annotationStatus(state, found, gm, blank)` gives the items of the specimen's type, done or not, and the count without the optional ones. All go by the project but the faces, whose regions come as soon as there are an axis and an edge: those take `found`, the regions as found on the mesh (`area` null: no piece, so the two are not apart, `notApart`). The open model hands in `App.regions`; the folder's list (`App.workspaceInfo().completion`) the states and `derived.regions` in `ProjectIndex`, read in the background when the folder opens, with no model; a file that stored none goes by the regions being there. A core with a scar region also has the optional item `scar_regions`, done when no piece of its surface is without a region: `blank`, how many are, slivers aside (`App.fillInfo`; null while they are not known, and in the folder's list, which has no model: no item then); a click goes to the first piece left to the user (see "Surface regions"). The edge counts when its ends reach a closed platform outline (`platformEndsOf`, kept per state of the list: `notMeeting` otherwise, and the pill selects that edge). `App.updateStatus` runs after each store change and redraws the pills (`#annotation-status`, `.viewport-ui`) only when the key changes; a change of the count also refreshes the folder's list. `App.goToStatus` is the click. `App.nextCurveType` is view state: `ToolContext.takeNextCurveType` hands it to `DrawCurveTool.finish`, which calls `addCurveOfType`: one `CompoundCommand` with what `setCurveType` would do (`typeChanges`: the outline it replaces, the regions that follow). Changing tool drops it. `App.fitStatus` follows the view's width by a `ResizeObserver` (`STATUS_COLLAPSE_PX`); a click on the count opens or closes the pills unless the pointer already holds them open.
+`core/annotationStatus.ts` is pure: `annotationStatus(state, found, gm, blank)` gives the items of the specimen's type, done or not, and the count without the optional ones. All go by the project but the faces, whose regions come as soon as there are an axis and an edge: those take `found`, the regions as found on the mesh (`area` null: no piece, so the two are not apart, `notApart`). The open model hands in `App.regions`; the folder's list (`App.workspaceInfo().completion`) the states and `derived.regions` in `ProjectIndex`, read in the background when the folder opens, with no model; a file that stored none goes by the regions being there. A core with a scar region also has the optional item `scar_regions`, done when no piece of its surface is without a region: `blank`, how many are, slivers aside (`App.fillInfo`; null while they are not known, and in the folder's list, which has no model: no item then); a click goes to the first piece left to the user (see "Surface regions"). The points for geometric morphometrics, once asked for, are the optional item `gm`, done when whole and with nothing to look at (`gmStanding`: points the check flagged, closed curves that may run either way, which `gmToCheck` puts into words for the pill and the folder's list). The edge counts when its ends reach a closed platform outline (`platformEndsOf`, kept per state of the list: `notMeeting` otherwise, and the pill selects that edge). `App.updateStatus` runs after each store change and redraws the pills (`#annotation-status`, `.viewport-ui`) only when the key changes; a change of the count also refreshes the folder's list. `App.goToStatus` is the click. `App.nextCurveType` is view state: `ToolContext.takeNextCurveType` hands it to `DrawCurveTool.finish`, which calls `addCurveOfType`: one `CompoundCommand` with what `setCurveType` would do (`typeChanges`: the outline it replaces, the regions that follow). Changing tool drops it. `App.fitStatus` follows the view's width by a `ResizeObserver` (`STATUS_COLLAPSE_PX`); a click on the count opens or closes the pills unless the pointer already holds them open.
 
 ## Generic specimens
 
@@ -315,7 +316,9 @@ the workspace but loading, and the 3D view asks for frames only while a tween ru
   how far two lines lie apart (waviness, roughness) has both: the finer one in the accent, 2.5 px, with the value; the one it is
   measured from (`second`) in blue (`--hint-second`, #1f5fbf in both themes, since the model it lies on is the same in both),
   5 px and under it, so that it shows on either side where the two run together. What of an edge counts for nothing (its
-  blunt stretches) is `faint`, at the same 35%, its ends cut square so that no two of them add up.
+  blunt stretches, and what was filled in where it was not drawn) is `faint`, at the same 35%, its ends cut square so that no two
+  of them add up. So is the filled part of the line a symmetry reference parts the model along, which its values and the shading by
+  its sides or its deviation show whole.
 * **Unsaved changes** (`core/commands.ts`): each state the history can return to has a number
   (`stateId`; a merge makes a new one), `markSaved(id)` records the one saved and `dirty` compares; so
   undoing back to what was saved is clean again. `clear` (a model or project opened) is clean. The app
@@ -401,21 +404,35 @@ camera on the frame (looking along −Z, +Y up); nothing transforms the model or
     range. The centroid is that of the solid (uniform density, the signed tetrahedra of the exported volume); a mesh that
     is not closed encloses no volume, so the surface's area-weighted centroid is used instead, and the result says so
     (`centroid: 'surface'`, kept in `specimen.frame.normals`).
-  * **Z, the side with the larger area toward the viewer**: the triangles are parted by the sign of their normal along Z
-    and each side's area summed. Both sides of a closed mesh have the same area projected onto XY, so the one with the
-    larger area is the more curved: a flake's dorsal face or the convex face of a unifacial piece in front, the flat face
-    behind. Artifact3-D leaves this direction open; the rule is LithicAnalyst's own. A triangle seen edge-on (a component
-    under `EDGE_ON` along Z, such as a box's sides) counts for neither side, or rounding would hand it to one of them.
-  * **Ties.** When the centroid's distance from the middle is under `CENTROID_TIE` of the length, or the two areas differ
-    by less than `AREA_TIE` of the whole, the shape does not decide: the axis's first component larger than `COMPONENT` is
+  * **Z, the more convex face toward the viewer**: a flake's dorsal face or the convex face of a unifacial piece in front, the flat face
+    behind. Artifact3-D leaves this direction open; the rule is LithicAnalyst's own. The triangles are parted by the sign of their normal along Z
+    (one seen edge-on, with a component under `EDGE_ON` along Z, such as a box's sides, belongs to neither face). Each face is smoothed to its mean height in square cells in XY, their side
+    `CONVEXITY_CELL` of S, the heights weighted by the projected area; the areas A₁, A₂ of the two coarse surfaces over the cells that both have (and whose right and upper
+    neighbours both have too) give the **convexity difference** (A₁ − A₂) ÷ (A₁ + A₂). Both faces cover the same cells, so the larger area is the more curved one. Before stage 34m the
+    faces' own areas were compared: a rough face, by cortex or a scan's noise, has more of it without being more convex, and came out in front. A triangle longer
+    than a cell is halved until its parts are no longer than half of one, before it is put into the cells: otherwise a coarse mesh would leave most of them empty.
+  * **Ties.** When the centroid's distance from the middle is under `CENTROID_TIE` of the length, or the convexity difference
+    under `CONVEXITY_TIE`, the shape does not decide: the axis's first component larger than `COMPONENT` is
     made positive (a fixed rule: the same file gives the same frame, a turned copy of it need not).
 
   The constants are `NORMAL_FRAME`, written with the frame and into the manifest. The mesh's closedness comes from the
   measure pass, so `App.frameByNormals` waits for it. A frame turned afterwards keeps its `normals`.
 
   `vertices` ("Whole-model plane") is the frame of the plane fitted to all the vertices (`vertexPlaneFrameSteps`, same file): that of a fitted
-  plane (`planeFrame`: the origin at the vertices' mean, X along their first principal axis), Z to the side with the larger area by the rule above,
+  plane (`planeFrame`: the origin at the vertices' mean, X along their first principal axis), Z toward the more convex face by the rule above,
   its tie included. Only a folder's default frame sets it (`App.frameByVertices`).
+* **What it rests on, and whether it is right.** `frameEvidenceSteps` gives the convexity difference and how far the centroid lies below the middle along any
+  frame. `FrameEvidences` (`ui/frameEvidence.ts`) keeps it for the open model: a frame turned over or upside down has the same with other signs (`evidenceAlong`), any other is worked out
+  150 ms after the frame has stood still, in slices; it is not stored. `frameCheck` (`ui/frameCheck.ts`) is the part of a card that shows it: the front (more or less convex face) and the top
+  (narrow or wide end) as two switches, whose pressed side is read off the frame as it is now, the evidence, amber below `CONVEXITY_SMALL` or `CENTROID_SMALL`, and "Confirm". For a frame
+  that no computation made there is no evidence, and two buttons turn it instead. The orientation card (present mode) and the grid's part of the GM card use it.
+  `specimen.frame.checked` is what "Confirm" sets (`checkFrame`, one undo step); a frame set by hand has it from the start (`checkedWhenSet`), turning leaves it. Enter confirms where these controls are shown,
+  unless something is being drawn or the focus is on a control; the mode switch and the buttons of these cards let go of the focus after a click (`letGoAfterClick`), or Enter would press them again.
+  A frame to be checked is measured and exported like any other, is marked in the folder's list, counted in the export dialog and listed in the manifest (`framesToCheck`).
+* **Sizes along the frame** (`compute/profile.ts`). `frameSize` is the box of the vertices along it: beside the morphological sizes of a core and a generic specimen, and in `frames.csv`. `profileSteps` is
+  the model's lowest and highest X and Z at every 1 % of its length (`profile.csv`): one pass over the triangles, each giving to every height it reaches across the places where its sides cross it, in place of 99
+  cuts (corners at a height count as above it, as in `sectionByPlane`; under 0.1 s for two million triangles). A flake's goes by its technological frame. It is worked out for an export alone, in a folder's summary
+  by the worker (`along` of `io/meshJobs.ts`) for every model with a frame.
 * **A folder's default frame** (`App.defaultFrame`, `LithicAnalyst/default-frame.json`; `DEFAULT_FRAMES`: none, `normals`, `vertices` or `model`; none
   at first): shared in the folder like the settings of the measurements. At the end of `openWorkspaceMesh`, `giveDefaultFrame` sets
   it (`applyDefaultFrame`, one undo step) on a core or a generic specimen that has no frame and never was given one
@@ -517,7 +534,7 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
   partitions the triangles across them (in slices) and sums the areas and their first moments; `resolveRegions` finds
   each seed's piece, flags two seeds in one piece, totals the areas by type and gives each region its centroid.
 * The app repartitions when curves change and re-resolves when regions or scars change. Seeds
-  are located with the BVH (closest triangle). `render/regionLayer.ts` paints the pieces with
+  are located with the BVH (`bvhFaceAt`, the closest triangle). `render/regionLayer.ts` paints the pieces with
   one mesh each, sharing the scan's vertex buffer and its bounding sphere (three.js would work out
   one for each piece, over all the scan's vertices); it sits in the scene (not the annotation
   overlay), so figures can include the colours.
@@ -929,11 +946,15 @@ on one side, or a mesh too coarse for the surface average (with the mean edge le
 
 **The regions beside the stations** (`region_left`, `region_right` of `edge_angles.csv`) are for the exports alone, and stored as `derived.stationRegions` as the arrows' `startRegions` are. A station's section keeps the triangle each of its stretches lies in (`SectionWay.faces`), so `facesBeside` reads the triangle at a distance along either way and which way is on the left; `stationRegionsOf` (`compute/projectRegions.ts`) says whose region each lies in, the lower layer's first. The distance is `stationSideDistance`, not zero: a border follows the mesh's edges and may run on the other side of the edge drawn. With a stated unit the sections are there as soon as a curve is ticked, also before a distance is given, and always go at least that far.
 
+## An edge as a ring
+
+An edge is a closed curve, or the open curves of one type together (`core/edgeRings.ts`, which needs the state alone: `edgeRings`, `measuredRings` for the ones with waviness and roughness, `ringOf` a curve, `ringLabel`; an edge goes by its first curve's id). `compute/edgeRing.ts` (pure, `Steps`) puts it on the mesh, `edgeOnMeshSteps`: `ringSteps` lays the open curves round the vertices' mean and fills the gaps with the model's outline (`outlineSteps`, shared with Complete loop), twice, the second time in the plane of the ring found first; `edgePlaces` lays the 1000 places; `sharpPlacesSteps` and `bluntShiftSteps` go once each over the mesh's vertices, in slices, and find those near a place by a grid over the places (whether a vertex lies on the rim is asked only of one near a blunt place). The result, `EdgeOnMesh`, is what both the waviness and the symmetry go by, so the two always have the same ring. The steps, the constants (`EDGE_RING_PARAMETERS`) and their source are in `docs/project-format.md`.
+
 ## Edge sinuosity
 
-`compute/sinuosity.ts` is pure: `edgeWaves` turns a closed curve into its 1000 places, the three lines P₄, P₈ and P₁₀₀ and how far they lie apart (the steps and their source are in `docs/project-format.md`). It takes about 4 ms, the coefficients summed as they are defined (no FFT), so it is done again wherever it is needed: for the values, the drawing and the columns of `curves.csv`. `sharpPlacesSteps` goes once over the mesh's vertices, in slices: those near the edge are found by a grid over its places. `edgeSinuositySteps` puts the two together; what it returns, with the sharp places as stretches, is what is stored and all that the tables and the hints need besides the curve.
+`compute/sinuosity.ts` is pure: `edgeWaves` turns the places of a ring into the three lines P₄, P₈ and P₁₀₀ and how far they lie apart. It takes about 4 ms, the coefficients summed as they are defined (no FFT), so it is done again wherever it is needed: for the values, the drawing and the columns of `curves.csv`. `edgeSinuositySteps` puts the ring and the waves together; what it returns, with the sharp places as stretches and the blunt ones' moves, is what is stored and all that the tables and the hints need besides the curves (`storedEdge`: no mesh).
 
-`App.updateSinuosity` measures the ticked curves whose points are others than those it has (curves change by being replaced), on nothing else: neither the unit, the distances nor the regions count. The card (`edgeSinuositySection`) is there while a curve is ticked, one row a curve; curves without values say why, in one line when all of them are open. `sinuosityHint` draws the two lines of a value from `edgeWaves`, cut at the ends of the sharp stretches. The batch worker has no three.js to give it the vertices' normals: `vertexNormalsSteps` (`compute/meshGeometry.ts`) makes the same ones.
+`App.updateSinuosity` measures the edges with a ticked curve whose points are others than those it has (curves change by being replaced), on nothing else: neither the unit, the distances nor the regions count. The card (`edgeSinuositySection`) is there while a curve is ticked, one row an edge ("C1 + C2"); edges without values say why, in one line when all have the same reason. `sinuosityHint` draws the two lines of a value from `edgeWaves` all round, cut where what counts (drawn and sharp) ends. The batch worker has no three.js to give it the vertices' normals: `vertexNormalsSteps` (`compute/meshGeometry.ts`) makes the same ones.
 
 ## Retouch layers
 
@@ -962,33 +983,41 @@ Nothing is cut or fitted again for them: `workingEdgeDetails` shares out what th
 
 ## Geometric morphometrics
 
-`compute/gm.ts` is pure: `gmSteps` takes the annotations (`state.gm`, the frame, the landmarks, the curves) and the mesh, in slices. `GmMesh.candidates` hands over the triangles a line may cross (`bvhRayCandidates`; without it, all of them). `gmMissingInputs` tells what is lacking without a mesh. The app holds the result in `App.gm`, keyed by what it was made from (`gmKey`), and draws the semilandmarks with `render/gmLayer.ts` when asked. The curves' ends are single points (`anchorAt`), as the landmark table's sets do with their end landmarks.
+`compute/gm.ts` is pure: `gmSteps` takes the annotations (`state.gm`, the frame, the landmarks, the curves) and the mesh, in slices. `GmMesh.candidates` hands over the triangles a line may cross (`bvhRayCandidates`; without it, all of them). `gmMissingInputs` tells what is lacking without a mesh. The app holds the result in `App.gm`, keyed by what it was made from (`gmKey`), and draws the points with `render/gmLayer.ts` when asked. The curves' ends are single points (`anchorAt`). Three ways: a flake's own grids (its three landmarks, edge and platform outline, then the grids on its faces), a template, or for a core and a generic specimen a grid in the specimen frame. The two lists `gm.landmarks` and `gm.curves` are every type's: on a flake what they name comes after its own landmarks and after its own curves (34m.3); points along a curve are asked for nowhere else.
 
-`state.gm` is a Command; in a folder `App.keepFolderGm` copies it to `LithicAnalyst/gm-config.json`, and each project opened takes the folder's. Points depend on the mesh, so a summary cannot make them from the annotations alone: `App.gmOfFolder` takes those stored with this configuration, and opens the others' models in turn (as the figures of a folder do); `gmOutputs` writes the complete ones and lists the rest.
+`state.gm` is a Command; in a folder `App.keepFolderGm` copies it to `LithicAnalyst/gm-config.json`, and each project opened takes the folder's. Points depend on the mesh, so a summary cannot make them from the annotations alone: `App.gmOfFolder` takes those stored with this configuration, has the batch worker make the others' (by a template, or by the grid in the frame), and opens the models of flakes by their own grids in turn (as the figures of a folder do); `gmOutputs` writes them and lists what is left out.
 
-**By a template** (`gmOfListsSteps` for a core or a general specimen, the end of `gmSteps` for a flake; both call `templatePointsSteps`):
+**The card** (`ui/gmCard.ts`) has two layers. The first says what is asked for, a line to tick for each part with how many points it has, or, by the grid in the frame, the shared frame check (`frameCheck`, prefix `gm-frame`), rows and columns; then the total, what lacks, what is to be looked at, and "Show points", the one switch for all three types (`display.gmPoints`, a preference). "Detailed settings" holds the rest. An unticked item of a list (`on: false`) keeps its place and is in nothing: not in the points, not in what lacks, not in the exports (`ticked`).
+
+**By the grid in the specimen frame** (`compute/frameGrid.ts`, `gmOfFrameSteps`): `frameGridSteps` cuts the model across Y at each row and across X at the columns of the uppermost and the lowest row, with `sectionByPlane`. The triangles each cut may cross are found for all the cuts in one pass over the mesh (`trianglesAcross`), which needs no tree, so the worker can do it as the page does; 50 × 50 on two million triangles take 0.9 s, in slices. A column's line that meets the cut an odd number of times goes through a hole: `facesFront` says by the triangle's winding which face is there. The definition is in `project-format.md`.
+
+**One specimen as the template** (`compute/gmLists.ts`, `App.useAsGmTemplate`): `gmListsSteps` makes the lists from a specimen's own annotations, `gmLeftOut` says what it has more than one of, `curveLacks` what keeps a curve unticked. `App.layGmTemplate(true)` lays the points by those lists and sets lists and template as one Command; when nothing can be laid the lists are set without a template, and a toast says why.
+
+**Which way round a closed curve runs**: `curveSidesOf` (`compute/projectRegions.ts`) takes the mesh edges the curve cuts the surface along (`chains`, those the regions are parted by) and gives the length along which each region lies on its left and on its right, as seen from outside (the sign of the volume tells the winding). By a landmark opposite the start instead, 28 of 60 generated handaxes went the other way than the rest.
+
+**By a template** (`gmOfListsSteps` for a core or a generic specimen, the end of `gmSteps` for a flake; both call `templatePointsSteps`):
 
 * `compute/gmTemplate.ts` (pure): `layPatchSteps` lays a region's points; `gmInUse`, `usesTemplate`, `gmConfigSummary` (the configuration without the points, as results and manifests hold it), `gmManifest`, `gmCacheKey`, and the anchors' and regions' hashes.
 * `compute/tps.ts` (pure): `similarityFit`, `tpsFitSteps`, `anchorWarpSteps`. The system is solved directly: `M = −ΠKΠ + cUUᵀ` on the space across the affine part (`Π` the projection across it, `U` its basis), by a Cholesky in blocks of columns with four dot products at a time, which takes half the time of the plain one and keeps 2000 anchors under a second (`scripts/bench.ts`, 11a, 11b). Conjugate gradients were tried: on anchors spread over a surface they took 80 to 200 iterations, slower than this.
-* `compute/triangleBvh.ts` (pure, no three.js): an AABB tree over some of a mesh's triangles, for the nearest point. `GmRegionSource.find(type)` gives a region's triangles and its tree on demand; `App.gmRegions` keeps the trees while the pieces stay the same.
+* `compute/triangleBvh.ts` (pure, no three.js): an AABB tree over some of a mesh's triangles, for the nearest point. `faceNearest` says which triangle a point lies on: the nearest or, of several as near (within 10⁻¹² of the mesh's diagonal: on an edge, at a corner), the one whose vertex numbers, in order of size, come first. The page asks the view's tree (`bvhFaceAt`, `render/bvhPlane.ts`), a summary this one (`TriangleBvh.faceAt`); each has the triangles in an order of its own, so neither may go by the one it finds first. `GmRegionSource.find(type)` gives a region's triangles and its tree on demand; `App.gmRegions` keeps the trees while the pieces stay the same.
 * `compute/projectRegions.ts` (pure): where a project's regions lie on a mesh, from its curves and seeds alone: `projectLayersSteps` is what `App` does with the view's tree and tools, with `TriangleBvh` in their place; `upperComponentsOf`, `bandGroupsOf` are shared by the two, as are `regionPieces`, `retouchLayerPieces` and `facePieces` (the pieces of a type, of the retouch layers, of a flake's faces), so that what decides which piece a region is stands in one place. `gmOfProjectSteps` makes a specimen's points from a project and a mesh.
-* The summary: `gmOfFolder` keeps what is stored while `gmCacheKey` is the same (`derived.gm.key`), the rest goes to the batch worker (`MeshJobs.gm`, job `gm`, `MeshMeasurer.gm`). Grid flakes still open their models in turn: their rays need the view's tree.
+* The summary: `gmOfFolder` keeps what is stored while `gmCacheKey` is the same (`derived.gm.key`, the grid in the frame too), the rest goes to the batch worker (`MeshJobs.gm`, job `gm`, `MeshMeasurer.gm`). Flakes by their own grids still open their models in turn: their rays need the view's tree.
 * `App.layGmTemplate` checks the anchors (`gmAnchorRows`, no mesh needed) and the regions, lays each patch in slices, and sets `state.gm.template` as one Command. `App.gmTemplateInfo` compares the template's hashes with its annotations, from the open project or the folder's index. The template's anchors are in the configuration, so passing on does not read its project or its model; `App.templateThere` looks only whether its model is listed.
 * `App.gmSeen`: how points came out in this session, for the folder's list, since an unedited project is not saved. Cleared when the configuration changes.
 
-The grid's path through `gmSteps` is as it was: `tests/gmTemplate.test.ts` holds the checksums of its exports as they were before the template.
+The path of a flake's grids through `gmSteps` is as it was: `tests/gmTemplate.test.ts` holds the checksums of its exports as they were before the template, the two columns `row` and `col` apart.
+
+**The files**: `gmFiles` (`io/landmarks.ts`) gives one specimen's, `gmOutputs` (`io/batch.ts`) a summary's, both by kind (`GmKinds`: the tables, the other formats), all in `gm/` (`GM_FOLDER`). The export dialog has one item for each kind (`App.gmExportables`, `#export-folder-gm`); an item's `text` may give several files with their folder, and a single file downloaded by itself loses it. `gmExpected` tells from the annotations alone how many points and specimens a summary will hold, for the dialog. `gmManifest` says in the manifest how they were made.
 
 ## Landmarks
 
-* `ProjectState.landmarks` (export order) and `semilandmarks` (sets: curve, count, end
-  landmarks) change together through `SetLandmarksCommand`, which keeps both lists and their
-  counters before and after.
-* `compute/landmarks.ts`: `sampleCurve` (equal arc length between the curve points nearest the
-  end landmarks), `landmarkTable` (every point in export order and the geomorph sliders). The app
-  recomputes the table whenever landmarks or curves change; `io/landmarks.ts` writes TPS, Slicer
-  `.fcsv`, the long CSV and the sliders from it, so all exports share one numbering.
+* `ProjectState.landmarks` (export order) changes through `SetLandmarksCommand`, which keeps the list and its
+  counter before and after.
+* `compute/landmarks.ts`: `landmarkTable` (the landmarks in export order), and what the points along curves need
+  (`arcLengths`, `nearestArc`, `pointAtArc`). `io/landmarks.ts` writes TPS, Slicer
+  `.fcsv` and the CSV from it, so all exports share one numbering.
 * `tools/landmarkTool.ts` places (snapping like curve points) and drags landmarks;
-  `render/landmarkLayer.ts` draws them with their names, and the semilandmarks, as spheres fitted on every camera change: `render/landmarkSize.ts` (no three.js) gives the diameter, a share of the model's diagonal held within limits in CSS pixels (`dotDiameterPx`), at `Viewer.worldPerPixel` of their own depth, and the ball rests one radius toward the camera along the line of sight, so the surface it marks hides none of it and its place on the screen stays. Real geometry, so other parts of the surface still hide them. `render/gmLayer.ts` does the same in its vertex shader, as point sprites of `renderer.getPixelRatio()` device pixels per CSS pixel. Hiding and picking go by
+  `render/landmarkLayer.ts` draws them with their names, as spheres fitted on every camera change: `render/landmarkSize.ts` (no three.js) gives the diameter, a share of the model's diagonal held within limits in CSS pixels (`dotDiameterPx`), at `Viewer.worldPerPixel` of their own depth, and the ball rests one radius toward the camera along the line of sight, so the surface it marks hides none of it and its place on the screen stays. Real geometry, so other parts of the surface still hide them. `render/gmLayer.ts` does the same in its vertex shader, as point sprites of `renderer.getPixelRatio()` device pixels per CSS pixel. Hiding and picking go by
   screen pixels (`hiddenBeyond`, `LANDMARK_PICK_PX`). Figures draw them in 2D at `FIGURE_LANDMARK_MM` on the paper, the outline included. Names carried
   over from the last specimen are kept in local preferences keyed by mesh checksum
   (`App.previousNames`); the queue itself is session state, not project data.
@@ -1076,11 +1105,12 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   folder's now is measured again after that, with every sweep (`App.resultsOfFolder`, see "Settings of the measurements"). So is what goes by the
   regions (`ResultsAsked.regions`) where a file has a region plane without its `rms`, or arrows and regions of the upper layer but not which of these the arrows
   start in (`derived.startRegions`), or a region without its centroid: one written before they were stored, or after an IGES import into a folder's files, whose models are not opened.
-  The waviness and roughness of a closed curve that has none stored are measured by themselves (`ResultsAsked.sinuosity`), which needs no regions.
+  The waviness and roughness of an edge that has none stored, or has them by other rules than the present ones (the stored `parameters` differ), are measured by themselves (`ResultsAsked.sinuosity`), which needs no regions; a symmetry reference on open curves without values goes with the regions.
   The tables are written in slices too (`batchOutputsSteps`, a turn after each specimen's part of a table).
 * **Figures for the whole folder** (`App.batchFigures`, "whole folder" in the figure section)
-  open each model in the viewer, wait until regions and sections are computed (`App.settled`) and
-  render the figure with the current settings. They need the page in front: a wake lock keeps the
+  open each model in the viewer, wait until what the figure shows is computed (`App.settled`: regions,
+  the planes fitted to them, where planes and sections cut the model) and render the figure with the
+  current settings. They need the page in front: a wake lock keeps the
   screen on where allowed, and the run pauses while the page is hidden (`App.whileHidden`); the
   remaining time leaves the pauses out.
 * Every export with a folder open goes into a new `LithicAnalyst/exports/<time>/` or
@@ -1101,10 +1131,10 @@ stored coordinates never do, and each import is recorded in the project (`Projec
 * The sidebar groups the long table by object and observer pair. The paired scar regions' rows are named
   "Scar regions"; a κ with no value (one category throughout) shows "—" and says why, one near 0
   (`KAPPA_NEAR_ZERO`) gives the agreement rate in its tip. A click on a row of arrows,
-  curves, landmarks or semilandmarks calls `App.focusAgreement`, which finds the pair (or point)
+  curves or landmarks calls `App.focusAgreement`, which finds the pair (or point)
   with the largest value of that metric and draws it selected in both observers' layers.
 * Only what the observers annotated is compared (34d): arrows, scar attributes, relations, curves,
-  regions, landmarks, semilandmarks, the technological axis and manual measurements. What is computed
+  regions, landmarks, the technological axis and manual measurements. What is computed
   from them (fitted planes, the automatic measurements, a flake's measures, region areas) is not, in
   the comparison or in `icc.csv`: the summary export has each project file's rows (`annotator`
   column) for comparing those in R.
@@ -1129,8 +1159,10 @@ over the list and its counter (labels and notes merge while typed). The results 
   the plane) on its upper side, and their clipped areas; `splitByLoopSteps` partitions along a closed chain of mesh edges and sums each
   side from the chain's centre. Of more than two pieces, those of at most `LOOP_FRAGMENT_SHARE` of the surface, a few triangles the chain goes
   round, join the side they lie on (`sidesOfPiecesSteps`); with a larger one the curve crosses itself, and there is no split. In both, the cap closing each part has zero volume relative to that reference point, so no cap is built.
-* `compute/symmetry.ts` (pure, `Steps`): `symmetrySource` turns a source into a plane (a fitted plane's result; a closed curve's PCA
-  plane turned by `upHint`; a frame's axis through the point of percussion or the surface centroid). Once a model,
+* `compute/symmetry.ts` (pure, `Steps`): `symmetrySource` turns a source into a plane (a fitted plane's result; the plane of an edge,
+  `ringPlane` of its places, turned by `upHint`; a frame's axis through the point of percussion or the surface centroid), or says why there
+  is none (`too_short`, `overlap`). `partingLineSteps` is the line an edge parts the mesh along: a chain of mesh edges through the vertices
+  nearest to the curves' points and to the ring's places over the gaps, and which of them lie in a gap. Once a model,
   `meshMomentsSteps` (area, volume, box, surface centroid) and `symmetryMeshSteps`: the edge table, a `TriangleBvh` over all the
   triangles, and two sets of samples — `SYM_DEVIATION_SAMPLES` points on the surface (systematic along the running sum of the
   triangles' areas, in the order of their vertices' numbers, `trianglesInOrderSteps`; the place within a triangle from the R2 low-discrepancy sequence) and, on a closed mesh, the points of a regular grid
@@ -1147,7 +1179,7 @@ over the list and its counter (labels and notes merge while typed). The results 
 * The worker (`io/symmetryWorker.ts`, imported with `?worker&inline` like the batch worker) wraps `io/symmetryJobs.ts`'s
   `SymmetryEngine`. Messages: `mesh` (copies of the positions and index, transferred; it answers `mesh` with the surface centroid after
   the moments, then `ready` once prepared), `task` (`SymmetryJob`s: a key naming the inputs, the plane in positions' coordinates, a
-  curve's chain of vertices — still followed on the page — whether the mesh is closed, and the parts asked for in order: `sides`,
+  edge's chain of vertices — still followed on the page, as its ring is found there — whether the mesh is closed, and the parts asked for in order: `sides`,
   `deviation`, `shape`, `vertices`), `drop` (the model went). It answers each part as a `result` as soon as it is done (the sides' face
   sides and the vertex deviations transferred), `progress` (stage and share, at once when a stage begins and then at most every
   `PROGRESS_MS`), `idle`, `error`. Sides that a plane does not cut, or of an open mesh, drop the shape asked for with them (`null`).
@@ -1157,10 +1189,11 @@ over the list and its counter (labels and notes merge while typed). The results 
   a `ping` within 4 s or fails, `workerBackend` moves the same engine to the page (`pageBackend`, by `runSliced`), sending the model and
   the last task again.
 * `ui/symmetryRunner.ts` (no DOM; tested in Node on the page backend) keys each reference by its inputs (the source's plane in original
-  coordinates, the curve's points, closed or not, the model) and asks for what each key lacks, as one task, only when that differs from
+  coordinates, the points of the edge's curves, closed or not, the model) and asks for what each key lacks, as one task, only when that differs from
   what is in hand: a swap, a label or a note computes nothing. It keeps the results by key, at most `SYMMETRY_CACHE_SIZE` (16), the oldest
   not shown let go first, so going back to a source used before is at once; vertex deviations on at most four of them. A specimen frame's
-  mid-plane waits for the centroid; a curve's sides wait for its chain. `shown()` gives the card its values so far, those of the
+  mid-plane waits for the centroid; an edge of open curves for its ring (`App.edgeOnMesh`, kept by the curves' points and shared with the
+  waviness); an edge's sides wait for its chain. `shown()` gives the card its values so far, those of the
   reference's inputs before (faded until the new ones come) and the progress (the stages weighted roughly); `values()` gives those
   computed in full (the project file, the exports) or, `partial`, whatever is there (the bicone needs only ① and does not wait for the
   rest; the app draws its sketch again only when its volumes change).
@@ -1169,10 +1202,14 @@ over the list and its counter (labels and notes merge while typed). The results 
   edge angles use (`compute/colormap.ts` `SEQUENTIAL_RAMP`, `sequentialColors`).
 * The tree's build yields between the passes of a large selection; the queries yield every 512.
 
+A reference on open curves keeps the id of one of them; when that one is deleted, or is no longer of the edge, the change that did it moves the
+reference to another of the edge's curves (`referencesKept` in `core/actions.ts`, one undo step).
+
 Turning a curve into mesh edges (`polylineEdgesSteps`, for a reference on a curve and the regions) runs in slices too.
 
 `gm_land_pairs.csv` (`compute/gm.ts` `gmLandPairs`) pairs a grid flake's points by their names and sets, as `gmSteps` writes them: the
-edge and the outline by the order of their points, the grids by row and column.
+edge and the outline by the order of their points, the grids by row and column. By the grid in the specimen frame: each row's columns from either end, its two ends, and the
+top and the bottom column by column.
 
 ## Sections
 

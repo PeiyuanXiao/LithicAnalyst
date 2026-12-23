@@ -1,13 +1,15 @@
 import { parsePct, SAMPLING_MAX_VALUES } from '../compute/sampling';
 import { joinKey, sameAxis } from '../compute/configuration';
+import { checkedWhenSet } from './frame';
 import { isValidShape } from './curveGeometry';
 import { computeDerived, type DerivedResults, type MeshResults } from './derived';
 import { BICONE_ROLES, BICONE_SIDES, CONFIG_FACES, CONFIG_MODELS, CONFIG_ROLES, defaultAttributes, defaultCurveAttributes, POLARITIES, SPECIMEN_TYPES, type BiconeRole, type BiconeSide, type ConfigFace } from './fields';
 import { MEASURE_POINTS } from './measurements';
 import { nowIso, uuid } from './ids';
 import { clampBsaLevel } from '../compute/bulb';
+import { FRAME_GRID_PARAMETERS } from '../compute/frameGrid';
 import { GM_TEMPLATE_PARAMETERS } from '../compute/gmTemplate';
-import { DEFAULT_FRAMES, defaultGmConfig, defaultSampling, SAMPLING_KINDS, GM_CONFIG_VERSION, RETOUCH_AXES, retouchSettingsOf, type BsaSettings, type GmConfig, type ImportRecord, type GmCurveListItem, type GmTemplate, type GmTemplatePoint, type AttributeValue, type ConfigCorrections, type Curve, type CurveCompletion, type DefaultFrame, type FlakeData, type Landmark, type Measurement, type MeasureType, type MeshInfo, type Plane, type PlaneMethod, type PlaneReference, type ProjectState, type Region, type RegionType, type Relation, type RetouchSettings, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenFrame, type SpecimenInfo, type SymmetryRef, type SymmetrySource, type Vec3, type Sampling, type WorkingEdge } from './types';
+import { DEFAULT_FRAMES, defaultGmConfig, defaultSampling, SAMPLING_KINDS, GM_CONFIG_VERSION, RETOUCH_AXES, retouchSettingsOf, type BsaSettings, type GmConfig, type ImportRecord, type GmCurveListItem, type GmTemplate, type GmTemplatePoint, type AttributeValue, type ConfigCorrections, type Curve, type CurveCompletion, type DefaultFrame, type FlakeData, type Landmark, type Measurement, type MeasureType, type MeshInfo, type Plane, type PlaneMethod, type PlaneReference, type ProjectState, type Region, type RegionType, type Relation, type RetouchSettings, type Scar, type ScarVector, type Section, type Sequence, type SpecimenFrame, type SpecimenInfo, type SymmetryRef, type SymmetrySource, type Vec3, type Sampling, type WorkingEdge } from './types';
 import { isFiniteVec, normalize } from './vec';
 
 export const PROJECT_FORMAT = 'lithicanalyst-project';
@@ -26,7 +28,7 @@ export interface ProjectFile {
   savedAt: string;
   specimen: SpecimenInfo;
   mesh: MeshInfo | null;
-  annotations: { scars: Scar[]; curves: Curve[]; measurements: Measurement[]; planes: Plane[]; sections: Section[]; regions: Region[]; relations: Relation[]; sequences: Sequence[]; landmarks: Landmark[]; semilandmarks: SemilandmarkSet[] };
+  annotations: { scars: Scar[]; curves: Curve[]; measurements: Measurement[]; planes: Plane[]; sections: Section[]; regions: Region[]; relations: Relation[]; sequences: Sequence[]; landmarks: Landmark[] };
   planeReference: PlaneReference;
   symmetry: SymmetryRef[];
   configuration: ConfigCorrections;
@@ -47,7 +49,6 @@ export interface ProjectFile {
   nextRegionNumber: number;
   nextSequenceNumber: number;
   nextLandmarkNumber: number;
-  nextSemilandmarkNumber: number;
   nextSymmetryNumber: number;
   createdAt: string;
   modifiedAt: string;
@@ -62,7 +63,7 @@ export function serializeProject(state: Readonly<ProjectState>, appVersion: stri
     savedAt: nowIso(),
     specimen: structuredClone(state.specimen),
     mesh: state.mesh ? structuredClone(state.mesh) : null,
-    annotations: { scars: structuredClone(state.scars), curves: structuredClone(state.curves), measurements: structuredClone(state.measurements), planes: structuredClone(state.planes), sections: structuredClone(state.sections), regions: structuredClone(state.regions), relations: structuredClone(state.relations), sequences: structuredClone(state.sequences), landmarks: structuredClone(state.landmarks), semilandmarks: structuredClone(state.semilandmarks) },
+    annotations: { scars: structuredClone(state.scars), curves: structuredClone(state.curves), measurements: structuredClone(state.measurements), planes: structuredClone(state.planes), sections: structuredClone(state.sections), regions: structuredClone(state.regions), relations: structuredClone(state.relations), sequences: structuredClone(state.sequences), landmarks: structuredClone(state.landmarks) },
     planeReference: state.planeReference,
     symmetry: structuredClone(state.symmetry),
     configuration: structuredClone(state.configuration),
@@ -81,7 +82,6 @@ export function serializeProject(state: Readonly<ProjectState>, appVersion: stri
     nextRegionNumber: state.nextRegionNumber,
     nextSequenceNumber: state.nextSequenceNumber,
     nextLandmarkNumber: state.nextLandmarkNumber,
-    nextSemilandmarkNumber: state.nextSemilandmarkNumber,
     nextSymmetryNumber: state.nextSymmetryNumber,
     createdAt: state.createdAt,
     modifiedAt: state.modifiedAt,
@@ -198,9 +198,12 @@ function parseFrame(raw: unknown): SpecimenFrame | null {
     throw new ProjectFileError('"specimen.frame.matrix" needs 16 numbers (a row-major 4×4 matrix).');
   const n = (r.normals && typeof r.normals === 'object' ? r.normals : null) as Record<string, unknown> | null;
   const parameters = Object.fromEntries(Object.entries((n?.parameters && typeof n.parameters === 'object' ? n.parameters : {}) as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1])));
+  const source = upgradeTechnical(str(r.source));
   return {
     matrix: [...(m as number[])],
-    source: upgradeTechnical(str(r.source)),
+    source,
+    // (files of before had no mark: by the source)
+    checked: typeof r.checked === 'boolean' ? r.checked : checkedWhenSet(source),
     ...(n?.centroid === 'volume' || n?.centroid === 'surface' ? { normals: { centroid: n.centroid, parameters } } : {}),
   };
 }
@@ -400,6 +403,7 @@ export function parseGmConfig(raw: unknown): GmConfig {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, Record<string, unknown> | undefined>;
   const whole = (v: unknown, least: number, fallback: number) => (Number.isInteger(v) && (v as number) >= least && (v as number) <= GM_MAX_POINTS ? (v as number) : fallback);
   const on = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback);
+  const side = (v: unknown, fallback: number) => (Number.isInteger(v) && (v as number) >= FRAME_GRID_PARAMETERS.MIN && (v as number) <= FRAME_GRID_PARAMETERS.MAX ? (v as number) : fallback);
   const curve = (key: 'edge' | 'platformOutline') => ({ on: on(r[key]?.on, d[key].on), points: whole(r[key]?.points, 2, d[key].points) });
   const grid = (key: 'ventral' | 'dorsal' | 'platform') => ({ on: on(r[key]?.on, d[key].on), rows: whole(r[key]?.rows, 1, d[key].rows), cols: whole(r[key]?.cols, 1, d[key].cols) });
   const list = (key: string): Array<Record<string, unknown>> => {
@@ -415,11 +419,18 @@ export function parseGmConfig(raw: unknown): GmConfig {
     dorsal: grid('dorsal'),
     platform: grid('platform'),
     surfaceMethod: (raw as Record<string, unknown> | null | undefined)?.surfaceMethod === 'template' ? 'template' : 'grid',
-    landmarks: list('landmarks').map((x) => ({ name: str(x.name) })),
-    curves: list('curves').map((x): GmCurveListItem => (x.closed === true ? { curveType: str(x.curveType), count: whole(x.count, 3, 20), closed: true, start: str(x.start), via: str(x.via) } : { curveType: str(x.curveType), count: whole(x.count, 2, 20), start: str(x.start), end: str(x.end) })),
+    coreMethod: (raw as Record<string, unknown> | null | undefined)?.coreMethod === 'grid' ? 'grid' : 'template',
+    coreGrid: { rows: side(r.coreGrid?.rows, d.coreGrid.rows), cols: side(r.coreGrid?.cols, d.coreGrid.cols) },
+    // (an item of before they could be unticked counts)
+    landmarks: list('landmarks').map((x) => ({ on: on(x.on, true), name: str(x.name) })),
+    curves: list('curves').map((x): GmCurveListItem => ({
+      on: on(x.on, true),
+      curveType: str(x.curveType),
+      ...(x.closed === true ? { count: whole(x.count, 3, 20), closed: true, start: str(x.start), via: str(x.via), leftRegion: str(x.leftRegion) } : { count: whole(x.count, 2, 20), start: str(x.start), end: str(x.end) }),
+    })),
     patches: list('patches').map((x) => {
       const n = x.count as number;
-      return { regionType: str(x.regionType), count: Number.isInteger(n) && n >= GM_TEMPLATE_PARAMETERS.PATCH_MIN && n <= GM_TEMPLATE_PARAMETERS.PATCH_MAX ? n : GM_TEMPLATE_PARAMETERS.PATCH_DEFAULT };
+      return { on: on(x.on, true), regionType: str(x.regionType), count: Number.isInteger(n) && n >= GM_TEMPLATE_PARAMETERS.PATCH_MIN && n <= GM_TEMPLATE_PARAMETERS.PATCH_MAX ? n : GM_TEMPLATE_PARAMETERS.PATCH_DEFAULT };
     }),
     template: parseGmTemplate((raw as Record<string, unknown> | null | undefined)?.template),
   };
@@ -464,26 +475,6 @@ function parseLandmark(raw: unknown, i: number): Landmark {
   const t = nowIso();
   const code: Pick<Landmark, 'code' | 'auto'> = r.code === 'pop' || r.code === 'platform_end' ? { code: r.code, ...(r.code === 'platform_end' && r.auto === true ? { auto: true as const } : {}) } : {};
   return { id: str(r.id) || uuid(), name: str(r.name, `LM${i + 1}`), point: [r.point[0], r.point[1], r.point[2]], ...code, note: str(r.note), createdAt: str(r.createdAt, t), modifiedAt: str(r.modifiedAt, t) };
-}
-
-/** A set whose curve is missing stays (it has no points); references to unknown landmarks are dropped. */
-function parseSemilandmarkSet(raw: unknown, i: number, landmarkIds: Set<string>): SemilandmarkSet {
-  if (!raw || typeof raw !== 'object') throw new ProjectFileError(`Semilandmark set ${i + 1} is not an object.`);
-  const r = raw as Record<string, unknown>;
-  if (typeof r.curveId !== 'string') throw new ProjectFileError(`Semilandmark set ${i + 1} needs a "curveId".`);
-  const count = typeof r.count === 'number' && Number.isInteger(r.count) && r.count >= 1 ? r.count : 10;
-  const lm = (v: unknown) => (typeof v === 'string' && landmarkIds.has(v) ? v : null);
-  const t = nowIso();
-  return {
-    id: str(r.id) || uuid(),
-    label: str(r.label, `SL${i + 1}`),
-    curveId: r.curveId,
-    count,
-    startLandmarkId: lm(r.startLandmarkId),
-    endLandmarkId: lm(r.endLandmarkId),
-    createdAt: str(r.createdAt, t),
-    modifiedAt: str(r.modifiedAt, t),
-  };
 }
 
 const SYMMETRY_FRAMES = ['technological', 'specimen'] as const;
@@ -677,8 +668,7 @@ export function parseProjectFile(input: unknown): ProjectState {
   const relations = parseRelations(ann?.relations, scarIds);
   const sequences = parseSequences(ann?.sequences, scarIds);
   const landmarks = (Array.isArray(ann?.landmarks) ? (ann!.landmarks as unknown[]) : []).map((l, i) => parseLandmark(l, i));
-  const landmarkIds = new Set(landmarks.map((l) => l.id));
-  const semilandmarks = (Array.isArray(ann?.semilandmarks) ? (ann!.semilandmarks as unknown[]) : []).map((q, i) => parseSemilandmarkSet(q, i, landmarkIds));
+  // (`semilandmarks`, sets of points along a curve, were taken out in stage 34m: a file that has them reads as one without; `gm.curves` asks for such points)
   const sp = (raw.specimen ?? {}) as Record<string, unknown>;
   const specimen: SpecimenInfo = {
     id: str(sp.id),
@@ -705,7 +695,6 @@ export function parseProjectFile(input: unknown): ProjectState {
     relations,
     sequences,
     landmarks,
-    semilandmarks,
     symmetry: sym.symmetry,
     configuration: { ...parseConfiguration(raw.configuration), biconeRef: sym.biconeRef },
     flake: parseFlake(raw.flake),
@@ -721,7 +710,6 @@ export function parseProjectFile(input: unknown): ProjectState {
     nextRegionNumber: Math.max(positiveInt(raw.nextRegionNumber), maxLabelNumber(regions.map((r) => r.label), 'R') + 1),
     nextSequenceNumber: Math.max(positiveInt(raw.nextSequenceNumber), maxLabelNumber(sequences.map((q) => q.label), 'Q') + 1),
     nextLandmarkNumber: Math.max(positiveInt(raw.nextLandmarkNumber), maxLabelNumber(landmarks.map((l) => l.name), 'LM') + 1),
-    nextSemilandmarkNumber: Math.max(positiveInt(raw.nextSemilandmarkNumber), maxLabelNumber(semilandmarks.map((q) => q.label), 'SL') + 1),
     nextSymmetryNumber: Math.max(positiveInt(raw.nextSymmetryNumber), maxLabelNumber(sym.symmetry.map((s) => s.label), 'S') + 1),
     createdAt: str(raw.createdAt, nowIso()),
     modifiedAt: str(raw.modifiedAt, nowIso()),

@@ -2,8 +2,14 @@ import type { Download, Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { addPlane, addRegion, setPlaneRegion } from '../src/core/actions';
+import type { ProjectStore } from '../src/core/store';
+import type { Vec3 } from '../src/core/types';
+import { curveOf } from '../tests/drawing';
+import { sphere } from '../tests/meshes';
 import { boxMesh, boxPly, boxPoint, roofPly, spherePly, toBinaryStl } from './fixtures/meshes';
 import { dragArrow, expect, fileMenu, folderPaths, folderText, mockFolder, openApp, openMockFolder, openSection, parseCsv, setAnnotator, state, test, unzip, viewFromTop } from './helpers';
+import { inFolder } from './projectFiles';
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const meshName = (page: Page) => page.evaluate(() => window.lithicanalyst.state().mesh?.fileName ?? null);
@@ -187,6 +193,35 @@ test('summary export and figures for the whole folder: new export folders, broke
   expect(await folderText(page, `${figs.base}/a/box_figure.svg`)).toMatch(/^<\?xml[\s\S]*<svg/);
   await expect.poll(() => meshName(page)).toBe('box.ply');
   await expect.poll(async () => (await state(page)).scars).toHaveLength(1);
+});
+
+test('figures of the whole folder have every fitted plane’s line on the model, however long it takes to find', async ({ page, pageErrors }) => {
+  /** A cap outlined on a ball, a region in it, and a plane fitted to the one or the other. */
+  const capped = (r: number, by: 'curves' | 'region') => (s: ProjectStore) => {
+    s.state.specimen.frame = { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], source: 'view', checked: true };
+    const outline = curveOf(s, Array.from({ length: 36 }, (_, i): Vec3 => [0.6 * r * Math.cos((i * Math.PI) / 18), 0.6 * r * Math.sin((i * Math.PI) / 18), 0.8 * r]), 'scar_boundary');
+    const region = addRegion(s, [0, 0, r], 'scar', null);
+    const plane = addPlane(s, by === 'curves' ? { method: 'curves', curveIds: [outline.id] } : { method: 'region' }, [0, 0, 1]);
+    if (by === 'region') setPlaneRegion(s, plane.id, region.id, true);
+  };
+  await mockFolder(page, 'balls', {
+    ...inFolder('a.ply', sphere(20, 4), () => {}),
+    ...inFolder('b.ply', sphere(22, 4), capped(22, 'curves')),
+    ...inFolder('c.ply', sphere(24, 4), capped(24, 'region')),
+  });
+  await openApp(page);
+  await openMockFolder(page);
+  await expect.poll(() => meshName(page)).toBe('a.ply');
+  await page.locator('#app-mode-present').click();
+  await openSection(page, 'figure');
+  await page.locator('#fig-planes').check();
+  await page.locator('#fig-folder').check();
+  await page.evaluate(() => window.lithicanalyst.slowPlanes(1000));
+  await page.locator('#fig-svg').click();
+  const { base } = await exportFolder(page, 'figures', 'c_figure.svg');
+  const line = async (name: string) => /<polyline class="plane"/.test((await folderText(page, `${base}/${name}_figure.svg`))!);
+  expect({ a: await line('a'), b: await line('b'), c: await line('c') }).toEqual({ a: false, b: true, c: true });
+  expect(pageErrors).toEqual([]);
 });
 
 test('a folder with the same model twice: the summary has each project file once, with its own model, whichever is open', async ({ page }) => {

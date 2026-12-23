@@ -1,9 +1,4 @@
-/**
- * Landmarks for geometric morphometrics: fixed landmarks, and curve
- * semilandmarks at equal arc length along a curve, with the sliding
- * definition (before, slider, after) that geomorph and Morpho take.
- * Sliding itself happens in R.
- */
+/** The named landmarks of a specimen as they are exported, and arc length along its curves. The points for geometric morphometrics are made in `gm.ts`. */
 
 import { frameAxes } from '../core/frame';
 import type { Landmark, ProjectState, Vec3 } from '../core/types';
@@ -56,61 +51,12 @@ export function nearestArc(points: readonly Vec3[], closed: boolean, cum: readon
   return at;
 }
 
-export interface CurveSampling {
-  points: Vec3[];
-  /** The first and the last point slide against these fixed landmarks (ids), or against nothing. */
-  before: string | null;
-  after: string | null;
-  /** A closed curve without landmarks: the points slide round the loop. */
-  loop: boolean;
-}
-
-/**
- * `count` points at equal arc length along a curve. The stretch runs between
- * the points of the curve nearest the start and end landmarks (each one left
- * out, as it is a fixed landmark); without them, an open curve runs to its
- * ends (included) — with one landmark, to the farther end — and a closed curve
- * goes once round, from its first point or from the one landmark given.
- */
-export function sampleCurve(
-  curve: { points: readonly Vec3[]; closed: boolean },
-  count: number,
-  start: { id: string; point: Vec3 } | null,
-  end: { id: string; point: Vec3 } | null,
-): CurveSampling | null {
-  const { points, closed } = curve;
-  if (points.length < 2 || count < 1) return null;
-  const cum = arcLengths(points, closed);
-  const L = cum[cum.length - 1];
-  if (!(L > 0)) return null;
-  const at = (s: number) => pointAtArc(points, closed, cum, s);
-  if (closed && !start && !end) return { points: Array.from({ length: count }, (_, k) => at((L * k) / count)), before: null, after: null, loop: true };
-  let a: number, len: number, before: string | null, after: string | null;
-  if (closed) {
-    const first = (start ?? end)!, last = (end ?? start)!;
-    a = nearestArc(points, closed, cum, first.point);
-    const b = nearestArc(points, closed, cum, last.point);
-    len = (((b - a) % L) + L) % L || L;
-    [before, after] = [first.id, last.id];
-  } else {
-    const sa = start ? nearestArc(points, closed, cum, start.point) : null;
-    const sb = end ? nearestArc(points, closed, cum, end.point) : null;
-    const far = (s: number) => (s > L - s ? 0 : L);
-    a = sa ?? (sb !== null ? far(sb) : 0);
-    len = (sb ?? (sa !== null ? far(sa) : L)) - a;
-    [before, after] = [start?.id ?? null, end?.id ?? null];
-  }
-  const fa = before ? 1 : 0, fb = after ? 1 : 0;
-  const m = count - 1 + fa + fb;
-  return { points: Array.from({ length: count }, (_, k) => at(a + len * (m === 0 ? 0.5 : (k + fa) / m))), before, after, loop: false };
-}
-
 export interface LandmarkRow {
   /** 1-based position in the exports. */
   index: number;
   name: string;
   kind: 'fixed' | 'curve' | 'surface';
-  /** Label of the semilandmark set ('' for fixed landmarks). */
+  /** The curve, the part of a grid or the patch of surface it belongs to ('': a landmark). */
   setId: string;
   point: Vec3;
   /** Points by a template: there is no such point on this specimen (`point` means nothing then; it is written as NA). */
@@ -119,23 +65,14 @@ export interface LandmarkRow {
   setIndex?: number;
   /** Points by a template: the check put it on the list. */
   flagged?: boolean;
+  /** Points of a grid: its row and its column (one alone for a point of an outline). */
+  row?: number;
+  col?: number;
 }
 
-export interface SemilandmarkResult {
-  id: string;
-  label: string;
-  curveId: string;
-  /** False when the curve is missing (no points then). */
-  valid: boolean;
-  points: Vec3[];
-}
-
+/** The landmarks of a specimen, in their order. */
 export interface LandmarkTable {
-  /** Fixed landmarks in list order, then each set's semilandmarks. */
   rows: LandmarkRow[];
-  /** geomorph `curves` matrix: [before, slider, after] by row index. */
-  sliders: Array<[number, number, number]>;
-  sets: SemilandmarkResult[];
 }
 
 /** The platform's two ends as left and right of the technological frame (−X left, +X right; two ends on one side: the one further to that side); ids. */
@@ -149,7 +86,7 @@ export function platformSides(matrix: readonly number[] | null | undefined, land
   return { left: a.id, right: b.id };
 }
 
-type TableInput = Pick<ProjectState, 'landmarks' | 'semilandmarks' | 'curves'> & Partial<Pick<ProjectState, 'specimen' | 'flake'>>;
+type TableInput = Pick<ProjectState, 'landmarks'> & Partial<Pick<ProjectState, 'specimen' | 'flake'>>;
 
 /** The landmarks a specimen shows and exports: those of a flake's own (`code`) only on a flake. */
 export const shownLandmarks = (state: Pick<TableInput, 'landmarks' | 'specimen'>): Landmark[] => (state.specimen?.type === 'flake' ? [...state.landmarks] : state.landmarks.filter((l) => !l.code));
@@ -162,26 +99,5 @@ export function landmarkName(l: Landmark, sides: { left: string | null; right: s
 export function landmarkTable(state: TableInput): LandmarkTable {
   const fixed = shownLandmarks(state);
   const sides = platformSides(state.flake?.axis?.matrix, fixed);
-  const rows: LandmarkRow[] = fixed.map((l, i) => ({ index: i + 1, name: landmarkName(l, sides), kind: 'fixed', setId: '', point: [...l.point] as Vec3 }));
-  const fixedIndex = new Map(fixed.map((l, i) => [l.id, i + 1]));
-  const sliders: LandmarkTable['sliders'] = [];
-  const sets: SemilandmarkResult[] = state.semilandmarks.map((q) => {
-    const curve = state.curves.find((c) => c.id === q.curveId);
-    const lm = (id: string | null) => {
-      const l = id ? fixed.find((x) => x.id === id) : undefined;
-      return l ? { id: l.id, point: l.point } : null;
-    };
-    const s = curve ? sampleCurve(curve, q.count, lm(q.startLandmarkId), lm(q.endLandmarkId)) : null;
-    if (!s) return { id: q.id, label: q.label, curveId: q.curveId, valid: false, points: [] };
-    const first = rows.length + 1;
-    s.points.forEach((p, k) => rows.push({ index: first + k, name: `${q.label}_${k + 1}`, kind: 'curve', setId: q.label, point: p }));
-    const n = s.points.length;
-    for (let k = 0; k < n; k++) {
-      const before = k > 0 ? first + k - 1 : s.loop ? first + n - 1 : s.before ? fixedIndex.get(s.before)! : null;
-      const after = k < n - 1 ? first + k + 1 : s.loop ? first : s.after ? fixedIndex.get(s.after)! : null;
-      if (before !== null && after !== null && before !== first + k && after !== first + k) sliders.push([before, first + k, after]);
-    }
-    return { id: q.id, label: q.label, curveId: q.curveId, valid: true, points: s.points };
-  });
-  return { rows, sliders, sets };
+  return { rows: fixed.map((l, i) => ({ index: i + 1, name: landmarkName(l, sides), kind: 'fixed', setId: '', point: [...l.point] as Vec3 })) };
 }

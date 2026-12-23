@@ -6,6 +6,7 @@ import { followCurves, followedPoints, type CurveRails, type FollowSurface } fro
 import { featureCost, featureStrength, PathSearch, pathMobility, relaxPath, snapToFeature, snapToFeaturePoint, type SnapMode, type SurfaceProjector } from '../compute/surfacePath';
 import type { Vec3 } from '../core/types';
 import type { LoadedMesh } from '../io/loadMesh';
+import { bvhFaceAt } from '../render/bvhPlane';
 import type { SurfaceHit } from '../render/viewer';
 
 /** Coordinates are stored to 6 decimals (as in the CSV): far below scan resolution, and keeps files small. */
@@ -153,11 +154,9 @@ export class SurfaceSnap {
 
   /** Mesh vertex closest to a point given in original coordinates. */
   nearestVertex(p: Vec3): number {
-    const bvh = this.loaded.geometry.boundsTree as unknown as MeshBVH | undefined;
-    const q = new THREE.Vector3(p[0] - this.offset[0], p[1] - this.offset[1], p[2] - this.offset[2]);
-    const hit = bvh?.closestPointToPoint(q, {} as HitPointInfo);
-    if (!hit || hit.faceIndex < 0) return 0;
-    return this.vertexOfHit({ point: new THREE.Vector3(p[0], p[1], p[2]), normal: new THREE.Vector3(), faceIndex: hit.faceIndex, distance: 0 });
+    const faceIndex = bvhFaceAt(this.loaded.geometry, [p[0] - this.offset[0], p[1] - this.offset[1], p[2] - this.offset[2]]);
+    if (faceIndex < 0) return 0;
+    return this.vertexOfHit({ point: new THREE.Vector3(p[0], p[1], p[2]), normal: new THREE.Vector3(), faceIndex, distance: 0 });
   }
 
   /** Vertex position in original coordinates. */

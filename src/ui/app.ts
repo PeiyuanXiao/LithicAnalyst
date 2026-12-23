@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { CurvatureService } from '../compute/curvatureService';
 import { biconeRefOf, biconeVolumes, coreConfiguration, defaultUpHint, isBicone, type CoreConfiguration } from '../compute/bicone';
-import { SYMMETRY_PARAMETERS, type SymmetryValues } from '../compute/symmetry';
+import { partingLineSteps, partingRings, SYMMETRY_PARAMETERS, symmetryRing, type PartingEdge, type SymmetryValues } from '../compute/symmetry';
+import { edgeOnMeshSteps, ringStretches, type EdgeOnMesh, type RingFailure } from '../compute/edgeRing';
 import { SymmetryRunner, type SymmetryShown } from './symmetryRunner';
 import { workerBackend } from '../io/symmetryJobs';
 import SymmetryWorker from '../io/symmetryWorker?worker&inline';
@@ -16,9 +17,10 @@ import { fillPlan, pieceBordersSteps, pieceSeedsSteps, piecesLeftOut, pieceView,
 import { computePlane, type PlaneChoice, type PlaneResult, type RegionFit } from '../compute/planes';
 import { runSliced, runSync, slicedRunning, type Steps } from '../compute/steps';
 import { SNAP_MODES, type SnapMode } from '../compute/surfacePath';
-import { addSamplingValue, addSections, removeSamplingValue, setSamplingSweep, applyDefaultFrame, wantsDefaultFrame, importScars, addWorkingEdge, deleteWorkingEdge, generateWorkingEdges, otherWorkingEdgeStretch, updateWorkingEdge, addLandmark, completeCurveLoop, withPlatformEnds, withRetouchCurvesKept, deleteTechnologicalAxis, setGmConfig, setRegionRetouchLayer, setRetouchAxis, setRetouchFitPct, setRetouchFlip, placePlatformEnd, setSpecimenType, setTechnologicalAxis, setBsaEnds, setBsaLevel, TECHNOLOGICAL_FRAME, useBiconeCurve, deleteSymmetry, deleteLandmark, deleteSemilandmarkSet, addPlane, addRegion, addSequence, deleteCurve, deleteMeasurement, deletePlane, deleteRegion, deleteRelation, deleteScar, deleteSection, deleteSequence, fillRegions, relationBetween, setCurveAttribute, setRegionType, setRelation, setScarAttribute, setScarSequence, updateSection, updateSpecimen } from '../core/actions';
-import type { AutoMeasurements, EdgeSinuosityCurve, GmDerived, MeshResults } from '../core/derived';
-import { flipFrame, frameAxes, frameFromView, frameMatrix, frameWithVertical, modelFileFrame, rotateFrameAbout, turnedSource, type FrameAxes, type FrameAxis } from '../core/frame';
+import { addSamplingValue, addSections, removeSamplingValue, setSamplingSweep, applyDefaultFrame, checkFrame, wantsDefaultFrame, importScars, addWorkingEdge, deleteWorkingEdge, generateWorkingEdges, otherWorkingEdgeStretch, updateWorkingEdge, addLandmark, completeCurveLoop, withPlatformEnds, withRetouchCurvesKept, deleteTechnologicalAxis, setGmConfig, setRegionRetouchLayer, setRetouchAxis, setRetouchFitPct, setRetouchFlip, placePlatformEnd, setSpecimenType, setTechnologicalAxis, setBsaEnds, setBsaLevel, TECHNOLOGICAL_FRAME, useBiconeCurve, deleteSymmetry, deleteLandmark, addPlane, addRegion, addSequence, deleteCurve, deleteMeasurement, deletePlane, deleteRegion, deleteRelation, deleteScar, deleteSection, deleteSequence, fillRegions, relationBetween, setCurveAttribute, setRegionType, setRelation, setScarAttribute, setScarSequence, updateSection, updateSpecimen } from '../core/actions';
+import type { AutoMeasurements, GmDerived, MeshResults, RingSinuosity } from '../core/derived';
+import { measuredRings, ringOf, sameLine, type EdgeRing } from '../core/edgeRings';
+import { checkedWhenSet, facedByConvexity, flipFrame, frameAxes, frameFromView, frameMatrix, frameWithVertical, modelFileFrame, rotateFrameAbout, turnedSource, type FrameAxes, type FrameAxis } from '../core/frame';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { annotationStatus, type StatusKey } from '../core/annotationStatus';
 import { backRidges, keyIndex, CURVE_FIELDS, GENERIC_REGION_TYPE, isBoundaryCurve, isCustomValue, isUpperRegion, keyedOptions, layerCurves, measuresEdgeAngle, numberKeyField, PLATFORM_OUTLINE, REGION_FIELDS, RETOUCH_LAYERS, SCAR_FIELDS, shiftNumberKeyField, SPECIMEN_TYPES, takesWorkingEdges, type ConfigFace, type FieldDef, type SpecimenType } from '../core/fields';
@@ -26,10 +28,10 @@ import { parseDefaultFrame, parseGmConfig, parseProjectFile, parseSampling, seri
 import { emptyProject, ProjectStore, type Change } from '../core/store';
 import { hasVector, retouchSettingsOf, scarsToCheck, type DefaultFrame, type SpecimenFrame, SAMPLING_KINDS, type RetouchAxisChoice, type Curve, type Measurement, type ProjectState, type RegionType, type Sampling, type SamplingKind, type Scar, type Section, type GmConfig, type MeshInfo, type TechnologicalAxis, type Vec3 } from '../core/types';
 import { autosaveAvailable, clearAutosave, readAutosave, readPref, writeAutosave, writePref } from '../io/autosave';
-import { configurationCsv, curveCsv, edgeAnglesCsv, edgeSinuosityCsv, flakeAnglesCsv, invasivenessCsv, retouchAnglesCsv, retouchRegionsCsv, retouchStationsCsv, flakesCsv, flakingSurfacesCsv, framesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv, type CsvOptions } from '../io/csv';
+import { configurationCsv, curveCsv, edgeAnglesCsv, edgeSinuosityCsv, flakeAnglesCsv, invasivenessCsv, retouchAnglesCsv, retouchRegionsCsv, retouchStationsCsv, flakesCsv, flakingSurfacesCsv, framesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, profileCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv, type CsvOptions } from '../io/csv';
 import { buildLoadedMesh, extensionOf, MeshLoadError, readMeshFile, type LoadedMesh } from '../io/loadMesh';
 import { APP_DIR, baseName, DEFAULT_FRAME_FILE, GM_CONFIG_FILE, SAMPLING_FILE, folderPicker, igesFor, freshFolder, legacyProjectPathFor, projectPathFor, specimenIds, timeStamp, workspaceFromFiles, workspaceFromHandle, type DirectoryHandle, type Workspace } from '../io/workspace';
-import { batchOutputsSteps, gmOutputs, batchSpecimens, isPrimary, resultsToMeasure, storedMeshResults, failuresCsv, manifestJson, savedMeasures, savedResultsUsable, withResults, withSampling, type BatchFailure, type BatchProject, type BatchSpecimen, type Manifest, type ModelMeasures } from '../io/batch';
+import { batchOutputsSteps, framesToCheck, gmExpected, gmOutputs, GM_FOLDER, batchSpecimens, isPrimary, resultsToMeasure, storedMeshResults, failuresCsv, manifestJson, savedMeasures, savedResultsUsable, withResults, withSampling, type BatchFailure, type BatchProject, type BatchSpecimen, type Manifest, type ModelMeasures } from '../io/batch';
 import { ProjectIndex, type IndexedProject } from '../io/projectIndex';
 import { createMeasurer, type MeshMeasurer } from '../io/meshMeasurer';
 import type { IgesCheck } from '../io/meshJobs';
@@ -65,9 +67,10 @@ import { allPcts, distanceAt, FLAKE_ANGLE_SAMPLING, SAMPLING_PARAMETERS, specime
 import { expectedAngleRows, type ProjectResults } from '../compute/projectResults';
 import { CoverageLayer, type CoverageItem, type CoverageRole } from '../render/coverageLayer';
 import { EdgeSectionPage } from './edgeSectionPage';
-import { gmAnchorRows, gmLandPairs, gmMissingInputs, gmSteps, type GmMissing, type GmResult } from '../compute/gm';
-import { anchorsHashOf, gmCacheKey, gmConfigSummary, gmInUse, gmManifest, gmStanding, GM_TEMPLATE_PARAMETERS, layPatchSteps, regionsHashOf, sameGmConfig, usesTemplate } from '../compute/gmTemplate';
-import { bandGroupsOf, facePieces, inLowerLayer, regionFitsSteps, regionPieces, regionSourceOf, retouchLayerPieces, startRegionsOf, STATION_SIDE_PARAMETERS, stationRegionsOf, stationSideDistance, upperComponentsOf, type StartRegion, type StationRegions } from '../compute/projectRegions';
+import { gmListsSteps } from '../compute/gmLists';
+import { gmAnchorRows, gmAnchorsSteps, gmMissingInputs, gmSteps, ticked, type GmMesh, type GmMissing, type GmResult } from '../compute/gm';
+import { anchorsHashOf, gmCacheKey, gmConfigSummary, gmInUse, gmManifest, gmStanding, GM_TEMPLATE_PARAMETERS, layPatchSteps, regionsHashOf, sameGmConfig, usesTemplate, type GmStanding } from '../compute/gmTemplate';
+import { bandGroupsOf, curveSidesOf, facePieces, inLowerLayer, regionFitsSteps, regionPieces, regionSourceOf, retouchLayerPieces, startRegionsOf, STATION_SIDE_PARAMETERS, stationRegionsOf, stationSideDistance, upperComponentsOf, type RegionLayers, type StartRegion, type StationRegions } from '../compute/projectRegions';
 import { TPS_PARAMETERS } from '../compute/tps';
 import type { TriangleBvh } from '../compute/triangleBvh';
 import { retouchSectionsSteps, sectionAtStation, type RetouchAngleResult, type RetouchPiece, type StationSection } from '../compute/retouchAngle';
@@ -83,10 +86,11 @@ import { faceOfTrianglesSteps, onPlan, RETOUCH_INDEX_PARAMETERS, retouchIndexSte
 import { EDGE_ANGLE_FLAT_DEG, EDGE_ANGLE_RAMP, EdgeAngleLayer, rampPaint } from '../render/edgeAngleLayer';
 import { crossSectionAt, sectionByPlane, type CrossSection, type SectionLine } from '../compute/meshSection';
 import { axisExtents, extentAlong, type AxisExtents } from '../compute/extents';
+import { alongFramesSteps, frameSize, framesAsked, PROFILE_PARAMETERS, profileFrame, type AlongFrames, type FrameSize } from '../compute/profile';
 import { freePlaces, handleCentre, keepSide, orientPlane, pointAtDistance, pointAtPct, samePlane, sectionPlace, standardPlane, type SectionDirection, type SectionPlace } from '../compute/sectionPlane';
 import { technologicalFrameSteps } from '../compute/technologicalFrame';
 import { frameSource } from '../core/derived';
-import { bvhPlaneCandidates, bvhRayCandidates, bvhSurface } from '../render/bvhPlane';
+import { bvhFaceAt, bvhPlaneCandidates, bvhRayCandidates, bvhSurface } from '../render/bvhPlane';
 import { headerFactor, judgeUnits, placeArrows, placementMatrix, placementOf, startPlacement, type Placement, type SurfaceQuery } from '../compute/igesAlign';
 import { sha256Hex } from '../compute/hash';
 import { igesUnitMm, readIges } from '../io/iges';
@@ -95,7 +99,7 @@ import { AlignTool } from '../tools/alignTool';
 import { IgesAlign, type AlignOutcome, type IgesFile } from './igesAlign';
 import { ProfilePanel } from './profilePanel';
 import { BulbPage, type BulbEndDrop } from './bulbPage';
-import { gmCurvesCsv, gmLandmarksCsv, gmLandPairsCsv, gmModelsCsv, gmOutlinesCsv, gmSmvectorCsv, gmSurfacesCsv, gmSurpCsv, landmarksCsv, landmarksFcsv, landmarksTps, slidersCsv } from '../io/landmarks';
+import { gmCurvesCsv, gmFiles, gmLandmarksCsv, gmLandPairsCsv, gmSurfacesCsv, landmarksCsv, landmarksFcsv, landmarksTps, type GmKinds } from '../io/landmarks';
 import { GmLayer } from '../render/gmLayer';
 import { LANDMARK_COLORS, LandmarkLayer } from '../render/landmarkLayer';
 import { declutterLabels } from '../render/labelLayout';
@@ -106,8 +110,8 @@ import { dot, sub } from '../core/vec';
 import { agreementCsv, agreementSummaryCsv } from '../io/csv';
 import type { HitProvider } from '../tools/tool';
 import { facesOfPiecesSteps, overPiecesSteps, pieceSeedSteps, piecesBesideSteps, joinOpenEndsSteps, JOIN_REACH_EDGES, polylineEdgesSteps, regionsSteps, resolveRegions, scarCandidates, smallerPieceSteps, startPiece, type ArrowEnds, type CurveEnd, type JoinedCurves, type Partition, type RegionResult, type RegionTotals } from '../compute/regions';
-import { dimensionsHint, flakeAngleHint, flakeHint, MEASURE_HINT_PARAMETERS, sinuosityHint, stationsHint, surfaceAverageHint, symmetryHint, wholeModelHint, type MeasureHint, type SinuosityItem } from '../compute/measureHint';
-import { edgeSinuositySteps, edgeWaves, SINUOSITY_PARAMETERS, type EdgeSinuosity } from '../compute/sinuosity';
+import { dimensionsHint, flakeAngleHint, flakeHint, frameHint, MEASURE_HINT_PARAMETERS, partingLineHint, sinuosityHint, stationsHint, surfaceAverageHint, symmetryHint, wholeModelHint, type MeasureHint, type SinuosityItem } from '../compute/measureHint';
+import { edgeSinuosity, SINUOSITY_PARAMETERS, type EdgeSinuosity } from '../compute/sinuosity';
 import { HintLayer } from '../render/hintLayer';
 import { assembleCurve, curveSegments } from '../core/curveGeometry';
 
@@ -117,7 +121,8 @@ import { DEFAULT_FIGURE, FigureError, figureBackgroundColor, figureLayout, FIGUR
 import { ConfigSketch } from '../render/configSketch';
 import { ViewCube } from '../render/viewCube';
 import { AxisGizmo } from '../render/axisGizmo';
-import { NORMAL_FRAME, normalTensorFrameSteps, vertexPlaneFrameSteps, type NormalTensorFrame } from '../compute/normalFrame';
+import { frameEvidenceSteps, NORMAL_FRAME, normalTensorFrameSteps, vertexPlaneFrameSteps, type FrameEvidence, type NormalTensorFrame } from '../compute/normalFrame';
+import { FrameEvidences } from './frameEvidence';
 import { curveColor } from '../render/curveLayer';
 import { DEFAULT_LIGHT, LightRig } from '../render/lighting';
 import { MeshView, type ShadingMode } from '../render/meshView';
@@ -141,11 +146,11 @@ import { Feedback } from './feedback';
 import { BRAND, brandEl, svgFrom } from './brand';
 import { aboutPanel, appInfo } from './about';
 import { dateLocale, getLang, htmlLang, langInfo, LANGS, onLangChange, setLang, t, tl } from './i18n';
-import { buildSidebar, popOffText, type RefreshKind, type Sidebar } from './sidebar';
+import { buildSidebar, gmToCheck, popOffText, type RefreshKind, type Sidebar } from './sidebar';
 import { buildStartPage, RINGS, type StartPage } from './startPage';
 import { getTheme, onThemeChange, toggleThemeFrom } from './theme';
 import { tip, tips } from './tooltip';
-import { Boxes, isTextBox, keepPresses } from './boxes';
+import { Boxes, controlOf, isTextBox, keepPresses, letGoAfterClick } from './boxes';
 
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 
@@ -215,8 +220,14 @@ const DEFAULT_DISPLAY: DisplaySettings = {
  */
 const FIGURE_PREVIEW = { WIDTH: 480, MAX_HEIGHT: 640, DELAY_MS: 300 } as const;
 
+/** How a specimen frame was made: all of it but the matrix. */
+type FrameOrigin = Omit<SpecimenFrame, 'matrix'>;
+
 /** A specimen frame as it is stored: its matrix rounded (1e-9). */
-const storedFrame = (matrix: readonly number[], source: string, normals?: SpecimenFrame['normals']): SpecimenFrame => ({ matrix: matrix.map((x) => Math.round(x * 1e9) / 1e9), source, ...(normals ? { normals } : {}) });
+const storedFrame = (matrix: readonly number[], how: FrameOrigin): SpecimenFrame => ({ matrix: matrix.map((x) => Math.round(x * 1e9) / 1e9), ...how });
+
+/** A frame of a source as it is first set: checked when it was set by hand. */
+const frameFrom = (source: string, normals?: SpecimenFrame['normals']): FrameOrigin => ({ source, checked: checkedWhenSet(source), ...(normals ? { normals } : {}) });
 
 /** Scars involved in a problem of the relation checks. */
 const PROBLEM_COLOR = '#ff3b30';
@@ -242,7 +253,6 @@ interface Observer {
   layers: { arrows: ArrowLayer; curves: CurveLayer; landmarks: LandmarkLayer } | null;
   /** Region of each triangle, and what it was computed from. */
   faces: { key: string; labels: FaceLabels | null; upper: FaceLabels | null } | null;
-  table: LandmarkTable | null;
 }
 
 /** Arrow settings as saved, without the thickness earlier versions kept. */
@@ -399,12 +409,21 @@ interface Exportable {
   label: string;
   name: string;
   available: boolean;
+  /** Why it is not. */
+  why?: string;
   chosen: boolean;
-  /** Its text; a promise when it is worked out for the export. */
-  text: () => string | Promise<string>;
+  /** Its text; a promise when it is worked out for the export. An item of several files gives them all, with their paths within the export. */
+  text: () => string | Promise<string> | Array<{ name: string; text: string }>;
   /** How many rows are expected, said beside it. */
   rows?: number;
+  /** What else is said beside it. */
+  beside?: string;
+  /** It belongs to the item before it. */
+  under?: boolean;
 }
+
+/** "576 points · 1 specimen": what the tables of the points for geometric morphometrics hold. */
+const gmCountText = (points: number, specimens: number): string => t(specimens === 1 ? 'export.gm.count.one' : 'export.gm.count', { n: fmtCount(points), m: fmtCount(specimens) });
 
 export class App implements AppApi {
   readonly store = new ProjectStore();
@@ -421,8 +440,10 @@ export class App implements AppApi {
   private measures: MeasureLayer | null = null;
   private planesLayer: PlaneLayer | null = null;
   private planes: PlaneResult[] = [];
-  /** Where the model is cut by each plane and each section, keyed by their id; `key` is the plane it was cut by. */
+  /** Where the model is cut by each plane and each section, keyed by their id; `key` is the plane it was cut by, `lines` null until they are found. */
   private cuts = new Map<string, { key: string; lines: Polyline[] | null }>();
+  /** Tests: how much longer (ms) it takes to fit a plane to a region, and to find where a plane cuts the model. */
+  private planesDelay = 0;
   private sectionLayer: SectionLayer | null = null;
   private sectionHandles: SectionHandles | null = null;
   /**
@@ -473,9 +494,12 @@ export class App implements AppApi {
   private symGroup: THREE.Group | null = null;
   private symDisc: PlaneVisual | null = null;
   private symCut: { key: string; lines: Polyline[] | null } = { key: '', lines: null };
-  /** The reference whose plane is drawn, and a curve's points as the lines its rectangle is fitted to (kept while the curve is the same). */
+  /** The reference whose plane is drawn, and an edge as the line its rectangle is fitted to (kept while the edge is the same). */
   private symDiscRef: string | null = null;
-  private symCurveLines: { points: Vec3[]; lines: Polyline[] } | null = null;
+  private symEdgeLine: { edge: unknown; lines: Polyline[] } | null = null;
+  /** The line the shading by mirror deviation goes by, where not all of it is a curve to be seen; and the sides it was drawn from. */
+  private symLine: HintLayer | null = null;
+  private symLineOf: unknown = null;
   private symLegend: HTMLElement | null = null;
   problemsOpen = false;
   private focusedProblem: number | null = null;
@@ -491,10 +515,10 @@ export class App implements AppApi {
   private borderCursor = -1;
   private borderLayer: BorderLayer | null = null;
   private landmarkLayer: LandmarkLayer | null = null;
-  private landmarks: LandmarkTable = { rows: [], sliders: [], sets: [] };
+  private landmarks: LandmarkTable = { rows: [] };
   /** Landmark names carried over from the last specimen, and those skipped. */
   private names: { list: string[]; skipped: Set<string> } | null = null;
-  private observers: Observer[] = [{ id: 'current', label: '', fileName: '', state: null, included: true, color: OBSERVER_COLORS[0], layers: null, faces: null, table: null }];
+  private observers: Observer[] = [{ id: 'current', label: '', fileName: '', state: null, included: true, color: OBSERVER_COLORS[0], layers: null, faces: null }];
   private agreement: { rows: AgreementRow[]; summary: SummaryRow[] } | null = null;
   private agreementBusyFlag = false;
   private agreementStale = true;
@@ -704,8 +728,8 @@ export class App implements AppApi {
   private edgeAt: { curveId: string; position: number } | null = null;
   private flakeAnglesKept: { flake: FlakeResult; key: string; angles: FlakeAngles } | null = null;
   private edgeToken = 0;
-  /** Each measured curve's waviness and roughness, and the line they were computed from. */
-  private sinuosityResults = new Map<string, { points: Vec3[]; closed: boolean; result: EdgeSinuosity }>();
+  /** The edges found on the mesh, by their ids: those measured and those of open curves that a symmetry reference goes by, each with its curves as they were then. */
+  private edgesOnMesh = new Map<string, { ring: EdgeRing; found: EdgeOnMesh | RingFailure | null; result: EdgeSinuosity }>();
   private sinuosityToken = 0;
   /** The method the edge angles are shown by (chart, colours): a preference, never in the file; all are exported. */
   edgeMethod: EdgeAngleMethod = savedMethod('edgeMethod', EDGE_ANGLE_METHODS);
@@ -715,6 +739,8 @@ export class App implements AppApi {
   private retouchToken = 0;
   /** Counts the partitions made: the retouch layers go by the pieces. */
   private partitionVersion = 0;
+  /** The mesh edges along each curve of that partition, as vertex pairs in the order it runs. */
+  private curveEdges = new Map<string, readonly number[]>();
   /** How the open curves' ends stand (joined, how far the nearest curve they would go to lies), by the curve's id, as the last partition found them. */
   private curveEndsOf = new Map<string, [CurveEndInfo, CurveEndInfo]>();
   /** A flake's retouch indices, and what they were made from. */
@@ -783,7 +809,7 @@ export class App implements AppApi {
   /** The folder's configuration of those points (null: none yet, or no folder open). */
   private folderGm: GmConfig | null = null;
   /** How the points of the folder's models came out in this session, by the configuration as it is: not all of them are saved, since nothing was edited. */
-  private gmSeen = new Map<string, { done: boolean; flagged: number }>();
+  private gmSeen = new Map<string, GmStanding>();
   private edgeLayer: EdgeAngleLayer | null = null;
   private workingEdgeLayer: WorkingEdgeLayer | null = null;
   /** The working edges' measures, while nothing they are made from has changed. */
@@ -801,6 +827,14 @@ export class App implements AppApi {
   private axisGizmo: AxisGizmo | null = null;
   /** The frame by the surface normals, once per model (it depends on the mesh alone). */
   private normalFrame: { loaded: unknown; result: Promise<NormalTensorFrame | null> } | null = null;
+  /** What tells the open model's faces and ends apart along the frames it has had. */
+  private readonly evidences = new FrameEvidences(async (axes) => {
+    const loaded = this.loaded;
+    const m = await this.measuring;
+    if (!loaded || !m || this.loaded !== loaded) return null;
+    const g = loaded.geometry;
+    return runSliced(frameEvidenceSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array, axes, m.topology.closed));
+  }, () => this.sidebar.refresh('frame'));
   /** The figure's preview: its picture (an object URL), the next one's timer, and which request is the last. */
   private previewUrl: string | null = null;
   private previewTimer = 0;
@@ -939,6 +973,7 @@ export class App implements AppApi {
     this.workingEdgeLayer.onLabelClick = (id) => this.selection.set(id);
     this.gmLayer = new GmLayer(viewer);
     this.hintLayer = new HintLayer(viewer);
+    this.symLine = new HintLayer(viewer, 'symmetry-line');
     this.igesLayer = new IgesLayer(viewer);
     this.edgeLegend = h('div', { class: 'viewport-ui edge-legend', id: 'edge-legend', hidden: true });
     this.symLegend = h('div', { class: 'viewport-ui edge-legend', id: 'symmetry-legend', hidden: true });
@@ -1110,6 +1145,8 @@ export class App implements AppApi {
       this.viewCube?.repaint();
       this.sketch?.repaint();
       this.refreshHint();
+      this.symLineOf = null;
+      this.updateSymmetryShading();
       // the view in the new colours at once (the theme's circle takes its picture now)
       this.viewer?.renderNow();
     });
@@ -1271,6 +1308,7 @@ export class App implements AppApi {
     });
     const thumb = h('span', { class: 'mode-thumb', 'aria-hidden': 'true' });
     const el = h('div', { class: 'mode-switch', role: 'radiogroup', 'aria-label': t('appMode.label') }, thumb, ...buttons);
+    letGoAfterClick(el);
     let placed = '';
     const place = (slide: boolean) => {
       const b = buttons.find((x) => x.getAttribute('aria-checked') === 'true' && !x.hidden);
@@ -1704,7 +1742,7 @@ export class App implements AppApi {
         h('span', { class: 'status-mark-box', 'aria-hidden': 'true' }, svgFrom(STATUS_MARK), h('span', { class: 'status-glyph' }, item.done ? '✓' : '○')),
         h('span', {}, t(`status.${item.key}`)),
       );
-      tips.attach(pill, () => ({ label: item.flagged ? t('gm.flagged', { n: item.flagged }) : t(item.notApart ? 'status.why.faces.open' : item.notMeeting ? 'status.why.edge.open' : item.key === 'unit' && !this.isFlake() ? 'status.why.unit.core' : `status.why.${item.key}`) }), 'above');
+      tips.attach(pill, () => ({ label: gmToCheck(item) || t(item.notApart ? 'status.why.faces.open' : item.notMeeting ? 'status.why.edge.open' : item.key === 'unit' && !this.isFlake() ? 'status.why.unit.core' : `status.why.${item.key}`) }), 'above');
       el.append(pill);
     }
     this.fitStatus();
@@ -1878,9 +1916,9 @@ export class App implements AppApi {
   private onStoreChange(c: Change): void {
     const sel = this.selection.id;
     this.edgeDetails = null;
-    if (sel && this.store.state.flake.axis?.id !== sel && !this.store.scar(sel) && !this.store.curve(sel) && !this.store.workingEdge(sel) && !this.store.measurement(sel) && !this.store.plane(sel) && !this.store.section(sel) && !this.store.region(sel) && !this.store.relation(sel) && !this.store.sequence(sel) && !this.store.landmark(sel) && !this.store.semilandmarkSet(sel) && !this.store.symmetryRef(sel))
+    if (sel && this.store.state.flake.axis?.id !== sel && !this.store.scar(sel) && !this.store.curve(sel) && !this.store.workingEdge(sel) && !this.store.measurement(sel) && !this.store.plane(sel) && !this.store.section(sel) && !this.store.region(sel) && !this.store.relation(sel) && !this.store.sequence(sel) && !this.store.landmark(sel) && !this.store.symmetryRef(sel))
       this.selection.set(null);
-    if (['landmarks', 'curves', 'reset', 'specimen', 'flake'].includes(c.kind)) this.landmarks = landmarkTable(this.store.state);
+    if (['landmarks', 'reset', 'specimen', 'flake'].includes(c.kind)) this.landmarks = landmarkTable(this.store.state);
     if (c.kind === 'landmarks') this.rememberLandmarkNames();
     if (c.kind === 'reset') this.names = null;
     if (['scars', 'relations', 'sequences', 'reset'].includes(c.kind)) {
@@ -1902,6 +1940,8 @@ export class App implements AppApi {
     // (what a reference is computed from may have changed; a swap, a label or a note is no reason to compute it again)
     if (['symmetry', 'curves', 'flake', 'specimen', 'reset'].includes(c.kind)) this.updateSymmetry();
     if (c.kind === 'symmetry') {
+      // (a reference may go by open curves that are not measured)
+      if (partingRings(this.store.state).some((r) => this.edgeOnMesh(r) === undefined)) this.scheduleSinuosity();
       this.updateConfiguration();
       this.refreshHint();
       this.updateSymmetryShading();
@@ -2066,12 +2106,16 @@ export class App implements AppApi {
     // another measure comes into view and fades in; the same one drawn again (its inputs or the theme changed) is there at once
     const fadeIn = !!hint && this.hintShown?.key !== key;
     this.hintShown = key && hint ? { key, hint } : null;
-    if (hint) {
-      const css = getComputedStyle(document.documentElement);
-      const colour = (name: string) => css.getPropertyValue(name).trim();
-      layer!.show(hint, { current: colour('--accent'), second: colour('--hint-second'), other: colour('--hint-other'), otherHalo: colour('--hint-other-halo') }, loaded!.offset, loaded!.geometry.getAttribute('position') as THREE.BufferAttribute, loaded!.geometry.index!, fadeIn);
-    } else layer?.clear(true);
+    if (hint) this.showHint(layer!, hint, loaded!, fadeIn);
+    else layer?.clear(true);
     this.paintHintRows();
+  }
+
+  /** Draw a hint in the theme's colours. */
+  private showHint(layer: HintLayer, hint: MeasureHint, loaded: LoadedMesh, fadeIn = false): void {
+    const css = getComputedStyle(document.documentElement);
+    const colour = (name: string) => css.getPropertyValue(name).trim();
+    layer.show(hint, { current: colour('--accent'), second: colour('--hint-second'), other: colour('--hint-other'), otherHalo: colour('--hint-other-halo') }, loaded.offset, loaded.geometry.getAttribute('position') as THREE.BufferAttribute, loaded.geometry.index!, fadeIn);
   }
 
   /** Which rows of measures are shown and fixed; a table's cell lights its row's name and its column's head with it. */
@@ -2114,25 +2158,36 @@ export class App implements AppApi {
         const a = this.auto;
         return a && this.autoMorph ? dimensionsHint(item as 'length' | 'width' | 'thickness', this.autoMorph, { length: a.length, width: a.width, thickness: a.thickness }, unit) : null;
       }
+      // the same along the specimen frame: the model's box
+      case 'frame': {
+        const axes = this.specimenAxes();
+        if (!axes || this.isFlake()) return null;
+        const { lo, hi } = this.modelExtents(axes);
+        return frameHint(item as 'length' | 'width' | 'thickness', [axes.x, axes.y, axes.z], [lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z], unit);
+      }
       // a symmetry reference (`id|volume`, `id|area`: its sides; `id|shape`, `id|deviation`: the deviation's colours) and its plane (syncSymmetryHint)
       case 'symmetry': {
         const [id, what] = item.split('|');
         const ref = st.symmetry.find((s) => s.id === id);
         const c = ref ? this.symmetry.computed(ref.id) : null;
         if (!ref || !c || this.isHidden(ref.id)) return null;
-        return (what === 'volume' || what === 'area') && c.sides?.parts ? symmetryHint(c.sides.parts, ref.swap, loaded.offset) : [];
+        const parts = c.sides?.parts, filled = this.symmetry.filled(ref.id);
+        if (!parts) return [];
+        if (what === 'volume' || what === 'area') return symmetryHint(parts, ref.swap, loaded.offset, filled);
+        // (a closed curve is there to be seen, the way open ones are joined is not)
+        return filled ? partingLineHint(parts, loaded.offset, filled) : [];
       }
       // (a curve hidden for the session shows nothing)
       case 'edge': {
         const c = this.store.curve(item), r = this.edgeAngleResult(item);
         return c && r && !this.isHidden(c.id) ? stationsHint(this.lineOf(c), r.stations) : null;
       }
-      // an edge's waviness, its roughness or its sharp part (`curve|item`): the lines it was measured between
+      // an edge's waviness, its roughness or its sharp part (`edge|item`): the lines it was measured between
       case 'sinuosity': {
         const [id, what] = item.split('|');
-        const r = this.isHidden(id) ? undefined : this.sinuosityResults.get(id);
-        const waves = r?.closed ? edgeWaves(r.points) : null;
-        return waves ? sinuosityHint(what as SinuosityItem, waves, r!.result) : null;
+        const e = this.edgesOnMesh.get(id);
+        if (!e?.found || typeof e.found === 'string' || e.ring.curves.every((c) => this.isHidden(c.id))) return null;
+        return sinuosityHint(what as SinuosityItem, e.found, e.result);
       }
       // the surface average at one station and distance (`curve|station|%`): its two groups of triangles
       case 'edgesfa': {
@@ -2220,8 +2275,8 @@ export class App implements AppApi {
   }
 
   symmetryUpHint(curveId: string): Vec3 {
-    const c = this.store.curve(curveId);
-    return defaultUpHint(c?.points ?? [], this.store.state.scars, this.towardViewer());
+    const st = this.store.state;
+    return defaultUpHint(ringOf(st, curveId)?.curves.flatMap((c) => c.points) ?? [], st.scars, this.towardViewer());
   }
 
   useEdgeCurve(curveId: string): void {
@@ -2426,7 +2481,6 @@ export class App implements AppApi {
     this.measures?.sync(this.store.state, this.selection.id, this.mode === 'measure', (m) => `${m.label}  ${this.formatMeasurement(m)}`);
     this.landmarkLayer?.sync(
       this.labelledLandmarks(this.store.state).filter((l) => !this.isHidden(l.id)),
-      this.landmarks.sets.filter((q) => !this.isHidden(q.id)),
       this.selection.id,
       this.display.arrows.labels,
       this.display.arrows.showHidden,
@@ -2728,6 +2782,11 @@ export class App implements AppApi {
     return this.auto;
   }
 
+  frameSize(): FrameSize | null {
+    const f = this.store.state.specimen.frame, loaded = this.loaded;
+    return f && loaded ? frameSize(loaded.geometry.getAttribute('position').array as Float32Array, f.matrix, loaded.offset) : null;
+  }
+
   planeResults(): PlaneResult[] {
     return this.planes;
   }
@@ -2764,13 +2823,10 @@ export class App implements AppApi {
     return m ? [(m.bboxMin[0] + m.bboxMax[0]) / 2, (m.bboxMin[1] + m.bboxMax[1]) / 2, (m.bboxMin[2] + m.bboxMax[2]) / 2] : null;
   }
 
-  /**
-   * `merge`: one undo step with the last change (fine turning), and no camera transition (it follows the slider). `normals`:
-   * how a frame by the surface normals was made (also when it is turned).
-   */
-  private setFrame(matrix: number[] | null, source: string, merge = false, normals?: SpecimenFrame['normals']): void {
+  /** `merge`: one undo step with the last change (fine turning), and no camera transition (it follows the slider). */
+  private setFrame(matrix: number[] | null, how: FrameOrigin, merge = false): void {
     if (!matrix) return;
-    if (updateSpecimen(this.store, { frame: storedFrame(matrix, source, normals) }, merge)) this.feedback.toast(t('config.cleared'), 'info', 4000);
+    if (updateSpecimen(this.store, { frame: storedFrame(matrix, how) }, merge)) this.feedback.toast(t('config.cleared'), 'info', 4000);
     this.viewFrame(!merge);
   }
 
@@ -2778,7 +2834,7 @@ export class App implements AppApi {
     const v = this.viewer;
     const c = this.modelCentre();
     if (!v || !c) return;
-    this.setFrame(frameFromView(v.towardViewer(), v.cameraUp(), c), 'view');
+    this.setFrame(frameFromView(v.towardViewer(), v.cameraUp(), c), frameFrom('view'));
   }
 
   setFrameFromPlane(id: string): void {
@@ -2787,7 +2843,7 @@ export class App implements AppApi {
     const c = this.modelCentre();
     if (!r?.valid || !v || !c) return;
     // keep what is up on screen now, as far as the plane allows
-    this.setFrame(frameFromView(r.normal!, v.cameraUp(), c) ?? frameFromView(r.normal!, [r.matrix![4], r.matrix![5], r.matrix![6]], c), `plane:${r.label}`);
+    this.setFrame(frameFromView(r.normal!, v.cameraUp(), c) ?? frameFromView(r.normal!, [r.matrix![4], r.matrix![5], r.matrix![6]], c), frameFrom(`plane:${r.label}`));
   }
 
   setFrameVertical(scarId: string): void {
@@ -2795,14 +2851,15 @@ export class App implements AppApi {
     const s = this.store.scar(scarId);
     if (!f || !s?.vector) return;
     const v = s.vector;
-    const base = f.source.replace(/; vertical:.*$/, '');
-    this.setFrame(frameWithVertical(f.matrix, [v.end[0] - v.start[0], v.end[1] - v.start[1], v.end[2] - v.start[2]]), `${base}; vertical:${s.label}`, false, f.normals);
+    const { matrix, ...how } = f;
+    // (the user's own arrow: nothing left to check)
+    this.setFrame(frameWithVertical(matrix, [v.end[0] - v.start[0], v.end[1] - v.start[1], v.end[2] - v.start[2]]), { ...how, source: `${f.source.replace(/; vertical:.*$/, '')}; vertical:${s.label}`, checked: true });
   }
 
   /** The model file's own axes as the specimen frame (an orientation made in other software). */
   setFrameFromModel(): void {
     const c = this.modelCentre();
-    if (c) this.setFrame(modelFileFrame(c), 'model');
+    if (c) this.setFrame(modelFileFrame(c), frameFrom('model'));
   }
 
   /**
@@ -2819,22 +2876,48 @@ export class App implements AppApi {
       this.normalFrame = { loaded, result: measuring.then((m) => runSliced(normalTensorFrameSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array, m.topology.closed))) };
     }
     const f = await this.normalFrame.result;
-    return f && this.loaded === loaded ? storedFrame(frameMatrix({ x: f.x, y: f.y, z: f.z, origin: c }), 'normals', { centroid: f.centroid, parameters: { ...NORMAL_FRAME } }) : null;
+    return f && this.loaded === loaded ? this.evidentFrame(frameMatrix({ x: f.x, y: f.y, z: f.z, origin: c }), 'normals', f.evidence) : null;
+  }
+
+  /** A frame by a computation, with what tells its faces and ends apart (kept for the cards). */
+  private evidentFrame(matrix: number[], source: 'normals' | 'vertices', evidence: FrameEvidence): SpecimenFrame {
+    this.evidences.for(this.loaded).add(frameAxes(matrix), evidence);
+    return storedFrame(matrix, frameFrom(source, { centroid: evidence.centroid, parameters: { ...NORMAL_FRAME } }));
+  }
+
+  frameEvidence(): { evidence: FrameEvidence | null; pending: boolean } | null {
+    const f = this.store.state.specimen.frame;
+    if (!f || !this.loaded || !facedByConvexity(f.source)) return null;
+    const r = this.evidences.for(this.loaded).of(frameAxes(f.matrix));
+    return r.evidence || r.pending ? r : null;
+  }
+
+  confirmFrame(): void {
+    checkFrame(this.store);
+  }
+
+  /** Enter where the frame's controls are at hand: the present mode, and annotating with the frame's grid. True when there was something to confirm. */
+  private frameByEnter(): boolean {
+    return this.hasMesh() && (this.mode === 'present' || (this.mode === 'annotate' && this.byFrameGrid())) && checkFrame(this.store);
   }
 
   /** The frame of the plane fitted to all the vertices (in slices); null as above. */
   private async frameByVertices(): Promise<SpecimenFrame | null> {
     const loaded = this.loaded;
-    await this.measuring;
+    const m = await this.measuring;
     const axes = this.loaded === loaded ? this.vertexAxes() : null;
-    if (!loaded || !axes) return null;
+    if (!loaded || !m || !axes) return null;
     const g = loaded.geometry;
-    const matrix = await runSliced(vertexPlaneFrameSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array, axes));
-    return matrix && this.loaded === loaded ? storedFrame(matrix, 'vertices') : null;
+    const f = await runSliced(vertexPlaneFrameSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array, axes, m.topology.closed));
+    return f && this.loaded === loaded ? this.evidentFrame(f.matrix, 'vertices', f.evidence) : null;
   }
 
   setFrameFromNormals(): void {
-    void this.frameByNormals().then((f) => f && this.setFrame(f.matrix, f.source, false, f.normals));
+    void this.frameByNormals().then((f) => {
+      if (!f) return;
+      const { matrix, ...how } = f;
+      this.setFrame(matrix, how);
+    });
   }
 
   /** The frame this folder gives to cores and generic specimens opened without one. */
@@ -2865,7 +2948,7 @@ export class App implements AppApi {
     if (source === 'none' || !this.workspace || this.wsIndex < 0 || !wantsDefaultFrame(this.store.state)) return;
     const loaded = this.loaded;
     const c = this.modelCentre();
-    const frame = source === 'normals' ? await this.frameByNormals() : source === 'vertices' ? await this.frameByVertices() : c && storedFrame(modelFileFrame(c), 'model');
+    const frame = source === 'normals' ? await this.frameByNormals() : source === 'vertices' ? await this.frameByVertices() : c && storedFrame(modelFileFrame(c), frameFrom('model'));
     if (frame && this.loaded === loaded) applyDefaultFrame(this.store, frame);
   }
 
@@ -2873,13 +2956,16 @@ export class App implements AppApi {
     const f = this.store.state.specimen.frame;
     if (!f) return;
     // fine turning (from a fixed start) is one undo step; a turn that leaves the source untrue says so
-    this.setFrame(rotateFrameAbout(base ?? f.matrix, axis, deg), turnedSource(f.source, axis), !!base, f.normals);
+    const { matrix, ...how } = f;
+    this.setFrame(rotateFrameAbout(base ?? matrix, axis, deg), { ...how, source: turnedSource(f.source, axis) }, !!base);
   }
 
   /** The other face toward the viewer (turned 180° about Y). */
   flipFrame(): void {
     const f = this.store.state.specimen.frame;
-    if (f) this.setFrame(flipFrame(f.matrix), turnedSource(f.source, 'y'), false, f.normals);
+    if (!f) return;
+    const { matrix, ...how } = f;
+    this.setFrame(flipFrame(matrix), { ...how, source: turnedSource(f.source, 'y') });
   }
 
   clearFrame(): void {
@@ -2990,8 +3076,7 @@ export class App implements AppApi {
           return lines ? [{ lines, color: planeColor(p.label), legend: { key: p.id, label: p.label, colors: [planeColor(p.label)], rank: k } }] : [];
         }),
       landmarks: [
-        ...shownLandmarks(st).filter((l) => !this.isHidden(l.id)).map((l) => ({ point: l.point, color: LANDMARK_COLORS.fixed, fixed: true, legend: { key: 'fixed', label: t('legend.fixed'), colors: [LANDMARK_COLORS.fixed], rank: 0 } })),
-        ...this.landmarks.sets.filter((q) => !this.isHidden(q.id)).flatMap((q) => q.points.map((p) => ({ point: p, color: LANDMARK_COLORS.semi, fixed: false, legend: { key: 'semi', label: t('legend.semi'), colors: [LANDMARK_COLORS.semi], rank: 1 } }))),
+        ...shownLandmarks(st).filter((l) => !this.isHidden(l.id)).map((l) => ({ point: l.point, color: LANDMARK_COLORS.fixed, legend: { key: 'fixed', label: t('legend.fixed'), colors: [LANDMARK_COLORS.fixed], rank: 0 } })),
       ],
       sections: only ? this.sectionDrawings([only]) : this.sectionDrawings(st.sections.filter((x) => x.inFigure)),
       regions,
@@ -3257,6 +3342,12 @@ export class App implements AppApi {
     if (single) this.selection.set(made[0].id);
   }
 
+  /** What planes are fitted and cut by, in slices. */
+  private async slicedPlanes<T>(steps: Steps<T>): Promise<T> {
+    if (this.planesDelay) await new Promise((r) => setTimeout(r, this.planesDelay));
+    return runSliced(steps);
+  }
+
   /** Compute (once per position) where the plane through `point` with `normal` cuts the model. */
   private cutModel(id: string, point: Vec3, normal: Vec3): void {
     const base = this.measureBase;
@@ -3268,7 +3359,7 @@ export class App implements AppApi {
     const o = loaded.offset;
     const g = loaded.geometry;
     const local: Vec3 = [point[0] - o[0], point[1] - o[1], point[2] - o[2]];
-    void runSliced(intersectPlaneSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array, local, normal, base.edges)).then((lines) => {
+    void this.slicedPlanes(intersectPlaneSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array, local, normal, base.edges)).then((lines) => {
       const entry = this.cuts.get(id);
       if (!entry || entry.key !== key || this.loaded !== loaded) return;
       const shifted = lines.map((l) => ({ closed: l.closed, points: l.points.map((p) => [p[0] + o[0], p[1] + o[1], p[2] + o[2]] as Vec3) }));
@@ -3461,7 +3552,7 @@ export class App implements AppApi {
   }
 
   private meshResults(): MeshResults {
-    return { unfinished: this.resultsDue(), measurements: this.auto, vertices: this.vertexAxes(), regions: this.regions, startRegions: this.startRegions(), stationRegions: this.stationRegions(), symmetry: this.symmetryValues(), box: this.configBox, flake: this.flake, flakeAngles: this.flakeAngles(), regionFits: this.regionFits, edgeAngles: this.edgeAngleCurves(), edgeSinuosity: this.edgeSinuosityCurves(), retouchAngles: this.retouchAngleCurves(), retouchIndices: this.retouchIndex?.indices ?? null, gm: this.gm, workingEdges: this.workingEdgeDetails().map((d) => d.row) };
+    return { unfinished: this.resultsDue(), measurements: this.auto, frameSize: this.frameSize(), vertices: this.vertexAxes(), regions: this.regions, startRegions: this.startRegions(), stationRegions: this.stationRegions(), symmetry: this.symmetryValues(), box: this.configBox, flake: this.flake, flakeAngles: this.flakeAngles(), regionFits: this.regionFits, edgeAngles: this.edgeAngleCurves(), edgeSinuosity: this.edgeSinuosityRings(), retouchAngles: this.retouchAngleCurves(), retouchIndices: this.retouchIndex?.indices ?? null, gm: this.gm, workingEdges: this.workingEdgeDetails().map((d) => d.row) };
   }
 
   regionInfo(): { results: RegionResult[]; totals: RegionTotals } | null {
@@ -3499,13 +3590,12 @@ export class App implements AppApi {
     return stationRegionsOf(this.store.state, { lower, upper: this.upper?.partition ?? null, lowerComponent: this.seedComponent, upperComponent: this.upperComponent }, curves);
   }
 
-  /** The triangle closest to a point (original coordinates), or −1. */
+  /** The triangle a point (original coordinates) lies on, or −1. */
   private faceAt(p: Vec3): number {
     const loaded = this.loaded;
-    const bvh = loaded?.geometry.boundsTree as unknown as { closestPointToPoint(q: THREE.Vector3, target: object): { faceIndex: number } | null } | undefined;
-    if (!loaded || !bvh) return -1;
+    if (!loaded) return -1;
     const o = loaded.offset;
-    return bvh.closestPointToPoint(new THREE.Vector3(p[0] - o[0], p[1] - o[1], p[2] - o[2]), {})?.faceIndex ?? -1;
+    return bvhFaceAt(loaded.geometry, [p[0] - o[0], p[1] - o[1], p[2] - o[2]]);
   }
 
   private componentAt(p: Vec3): number {
@@ -3773,6 +3863,7 @@ export class App implements AppApi {
       const ridges = await this.ridgePieces(st, chains, upperPart);
       if (token !== this.partitionToken || this.loaded !== loaded) return;
       this.partition = part;
+      this.curveEdges = new Map(st.curves.map((c, i) => [c.id, chains[i]]));
       this.lowerBarrier = new Set(cuts.lower.flatMap((c) => c.chain));
       this.surfaceOutlines = surfaceOutlines(st.curves, chains);
       this.partitionVersion++;
@@ -4001,6 +4092,11 @@ export class App implements AppApi {
 
   private isFlake(): boolean {
     return this.store.state.specimen.type === 'flake';
+  }
+
+  /** Whether the points for geometric morphometrics go by the specimen frame (a core or a generic specimen by the grid). */
+  private byFrameGrid(): boolean {
+    return !this.isFlake() && this.store.state.gm.coreMethod === 'grid';
   }
 
   /** What a curve is measured along (a flake's edge, without what runs along the platform outline). */
@@ -4235,7 +4331,8 @@ export class App implements AppApi {
   // ------------------------------------------------------------ edge angles
 
   edgeSinuosity(curveId: string): EdgeSinuosity | null {
-    return this.sinuosityResults.get(curveId)?.result ?? null;
+    const ring = measuredRings(this.store.state).find((r) => r.curves.some((c) => c.id === curveId));
+    return (ring && this.edgesOnMesh.get(ring.id)?.result) ?? null;
   }
 
   edgeAngleResult(curveId: string): EdgeAngleResult | null {
@@ -4253,17 +4350,17 @@ export class App implements AppApi {
     return this.gm;
   }
 
-  /** The semilandmarks in the view, when asked for (not in figures or comparisons). */
+  /** The specimen's points in the view, when asked for (not in figures or comparisons). */
   private syncGmLayer(): void {
     const layer = this.gmLayer, loaded = this.loaded;
     if (!layer) return;
     const shown = this.mode !== 'present' && this.mode !== 'compare' && this.mode !== 'retouch' && !!this.gm && !!loaded;
-    // all the semilandmarks (the display panel's, a flake's) or those on the surface (the panel's own)
-    const all = this.display.gmPoints && this.isFlake();
-    const on = shown && (all || this.display.gmSurface);
+    // all of them, or those the template put on the surface
+    const all = this.display.gmPoints, surface = this.display.gmSurface && this.gm?.method === 'template';
+    const on = shown && (all || surface);
     layer.group.visible = on;
     if (on) {
-      const rows = this.gm!.rows.filter((r) => !r.missing && (all ? r.kind !== 'fixed' : r.kind === 'surface'));
+      const rows = this.gm!.rows.filter((r) => !r.missing && (all ? r.kind !== 'fixed' || !!r.setId : r.kind === 'surface'));
       layer.sync(rows.map((r) => r.point), loaded!.offset, rows.map((r) => !!r.flagged));
     }
     this.viewer?.requestRender();
@@ -4272,14 +4369,16 @@ export class App implements AppApi {
   private gmKey(): string {
     const st = this.store.state;
     const axis = st.flake.axis;
-    return JSON.stringify([st.specimen.type, st.gm, axis?.matrix, axis?.start, st.landmarks.map((l) => [l.id, l.code, l.name, l.point]), st.semilandmarks, st.curves.map((c) => [c.id, c.points, c.closed, c.attributes.type]), this.partitionVersion, this.upperComponent, this.seedComponent, this.templateThere()]);
+    // (by the grid in the frame nothing but the frame counts)
+    if (this.byFrameGrid()) return JSON.stringify([st.specimen.type, st.gm.version, st.gm.coreGrid, st.specimen.frame?.matrix]);
+    return JSON.stringify([st.specimen.type, st.gm, axis?.matrix, axis?.start, st.landmarks.map((l) => [l.id, l.code, l.name, l.point]), st.curves.map((c) => [c.id, c.points, c.closed, c.attributes.type]), this.partitionVersion, this.upperComponent, this.seedComponent, this.templateThere()]);
   }
 
   private scheduleGm(): void {
     this.deriveSoon('gm', 60, () => this.updateGm());
   }
 
-  /** A flake's points from its annotations and the configuration (in slices); the last request wins. */
+  /** The specimen's points, from the configuration and its annotations or its frame (in slices); the last request wins. */
   private async updateGm(): Promise<void> {
     const token = ++this.gmToken;
     const base = this.measureBase, loaded = this.loaded;
@@ -4298,15 +4397,16 @@ export class App implements AppApi {
     const key = this.gmKey();
     if (key === this.gmDoneKey) return;
     const byTemplate = usesTemplate(st.gm, st.specimen.type);
-    const plat = byTemplate ? null : this.platformPieces();
+    const plat = byTemplate || !this.isFlake() ? null : this.platformPieces();
     const faces = plat ? await runSliced(facesOfPiecesSteps(this.upper!.partition, plat.pieces)) : null;
     if (token !== this.gmToken) return;
     const g = loaded.geometry;
     const pos = g.getAttribute('position').array as Float32Array;
     const idx = g.index!.array as Uint32Array;
-    const result = await runSliced(gmSteps(st, { positions: pos, index: idx, offset: loaded.offset, platformFaces: faces, candidates: bvhRayCandidates(g), centroid: base.vertices?.mean, regions: byTemplate ? this.gmRegions(pos, idx) : null, templateAvailable: this.templateThere() }));
+    const result = await runSliced(gmSteps(st, { positions: pos, index: idx, offset: loaded.offset, platformFaces: faces, candidates: bvhRayCandidates(g), centroid: base.vertices?.mean, regions: byTemplate ? this.gmRegions(pos, idx) : null, sides: this.gmSides(pos, idx), templateAvailable: this.templateThere() }));
     if (token !== this.gmToken || this.loaded !== loaded) return;
-    this.gm = byTemplate ? { ...result, key: gmCacheKey(st) } : result;
+    // (a flake's own grids are told by what is stored of the configuration)
+    this.gm = byTemplate || !this.isFlake() ? { ...result, key: gmCacheKey(st) } : result;
     this.gmDoneKey = key;
     if (this.workspace && this.wsIndex >= 0) this.gmSeen.set(this.workspace.meshes[this.wsIndex], gmStanding(this.gm));
     this.syncGmLayer();
@@ -4321,7 +4421,17 @@ export class App implements AppApi {
       this.gmTrees = new Map();
       this.gmTreesOf = this.partitionVersion;
     }
-    return regionSourceOf(this.store.state, { lower: this.partition!, upper: this.upper?.partition ?? null, lowerComponent: this.seedComponent, upperComponent: this.upperComponent }, positions, index, this.gmTrees);
+    return regionSourceOf(this.store.state, this.regionLayers(), positions, index, this.gmTrees);
+  }
+
+  /** What lies on either side of the open model's curves, which says which way round a closed one runs. */
+  private gmSides(positions: ArrayLike<number>, index: ArrayLike<number>): GmMesh['sides'] {
+    return curveSidesOf(this.store.state, this.regionLayers(), { positions, index, edges: this.measureBase!.edges, sign: this.loaded!.orientationSign < 0 ? -1 : 1, chains: this.curveEdges });
+  }
+
+  /** The two layers of the open model's surface, and the piece of each region in its own. */
+  private regionLayers(): RegionLayers {
+    return { lower: this.partition!, upper: this.upper?.partition ?? null, lowerComponent: this.seedComponent, upperComponent: this.upperComponent };
   }
 
   /** The template's model is in the open folder (with no folder there is nothing to look in). */
@@ -4361,51 +4471,73 @@ export class App implements AppApi {
     };
   }
 
+  /** No region waits to be found on the open model (or finding them failed). */
+  private async regionsIn(): Promise<void> {
+    for (let due = this.due.get('regions'); due && !due.failed; due = this.due.get('regions')) await nextFrame();
+  }
+
   /**
    * The open specimen as the template: its points laid on its regions, by a seed (going on from the last when it already is the template, or asked to lay them again).
-   * It has to have all the configuration asks for: otherwise nothing changes, and it says what lacks.
+   * It has to have all the configuration asks for: otherwise nothing changes, and it says what lacks. `anew`: by lists its own annotations give (`compute/gmLists.ts`), in the same step;
+   * those stay when no points can be laid.
    */
-  async layGmTemplate(): Promise<void> {
-    const st = this.store.state;
+  async layGmTemplate(anew = false): Promise<void> {
     const base = this.measureBase, loaded = this.loaded;
-    if (!base || !loaded || !st.mesh || !this.partition || this.gmLaying) return;
-    const anchors = gmAnchorRows(st);
-    const g = loaded.geometry;
-    const pos = g.getAttribute('position').array as Float32Array;
-    const idx = g.index!.array as Uint32Array;
-    const source = this.gmRegions(pos, idx);
-    const lacks: Array<{ code: GmMissing; name: string }> = [...(anchors.details ?? []), ...anchors.missing.filter((m) => !(anchors.details ?? []).some((d) => d.code === m)).map((code) => ({ code, name: '' }))];
-    const found = st.gm.patches.map((p) => {
-      const f = source.find(p.regionType);
-      if ('reason' in f) lacks.push({ code: f.reason, name: p.regionType });
-      return f;
-    });
-    if (lacks.length) {
-      this.feedback.toast(t('gm.template.cannot', { what: lacks.map((d) => t(`gm.missing.${d.code}`, { name: d.name })).join(', ') }), 'warn', 6000);
-      return;
-    }
-    const seed = st.gm.template?.sha256 === st.mesh.sha256 ? st.gm.template.seed + 1 : GM_TEMPLATE_PARAMETERS.SEED_START;
+    if (!base || !loaded || !this.store.state.mesh || this.gmLaying) return;
     this.gmLaying = true;
     this.sidebar.refresh('landmarks');
     try {
+      await this.regionsIn();
+      if (this.loaded !== loaded || !this.partition) return;
+      const g = loaded.geometry;
+      const pos = g.getAttribute('position').array as Float32Array;
+      const idx = g.index!.array as Uint32Array;
+      const made = this.gmKey();
+      /** Still the same model with the same annotations. */
+      const same = () => this.loaded === loaded && this.gmKey() === made;
+      const source = this.gmRegions(pos, idx), sides = this.gmSides(pos, idx)!;
+      const lists = anew ? await runSliced(gmListsSteps(this.store.state, source.find, sides)) : null;
+      if (!same()) return;
+      const st = lists ? { ...this.store.state, gm: { ...this.store.state.gm, ...lists } } : this.store.state;
+      /** Nothing is laid: why, and the lists without a template. */
+      const without = (why: string | null) => {
+        if (why) this.feedback.toast(why, 'warn', 6000);
+        if (lists) setGmConfig(this.store, { ...lists, template: null });
+      };
+      const { sha256 } = st.mesh!;
+      const asked = ticked(st.gm.patches);
+      if (lists && !asked.length) return without(null);
+      const from = { anchorsHash: anchorsHashOf(gmAnchorRows(st).rows.map((r) => r.point)), regionsHash: regionsHashOf(st) };
+      const anchors = await runSliced(gmAnchorsSteps(st, sides));
+      if (!same()) return;
+      const lacks: Array<{ code: GmMissing; name: string }> = [...(anchors.details ?? []), ...anchors.missing.filter((m) => !(anchors.details ?? []).some((d) => d.code === m)).map((code) => ({ code, name: '' }))];
+      const found = asked.map((p) => {
+        const f = source.find(p.regionType);
+        if ('reason' in f) lacks.push({ code: f.reason, name: p.regionType });
+        return f;
+      });
+      if (lacks.length) return without(t('gm.template.cannot', { what: lacks.map((d) => t(`gm.missing.${d.code}`, { name: d.name })).join(', ') }));
+      const seed = st.gm.template?.sha256 === sha256 ? st.gm.template.seed + 1 : GM_TEMPLATE_PARAMETERS.SEED_START;
       const patches: NonNullable<GmConfig['template']>['patches'] = [];
-      for (const [i, p] of st.gm.patches.entries()) {
+      for (const [i, p] of asked.entries()) {
         const f = found[i];
         if ('reason' in f) return;
         const laid = await runSliced(layPatchSteps(pos, idx, base.edges, f.faces, p.count, seed + i, loaded.offset));
-        if (this.loaded !== loaded) return;
-        if (!laid) {
-          this.feedback.toast(t('gm.template.tooSmall', { name: p.regionType, n: p.count }), 'warn', 6000);
-          return;
-        }
+        if (!same()) return;
+        if (!laid) return without(t('gm.template.tooSmall', { name: p.regionType, n: p.count }));
         patches.push({ regionType: p.regionType, points: laid.points });
       }
-      const rows = anchors.rows.map((r) => r.point);
-      setGmConfig(this.store, { template: { file: this.currentFile(), sha256: st.mesh.sha256, seed, patches, anchors: rows, anchorsHash: anchorsHashOf(rows), regionsHash: regionsHashOf(st) } });
+      setGmConfig(this.store, { ...lists, template: { file: this.currentFile(), sha256, seed, patches, anchors: anchors.rows.map((r) => r.point), ...from } });
     } finally {
       this.gmLaying = false;
       this.sidebar.refresh('landmarks');
     }
+  }
+
+  async useAsGmTemplate(): Promise<void> {
+    const { landmarks, curves, patches } = this.store.state.gm;
+    if (landmarks.length + curves.length + patches.length && !(await this.feedback.confirm(t('gm.replace.title'), t('gm.replace.body'), t('gm.replace.yes')))) return;
+    await this.layGmTemplate(true);
   }
 
   gmLayingNow(): boolean {
@@ -4441,25 +4573,30 @@ export class App implements AppApi {
   }
 
   /**
-   * The specimens of a summary by the folder's configuration. By a template: what is stored stands while what it was made from is the same (`gmCacheKey`), the rest is made in the
-   * batch worker. By the grid: stored points of another configuration are made anew on their models (these are opened in turn); a specimen that lacks an annotation needs no model to tell so.
+   * The specimens of a summary by the folder's configuration. By a template, or by the grid in a frame: what is stored stands while what it was made from is the same (`gmCacheKey`), the rest is
+   * made in the batch worker. A flake by its own grids: stored points of another configuration are made anew on their models (these are opened in turn). A specimen that lacks an annotation, or
+   * the frame, needs no model to tell so.
    */
   private async gmOfFolder(specimens: BatchSpecimen[], config: GmConfig, measurer: MeshMeasurer, failures: BatchFailure[]): Promise<void> {
     const ws = this.workspace!;
     const start = this.wsIndex;
     const summary = gmConfigSummary(config);
-    const gridOf = (c: Pick<GmConfig, 'fixed' | 'edge' | 'platformOutline' | 'ventral' | 'dorsal' | 'platform'>) => JSON.stringify([c.fixed, c.edge, c.platformOutline, c.ventral, c.dorsal, c.platform]);
-    const wanted = gridOf(config);
     const there = !config.template || ws.meshes.includes(config.template.file);
     let opened = false;
     for (const s of specimens) {
       const type = s.state.specimen.type;
-      if (usesTemplate(config, type)) {
-        s.state = { ...s.state, gm: config };
-        if (!gmInUse(config, type)) {
-          s.gm = null;
-          continue;
-        }
+      s.state = { ...s.state, gm: config };
+      if (type !== 'flake' && !gmInUse(config, type)) {
+        s.gm = null;
+        continue;
+      }
+      const byTemplate = usesTemplate(config, type);
+      const lacks = byTemplate ? [] : gmMissingInputs(s.state);
+      if (lacks.length) {
+        s.gm = { config: summary, method: 'grid', complete: false, missing: lacks, rows: [], curves: [], surfaces: [] };
+        continue;
+      }
+      if (byTemplate || type !== 'flake') {
         const key = gmCacheKey(s.state);
         if (s.gm?.key === key) continue;
         const i = ws.meshes.indexOf(s.file);
@@ -4479,13 +4616,7 @@ export class App implements AppApi {
         }
         continue;
       }
-      s.state = { ...s.state, gm: config };
-      const lacks = gmMissingInputs(s.state);
-      if (lacks.length) {
-        s.gm = { config: summary, complete: false, missing: lacks, rows: [], curves: [], surfaces: [] };
-        continue;
-      }
-      if (s.gm && gridOf(s.gm.config) === wanted) continue;
+      if (s.gm && sameGmConfig(s.gm.config, config, type)) continue;
       const i = ws.meshes.indexOf(s.file);
       if (i < 0) continue;
       opened = true;
@@ -5392,30 +5523,37 @@ export class App implements AppApi {
     this.deriveSoon('edgeSinuosity', 40, () => this.updateSinuosity());
   }
 
-  /** The waviness and roughness of the curves whose angles are measured (in slices), of those whose line changed. The last request wins. */
+  /** An edge as it was found on the mesh; undefined while it is not found, as its curves are now. */
+  private edgeOnMesh(ring: EdgeRing): EdgeOnMesh | RingFailure | null | undefined {
+    const e = this.edgesOnMesh.get(ring.id);
+    return e && sameLine(e.ring, ring) ? e.found : undefined;
+  }
+
+  /** Find on the mesh (in slices) the edges that are measured, and those of open curves that a symmetry reference goes by, where a line changed; with their waviness and roughness. The last request wins. */
   private async updateSinuosity(): Promise<void> {
     const token = ++this.sinuosityToken, loaded = this.loaded;
     if (!loaded) return;
     const st = this.store.state, g = loaded.geometry;
     const mesh = { positions: g.getAttribute('position').array, normals: g.getAttribute('normal').array, offset: loaded.offset };
-    const curves = st.curves.filter((c) => measuresEdgeAngle(c, st.specimen.type));
-    for (const id of [...this.sinuosityResults.keys()]) if (!curves.some((c) => c.id === id)) this.sinuosityResults.delete(id);
-    for (const { id, points, closed } of curves) {
-      const had = this.sinuosityResults.get(id);
-      if (had?.points === points && had.closed === closed) continue;
-      const result = await runSliced(edgeSinuositySteps({ points, closed }, mesh));
+    const parting = partingRings(st), rings = [...measuredRings(st), ...parting];
+    for (const id of [...this.edgesOnMesh.keys()]) if (!rings.some((r) => r.id === id)) this.edgesOnMesh.delete(id);
+    for (const ring of rings) {
+      if (this.edgeOnMesh(ring) !== undefined) continue;
+      const found = await runSliced(edgeOnMeshSteps(ring, mesh));
       if (token !== this.sinuosityToken || this.loaded !== loaded) return;
-      this.sinuosityResults.set(id, { points, closed, result });
+      this.edgesOnMesh.set(ring.id, { ring, found, result: edgeSinuosity(found, ring.closed) });
     }
     this.sidebar.refresh('sinuosity');
+    // (the references that waited for their ring)
+    if (parting.length) this.updateSymmetry();
     this.refreshHint();
   }
 
-  /** The curves' waviness and roughness as the derived results hold them. */
-  private edgeSinuosityCurves(): EdgeSinuosityCurve[] {
-    return this.store.state.curves.flatMap((c) => {
-      const r = this.edgeSinuosity(c.id);
-      return r ? [{ curveId: c.id, ...r }] : [];
+  /** The edges' waviness and roughness as the derived results hold them. */
+  private edgeSinuosityRings(): RingSinuosity[] {
+    return measuredRings(this.store.state).flatMap(({ id }) => {
+      const e = this.edgesOnMesh.get(id);
+      return e ? [{ curveIds: e.ring.curves.map((c) => c.id), ...e.result }] : [];
     });
   }
 
@@ -6039,7 +6177,7 @@ export class App implements AppApi {
     const had = this.regionFitsOf;
     if (had && had.lower === lower && had.upper === upper && had.key === key) return;
     const g = loaded.geometry;
-    const fits = await runSliced(regionFitsSteps(st, layers, { positions: g.getAttribute('position').array as Float32Array, index: g.index!.array as Uint32Array, offset: loaded.offset }, loaded.orientationSign < 0 ? -1 : 1));
+    const fits = await this.slicedPlanes(regionFitsSteps(st, layers, { positions: g.getAttribute('position').array as Float32Array, index: g.index!.array as Uint32Array, offset: loaded.offset }, loaded.orientationSign < 0 ? -1 : 1));
     if (token !== this.regionFitToken) return;
     this.regionFits = fits;
     this.regionFitsOf = { lower, upper, key };
@@ -6182,7 +6320,7 @@ export class App implements AppApi {
 
   // ------------------------------------------------------------ workspace
 
-  workspaceInfo(): { name: string; writable: boolean; meshes: string[]; index: number; started: boolean[]; toAlign: boolean[]; types: Array<SpecimenType | null>; completion: Array<{ done: number; total: number } | null>; gm: Array<{ done: boolean; flagged: number } | null>; template: string | null; undownloaded: number } | null {
+  workspaceInfo(): { name: string; writable: boolean; meshes: string[]; index: number; started: boolean[]; toAlign: boolean[]; types: Array<SpecimenType | null>; completion: Array<{ done: number; total: number } | null>; gm: Array<GmStanding | null>; template: string | null; framesToCheck: boolean[]; undownloaded: number } | null {
     const ws = this.workspace;
     if (!ws) return null;
     const models = ws.meshes.map((p, i) => this.modelProject(p, i));
@@ -6190,11 +6328,11 @@ export class App implements AppApi {
       if (!m) return null;
       const { done, total } = annotationStatus(m.state, m.regions);
       return { done, total };
-    }), gm: ws.meshes.map((p, i) => this.modelGm(p, i)), template: this.store.state.gm.template?.file ?? this.folderGm?.template?.file ?? null, undownloaded: this.undownloadedCount() };
+    }), gm: ws.meshes.map((p, i) => this.modelGm(p, i)), template: this.store.state.gm.template?.file ?? this.folderGm?.template?.file ?? null, framesToCheck: models.map((m) => m?.state.specimen.frame?.checked === false), undownloaded: this.undownloadedCount() };
   }
 
   /** How a model's points stand, as far as they are known, when points have been asked for (null: they have not, or there is no project). */
-  private modelGm(path: string, i: number): { done: boolean; flagged: number } | null {
+  private modelGm(path: string, i: number): GmStanding | null {
     const m = this.modelProject(path, i);
     const config = this.folderGm ?? this.store.state.gm;
     if (!m || !gmInUse(config, m.state.specimen.type)) return null;
@@ -6204,7 +6342,7 @@ export class App implements AppApi {
     const index = this.projectIndex;
     const stored = (index?.get(projectPathFor(path)) ?? index?.get(legacyProjectPathFor(path)))?.derived.gm as GmDerived | null | undefined;
     // points made by another configuration say nothing of this one
-    return gmStanding(stored && sameGmConfig(stored.config, config) ? stored : null);
+    return gmStanding(stored && sameGmConfig(stored.config, config, m.state.specimen.type) ? stored : null);
   }
 
   /** The open model's project, or what its project file holds, with the regions found on the mesh, as far as they are known (null: no project, or none read yet). */
@@ -6428,7 +6566,7 @@ export class App implements AppApi {
         const store = new ProjectStore(structuredClone(r.project ?? this.freshProject(r.check.info, this.wsIds.get(r.path))));
         importScars(store, arrows, record);
         const stored = index?.get(projectPathFor(r.path)) ?? index?.get(legacyProjectPathFor(r.path));
-        const file = serializeProject(store.state, __APP_VERSION__, stored ? storedMeshResults(stored.derived) : null);
+        const file = serializeProject(store.state, __APP_VERSION__, stored ? storedMeshResults(stored.derived, stored.state) : null);
         const text = JSON.stringify(file, null, 2);
         if (ws.writable) await ws.write(projectPathFor(r.path), text);
         else {
@@ -6618,13 +6756,6 @@ export class App implements AppApi {
     return { base, put, finish };
   }
 
-  /** How the open specimen's points are made; none asked for is no template used. */
-  private gmManifestOfOpen(): ReturnType<typeof gmManifest> {
-    const config = this.folderGm ?? this.store.state.gm;
-    const type = this.store.state.specimen.type;
-    return gmManifest(config, gmInUse(config, type) && usesTemplate(config, type));
-  }
-
   private manifestBase(scope: Manifest['scope'], kind: Manifest['kind'], options: Record<string, unknown>): Omit<Manifest, 'files' | 'specimens' | 'failures'> {
     return {
       app: appInfo(),
@@ -6633,8 +6764,8 @@ export class App implements AppApi {
       folder: this.workspace?.name ?? null,
       kind,
       options,
-      parameters: { flake: FLAKE_PARAMETERS, symmetry: SYMMETRY_PARAMETERS, edgeAngle: EDGE_ANGLE_PARAMETERS, stationRegion: STATION_SIDE_PARAMETERS, edgeSinuosity: SINUOSITY_PARAMETERS, measuredLine: MEASURED_LINE_PARAMETERS, retouchIndex: RETOUCH_INDEX_PARAMETERS, workingEdge: WORKING_EDGE_PARAMETERS, sampling: { ...SAMPLING_PARAMETERS, settings: this.folderSampling ?? this.store.state.sampling }, gm: gmConfigSummary(this.folderGm ?? this.store.state.gm), gmTemplate: GM_TEMPLATE_PARAMETERS, tps: TPS_PARAMETERS, normalFrame: NORMAL_FRAME, ...(this.workspace ? { defaultFrame: this.defaultFrame() } : {}) },
-      gm: this.gmManifestOfOpen(),
+      parameters: { flake: FLAKE_PARAMETERS, symmetry: SYMMETRY_PARAMETERS, edgeAngle: EDGE_ANGLE_PARAMETERS, stationRegion: STATION_SIDE_PARAMETERS, edgeSinuosity: SINUOSITY_PARAMETERS, measuredLine: MEASURED_LINE_PARAMETERS, retouchIndex: RETOUCH_INDEX_PARAMETERS, workingEdge: WORKING_EDGE_PARAMETERS, sampling: { ...SAMPLING_PARAMETERS, settings: this.folderSampling ?? this.store.state.sampling }, gm: gmConfigSummary(this.folderGm ?? this.store.state.gm), gmTemplate: GM_TEMPLATE_PARAMETERS, tps: TPS_PARAMETERS, normalFrame: NORMAL_FRAME, profile: PROFILE_PARAMETERS, ...(this.workspace ? { defaultFrame: this.defaultFrame() } : {}) },
+      gm: gmManifest(this.folderGm ?? this.store.state.gm, this.store.state.specimen.type, [this.store.state]),
       duplicateNames: this.wsDuplicates,
     };
   }
@@ -6651,8 +6782,8 @@ export class App implements AppApi {
     return typeof Worker === 'function' ? () => new BatchWorker() : null;
   }
 
-  /** Summary export (whole folder): the tables of every model, merged by kind, in a new export folder. */
-  private async exportFolder(bom: boolean): Promise<void> {
+  /** Summary export (whole folder): the tables of every model, merged by kind, in a new export folder. `points`: which files of the points for geometric morphometrics (none: they are not made). */
+  private async exportFolder(bom: boolean, points: GmKinds): Promise<void> {
     const ws = this.workspace;
     if (!ws || this.batch) return;
     await this.flushFolderSave();
@@ -6671,7 +6802,10 @@ export class App implements AppApi {
         if (batch.cancelled) break;
         // each model on its own: one that cannot be read or measured is listed and left out
         try {
-          const { specimens: rows, entries } = await this.folderSpecimen(i, path, index, measurer, pairing);
+          const { specimens: rows, entries } = await this.folderSpecimen(i, path, index, measurer, pairing, (reason) => {
+            failures.push({ file: path, reason });
+            batch.failed++;
+          });
           specimens.push(...rows);
           listed.push(...entries);
         } catch (e) {
@@ -6691,13 +6825,27 @@ export class App implements AppApi {
       const files = await runSliced(batchOutputsSteps(measured, { excelBom: bom }));
       if (batch.cancelled) return;
       for (const f of files) await sink.put(f.suffix, f.text);
-      // the same points on every flake (each model's first project file)
-      await this.gmOfFolder(measured.filter(isPrimary), this.folderGm ?? this.store.state.gm, measurer, failures);
-      const gm = gmOutputs(measured, { excelBom: bom });
-      for (const f of gm.files) await sink.put(f.suffix, f.text);
-      if (failures.length) await sink.put('failures.csv', failuresCsv(failures, bom));
+      // the same points on every specimen (each model's first project file)
       const config = this.folderGm ?? this.store.state.gm;
-      const where = await sink.finish({ ...this.manifestBase('folder', 'tables', { excelBom: bom, worker: measurer.inWorker }), specimens: listed, failures, gmSkipped: gm.skipped, gmIncomplete: gm.incomplete, gm: gmManifest(config, measured.some((s) => s.gm?.method === 'template')) });
+      let gm: ReturnType<typeof gmOutputs> | null = null;
+      if (points.tables || points.other) {
+        await this.gmOfFolder(measured.filter(isPrimary), config, measurer, failures);
+        gm = gmOutputs(measured, { excelBom: bom }, points);
+        for (const f of gm.files) await sink.put(GM_FOLDER + f.suffix, f.text);
+      }
+      if (failures.length) await sink.put('failures.csv', failuresCsv(failures, bom));
+      const where = await sink.finish({
+        ...this.manifestBase('folder', 'tables', { excelBom: bom, worker: measurer.inWorker }),
+        specimens: listed,
+        failures,
+        framesToCheck: framesToCheck(measured),
+        ...(gm && {
+          gmSkipped: gm.skipped,
+          gmIncomplete: gm.incomplete,
+          gmUncertain: gm.uncertain,
+          gm: gmManifest(config, (gm.written[0]?.state ?? this.store.state).specimen.type, gm.written.map((s) => s.state)),
+        }),
+      });
       this.batchToast(specimens.filter(isPrimary).length, failures, where);
     } catch (e) {
       this.feedback.toast((e as Error).message, 'error');
@@ -6759,9 +6907,10 @@ export class App implements AppApi {
   /**
    * One model of a summary export: its checksum finds its projects (the index; `pairing`: each goes with one model of the folder),
    * one set of rows each (its own project first); their stored results are used when they can stand for the model, else the model is
-   * read and measured (in the worker). The open model uses what is on screen.
+   * read and measured (in the worker). The open model uses what is on screen. Along a project's frames the model is always measured anew; when
+   * only that fails (`fail`: why), the rest stays.
    */
-  private async folderSpecimen(i: number, path: string, index: ProjectIndex, measurer: MeshMeasurer, pairing: ModelPairing): Promise<{ specimens: BatchSpecimen[]; entries: Manifest['specimens'] }> {
+  private async folderSpecimen(i: number, path: string, index: ProjectIndex, measurer: MeshMeasurer, pairing: ModelPairing, fail: (reason: string) => void): Promise<{ specimens: BatchSpecimen[]; entries: Manifest['specimens'] }> {
     const ws = this.workspace!;
     const sha = await measurer.hash(i, await ws.read(path));
     pairing.hashes.set(path, sha);
@@ -6790,6 +6939,7 @@ export class App implements AppApi {
     // and not worked on, it has nothing to put beside what other observers' project files say
     const open = this.modelPath === path && st.mesh?.sha256 === sha && !!loaded && !!base && (kept || !projects.length || st.modifiedAt !== st.createdAt);
     let measure: (p: BatchProject, k: number) => ModelMeasures;
+    const along = new Map<BatchProject, AlongFrames>();
     if (open) {
       // the open model: its current annotations and results
       measurer.drop(i);
@@ -6806,19 +6956,31 @@ export class App implements AppApi {
       const vertices = this.vertexAxes();
       // (length, width and thickness are the same along any frame: measured once)
       const auto = this.auto ?? autoMeasurements(positions, base!, loaded!.offset, this.flakeMorph?.loaded === loaded ? this.flakeMorph.value : undefined).auto;
-      measure = (p) => ({ auto, vertices, box: frameMeasures(positions, base!, p.state.specimen.frame, loaded!.offset).box });
+      for (const p of projects) along.set(p, await runSliced(alongFramesSteps(positions, loaded!.geometry.index!.array as Uint32Array, loaded!.offset, framesAsked(p.state))));
+      measure = (p) => ({ along: along.get(p), auto, vertices, box: frameMeasures(positions, base!, p.state.specimen.frame, loaded!.offset).box });
     } else {
       const fresh: BatchProject = { path: null, state: emptyProject(), derived: {}, appVersion: __APP_VERSION__ };
       fresh.state.specimen.id = this.wsIds.get(path) ?? baseName(path).replace(/\.[^.]+$/, '');
       primary ??= fresh;
+      const asked = projects.length ? projects : [primary];
+      const frames = asked.map((p) => framesAsked(p.state));
+      let unread: unknown = null;
+      if (frames.some((f) => f.size || f.profile)) {
+        try {
+          const got = await measurer.along(i, frames);
+          asked.forEach((p, k) => along.set(p, got[k]));
+        } catch (e) {
+          unread = e;
+        }
+      }
       if (projects.length && projects.every((p) => savedResultsUsable(p, __APP_VERSION__))) {
         measurer.drop(i);
-        measure = (p) => savedMeasures(p);
+        measure = (p) => ({ ...savedMeasures(p), along: along.get(p) });
       } else {
-        const asked = projects.length ? projects : [primary];
         const m = await measurer.measure(i, asked.map((p) => p.state.specimen.frame));
-        measure = (p) => ({ auto: m.auto, vertices: m.vertices, box: m.boxes[Math.max(0, asked.indexOf(p))] });
+        measure = (p) => ({ along: along.get(p), auto: m.auto, vertices: m.vertices, box: m.boxes[Math.max(0, asked.indexOf(p))] });
       }
+      if (unread) fail(unread instanceof Error ? unread.message : String(unread));
     }
     const rows = projects.map((p, k) => ({ project: p, measures: measure(p, k) }));
     const specimens = batchSpecimens(path, { project: primary, measures: measure(primary, -1) }, rows);
@@ -6827,14 +6989,15 @@ export class App implements AppApi {
     return { specimens, entries: specimens.map((x) => ({ id: x.state.specimen.id, file: path, sha256: sha, project: x.state === primary.state ? primary.path : (of.get(x.state) ?? null), annotator: x.state.specimen.annotator, size_s: specimenSize(x.auto.volume) })) };
   }
 
-  /** Wait until what a figure shows is computed (measurements, regions, sections). */
+  /** Wait until what a figure shows is computed: the measurements, the regions, the planes (those fitted to a region come after it), and where planes and sections cut the model. */
   private async settled(): Promise<void> {
     const t0 = performance.now();
+    const due = (what: StoredResult) => this.due.get(what)?.failed === false;
     while (performance.now() - t0 < 120_000) {
       const st = this.store.state;
-      const cutsDone = (ids: string[]) => ids.every((id) => this.cuts.get(id)?.lines !== undefined);
+      const cutsDone = (ids: string[]) => ids.every((id) => !!this.cuts.get(id)?.lines);
       const planes = this.figure.overlays.planes ? this.planes.filter((p) => p.valid && this.store.plane(p.id)?.visible).map((p) => p.id) : [];
-      const ready = !!this.measureBase && (!st.regions.length || !!this.regions) && cutsDone(planes) && cutsDone(st.sections.filter((x) => x.inFigure).map((x) => x.id));
+      const ready = !!this.measureBase && (!st.regions.length || (!!this.regions && !due('regions') && !due('planes'))) && cutsDone(planes) && cutsDone(st.sections.filter((x) => x.inFigure).map((x) => x.id));
       if (ready) return;
       await nextFrame();
     }
@@ -6879,6 +7042,7 @@ export class App implements AppApi {
     await wake();
     const failures: BatchFailure[] = [];
     const listed: Manifest['specimens'] = [];
+    const toCheck: ReturnType<typeof framesToCheck> = [];
     try {
       const sink = await this.exportSink('figures');
       for (const [i, path] of ws.meshes.entries()) {
@@ -6899,6 +7063,7 @@ export class App implements AppApi {
           await sink.put(`${dir}${name}_figure.${format}`, format === 'png' ? await fig.png() : await fig.svg());
           const st = this.store.state;
           listed.push({ id: st.specimen.id, file: path, sha256: st.mesh?.sha256 ?? null, project: this.started(path) ? projectPathFor(path) : null, annotator: st.specimen.annotator, size_s: this.specimenSizeS() });
+          toCheck.push(...framesToCheck([{ file: path, state: st }]));
         } catch (e) {
           const msg = e instanceof FigureError && e.code === 'tooLarge' ? t('figure.tooLarge', { msg: e.message }) : e instanceof Error ? e.message : String(e);
           failures.push({ file: path, reason: msg });
@@ -6909,7 +7074,7 @@ export class App implements AppApi {
       }
       if (!batch.cancelled) {
         if (failures.length) await sink.put('failures.csv', failuresCsv(failures, this.display.excelBom));
-        const where = await sink.finish({ ...this.manifestBase('folder', 'figures', { format, figure: structuredClone(this.figure) }), specimens: listed, failures });
+        const where = await sink.finish({ ...this.manifestBase('folder', 'figures', { format, figure: structuredClone(this.figure) }), specimens: listed, failures, framesToCheck: toCheck });
         this.batchToast(listed.length, failures, where);
       }
     } catch (e) {
@@ -6930,7 +7095,8 @@ export class App implements AppApi {
     const opts = { excelBom: bom };
     const csv = (key: string, label: string, suffix: string, available: boolean, text: Exportable['text'], chosen = available): Exportable => ({ key, label, name: `${stem}_${suffix}`, available, chosen, text });
     // the specimen frame, for the coordinates of the other files (without one its row is empty: there, but not chosen beforehand)
-    const frames = csv('frames', t('export.frames'), 'frames.csv', true, () => framesCsv(st, opts), !!st.specimen.frame);
+    const frames = csv('frames', t('export.frames'), 'frames.csv', true, () => framesCsv(st, this.frameSize(), opts), !!st.specimen.frame);
+    const profile: Exportable = { ...csv('profile', t('export.profile'), 'profile.csv', !!profileFrame(st), () => this.profileText(opts)), why: t(this.isFlake() ? 'flake.empty.no_axis' : 'measure.noFrame') };
     const indices = this.retouchIndex?.indices ?? null;
     const retouchFiles = () => [
       csv('retouch-stations', t('export.retouchStations'), 'retouch_stations.csv', !!indices?.stations.length, () => retouchStationsCsv(st, indices, opts)),
@@ -6949,7 +7115,7 @@ export class App implements AppApi {
               csv('flaking-surfaces', t('export.flakingSurfaces'), 'flaking_surfaces.csv', !!this.configResult?.surfaces.length, () => flakingSurfacesCsv(st, this.configResult, opts)),
             ]
           : []),
-        csv('curves', t('export.curvesCsv'), 'curves.csv', st.curves.length > 0, () => curveCsv(st, opts, this.edgeSinuosityCurves())),
+        csv('curves', t('export.curvesCsv'), 'curves.csv', st.curves.length > 0, () => curveCsv(st, opts, this.edgeSinuosityRings())),
         csv('regions', t('export.regions'), 'regions.csv', !!this.regions?.results.length, () => regionsCsv(st, this.regions?.results ?? [], opts)),
         frames,
         ...(this.isGeneric()
@@ -6961,31 +7127,7 @@ export class App implements AppApi {
         csv('landmarks-tps', t('export.landmarksTps'), 'landmarks.tps', lm.rows.length > 0, () => landmarksTps(st, lm)),
         csv('landmarks-fcsv', t('export.landmarksFcsv'), 'landmarks.fcsv', lm.rows.length > 0, () => landmarksFcsv(lm)),
         csv('landmarks-csv', t('export.landmarksCsv'), 'landmarks.csv', lm.rows.length > 0, () => landmarksCsv(st, lm, opts)),
-        csv('sliders', t('export.sliders'), 'sliders.csv', lm.sliders.length > 0, () => slidersCsv(lm)),
-        // the points for geometric morphometrics: by the grid only when it has them all; by a template what it lacks is written as NA
-        ...(this.isFlake() || gmInUse(st.gm, st.specimen.type)
-          ? (() => {
-              const has = !!this.gm && (this.gm.method === 'template' ? this.gm.rows.some((r) => !r.missing) : this.gm.complete);
-              return [
-                csv('gm-tps', t('export.gmTps'), 'gm_landmarks.tps', has, () => landmarksTps(st, this.gm!)),
-                csv('gm-fcsv', t('export.gmFcsv'), 'gm_landmarks.fcsv', has, () => landmarksFcsv(this.gm!)),
-                csv('gm-csv', t('export.gmCsv'), 'gm_landmarks.csv', has, () => gmLandmarksCsv(st, this.gm!, opts)),
-                csv('gm-curves', t('export.gmCurves'), 'gm_curves.csv', has && this.gm!.curves.length > 0, () => gmCurvesCsv(this.gm!)),
-                csv('gm-surfaces', t('export.gmSurfaces'), 'gm_surfaces.csv', has && this.gm!.surfaces.length > 0, () => gmSurfacesCsv(this.gm!)),
-                // a flake's by the grid: its points left and right in pairs
-                ...(this.isFlake() && !usesTemplate(st.gm, st.specimen.type) ? [csv('gm-land-pairs', t('export.gmLandPairs'), 'gm_land_pairs.csv', has && gmLandPairs(this.gm!).length > 0, () => gmLandPairsCsv(this.gm!))] : []),
-                // (by the grid the files stay those it always had)
-                ...(usesTemplate(st.gm, st.specimen.type)
-                  ? [
-                      csv('gm-smvector', t('export.gmSmvector'), 'gm_smvector.csv', has && this.gm!.curves.length > 0, () => gmSmvectorCsv(this.gm!)),
-                      csv('gm-outlines', t('export.gmOutlines'), 'gm_outlines.csv', has && this.gm!.curves.length > 0, () => gmOutlinesCsv(this.gm!)),
-                      csv('gm-surp', t('export.gmSurp'), 'gm_surp.csv', has && this.gm!.surfaces.length > 0, () => gmSurpCsv(this.gm!)),
-                      csv('gm-models', t('export.gmModels'), 'gm_models.csv', has, () => gmModelsCsv([{ id: st.specimen.id, file: this.currentFile() }])),
-                    ]
-                  : []),
-              ];
-            })()
-          : []),
+        ...this.gmExportables(stem, opts),
       ];
     }
     if (this.mode === 'retouch')
@@ -7004,7 +7146,7 @@ export class App implements AppApi {
         ...csv(edge.key, t(edge.label), edge.name, allPcts(st.sampling.edge).length > 0 && this.edgeAngleCurves().length > 0, () => this.edgeAnglesText(opts)),
         ...expected(edge),
       };
-      const sinuosity = csv('edge-sinuosity', t('export.edgeSinuosity'), 'edge_sinuosity.csv', st.curves.some((c) => measuresEdgeAngle(c, st.specimen.type)), () => edgeSinuosityCsv(st, this.edgeSinuosityCurves(), opts));
+      const sinuosity = csv('edge-sinuosity', t('export.edgeSinuosity'), 'edge_sinuosity.csv', st.curves.some((c) => measuresEdgeAngle(c, st.specimen.type)), () => edgeSinuosityCsv(st, this.edgeSinuosityRings(), opts));
       return [
         // a flake's files; a core and a generic specimen have their edges' alone
         ...(this.isFlake()
@@ -7020,6 +7162,7 @@ export class App implements AppApi {
           : [edgeAngles, sinuosity]),
         csv('measurements', t('export.measurements'), 'measurements.csv', !!this.auto, () => measurementsCsv(st, this.auto, opts, this.regions?.totals ?? null, this.currentFile())),
         frames,
+        profile,
         csv('manual', t('export.manualMeasurements'), 'manual_measurements.csv', st.measurements.length > 0, () => manualMeasurementsCsv(st, opts)),
         csv('planes', t('export.planes'), 'planes.csv', st.planes.length > 0, () => planesCsv(st, this.planes, opts)),
         csv('symmetry', t('export.symmetry'), 'symmetry.csv', st.symmetry.length > 0, () => symmetryCsv(st, this.symmetryValues(), opts)),
@@ -7035,6 +7178,41 @@ export class App implements AppApi {
       ];
     }
     return [];
+  }
+
+  /**
+   * The points for geometric morphometrics, in a folder of their own: one item for all the tables, one for the formats of other programs. By a flake's grids only when it has them all;
+   * any other way what it lacks is written as NA.
+   */
+  private gmExportables(stem: string, opts: CsvOptions): Exportable[] {
+    const st = this.store.state, g = this.gm, { type } = st.specimen;
+    if (type !== 'flake' && !gmInUse(st.gm, type)) return [];
+    const available = !!g && (type === 'flake' && g.method !== 'template' ? g.complete : g.rows.some((r) => !r.missing));
+    const item = (key: string, label: string, kinds: GmKinds): Exportable => ({
+      key,
+      label,
+      name: GM_FOLDER,
+      available,
+      chosen: false,
+      text: () => gmFiles(st, this.gm!, this.currentFile(), opts, kinds).map((f) => ({ name: `${GM_FOLDER}${stem}_${f.suffix}`, text: f.text })),
+    });
+    return [
+      { ...item('gm', t('export.gm'), { tables: true, other: false }), chosen: available, ...(available ? { beside: gmCountText(g.rows.length, 1) } : { why: t('gm.incomplete') }) },
+      { ...item('gm-other', t('export.gmOther'), { tables: false, other: true }), under: true },
+    ];
+  }
+
+  /** What a summary's tables of the points will hold, as far as the project files tell (null: none is asked for). */
+  private gmOfFolderExpected(): { points: number; specimens: number } | null {
+    const states = (this.workspace?.meshes ?? []).flatMap((p, i) => this.modelProject(p, i)?.state ?? []);
+    return gmExpected(states, this.folderGm ?? this.store.state.gm);
+  }
+
+  /** profile.csv of the open specimen: worked out for the file alone. */
+  private async profileText(opts: CsvOptions): Promise<string> {
+    const st = this.store.state, { geometry, offset } = this.loaded!;
+    const { profile } = await runSliced(alongFramesSteps(geometry.getAttribute('position').array as Float32Array, geometry.index!.array as Uint32Array, offset, { ...framesAsked(st), size: null }));
+    return profileCsv(st, profile, opts);
   }
 
   /** edge_angles.csv and flake_angles.csv of the open specimen: at the distances added, and a sweep's. */
@@ -7085,22 +7263,39 @@ export class App implements AppApi {
     if (!this.hasMesh()) return;
     const files = this.exportables(false);
     if (!files.length) return;
-    const ws = this.workspace;
+    const ws = this.workspace, st = this.store.state;
     const boxes = files.map((f) =>
       h('input', { type: 'checkbox', id: `export-file-${f.key}`, 'data-key': f.key, checked: f.chosen, disabled: !f.available }) as HTMLInputElement,
     );
     const bom = h('input', { type: 'checkbox', id: 'export-bom', checked: this.display.excelBom }) as HTMLInputElement;
-    const list = h(
-      'div',
-      { class: 'export-files', id: 'export-files' },
-      ...files.map((f, i) => h('label', { class: `ctl-check export-item${f.available ? '' : ' is-empty'}`, for: boxes[i].id }, boxes[i], h('span', {}, f.label), f.rows === undefined ? null : h('span', { class: 'mono export-rows', id: `export-rows-${f.key}` }, t('export.rows', { n: fmtCount(f.rows) })), h('span', { class: 'mono export-name' }, f.name))),
-    );
-    // the whole folder: nothing to pick, only (while a sweep is on) how much it comes to
+    /** A row of a list: its box (none: written anyway), what it is, what is said beside it, its file. */
+    const row = (box: HTMLInputElement | null, label: string, beside: HTMLElement | null, file: string, cls = '') =>
+      h(box ? 'label' : 'div', { class: `ctl-check export-item${cls}`, ...(box ? { for: box.id } : {}) }, box, h('span', {}, label), beside, h('span', { class: 'mono export-name' }, file));
+    const said = (id: string, text: string) => h('span', { class: 'mono export-rows', id: `export-rows-${id}` }, text);
+    const besideOf = (f: Exportable): HTMLElement | null => {
+      if (f.rows !== undefined) return said(f.key, t('export.rows', { n: fmtCount(f.rows) }));
+      if (f.beside) return said(f.key, f.beside);
+      return !f.available && f.why ? h('span', { class: 'export-why' }, f.why) : null;
+    };
+    const list = h('div', { class: 'export-files', id: 'export-files' }, ...files.map((f, i) => row(boxes[i], f.label, besideOf(f), f.name, `${f.available ? '' : ' is-empty'}${f.under ? ' is-under' : ''}`)));
+    // frames no one has checked, where the files go by them
+    const toCheck = { specimen: files.some((f) => f.key === 'frames') && st.specimen.frame?.checked === false ? 1 : 0, folder: this.workspaceInfo()?.framesToCheck.filter(Boolean).length ?? 0 };
+    const note = h('p', { class: 'export-note', id: 'export-frames-to-check' });
+    const say = (n: number) => {
+      note.hidden = !n;
+      note.textContent = t(n === 1 ? 'export.framesToCheck.one' : 'export.framesToCheck', { n: fmtCount(n) });
+    };
+    say(toCheck.specimen);
+    // the whole folder: every table there is; how much a sweep comes to, and whether the points for geometric morphometrics are made (a template's take a while) and in which formats
     const swept = ws ? this.folderAngleRows() : [];
+    const points = ws ? this.gmOfFolderExpected() : null;
+    const folderBox = (key: string, checked: boolean) => h('input', { type: 'checkbox', id: `export-folder-${key}`, checked }) as HTMLInputElement;
+    const gmBox = folderBox('gm', !!points), gmOtherBox = folderBox('gm-other', false);
     const folderList = h(
       'div',
       { class: 'export-files', id: 'export-folder-files', hidden: true },
-      ...swept.map((f) => h('div', { class: 'ctl-check export-item' }, h('span', {}, t(f.label)), h('span', { class: 'mono export-rows', id: `export-rows-folder-${f.key}` }, t('export.rows', { n: fmtCount(f.rows) })), h('span', { class: 'mono export-name' }, f.name))),
+      ...swept.map((f) => row(null, t(f.label), said(`folder-${f.key}`, t('export.rows', { n: fmtCount(f.rows) })), f.name)),
+      ...(points ? [row(gmBox, t('export.gm'), said('folder-gm', gmCountText(points.points, points.specimens)), GM_FOLDER), row(gmOtherBox, t('export.gmOther'), null, GM_FOLDER, ' is-under')] : []),
     );
     let scope: 'specimen' | 'folder' = 'specimen';
     const scopes = ws
@@ -7110,8 +7305,9 @@ export class App implements AppApi {
         ], scope, (v) => {
           scope = v as typeof scope;
           list.hidden = scope === 'folder';
-          folderList.hidden = scope !== 'folder' || !swept.length;
-          // nothing to pick for the whole folder: the button just exports
+          folderList.hidden = scope !== 'folder' || !(swept.length || points);
+          say(toCheck[scope]);
+          // (no files to pick for the whole folder: the button just exports)
           const run = list.closest('.modal')?.querySelector('[data-choice="export"]');
           if (run) run.textContent = t(scope === 'folder' ? 'export.runAll' : 'export.run');
         })
@@ -7123,6 +7319,7 @@ export class App implements AppApi {
       scopes ? h('div', { class: 'export-scope' }, scopes.el) : null,
       list,
       folderList,
+      note,
       h('hr', { class: 'rule' }),
       h('label', { class: 'ctl-check', for: 'export-bom' }, bom, h('span', {}, t('export.bom'))),
     );
@@ -7135,7 +7332,7 @@ export class App implements AppApi {
         if (choice !== 'export') return;
         if (bom.checked !== this.display.excelBom) this.setDisplay((d) => (d.excelBom = bom.checked), 'other');
         if (scope === 'folder') {
-          await this.exportFolder(bom.checked);
+          await this.exportFolder(bom.checked, { tables: gmBox.checked, other: gmOtherBox.checked });
           return;
         }
         const picked = new Set(files.filter((f, i) => f.available && boxes[i].checked).map((f) => f.key));
@@ -7146,7 +7343,11 @@ export class App implements AppApi {
         const items = this.exportables(bom.checked).filter((f) => f.available && picked.has(f.key));
         if (!items.length) return;
         const chosen: Array<{ name: string; text: string }> = [];
-        for (const f of items) chosen.push({ name: f.name, text: await f.text() });
+        for (const f of items) {
+          const made = await f.text();
+          if (typeof made === 'string') chosen.push({ name: f.name, text: made });
+          else chosen.push(...made);
+        }
         if (ws) {
           // into the folder's exports, never over an earlier export
           const sink = await this.exportSink('exports');
@@ -7156,13 +7357,15 @@ export class App implements AppApi {
             ...this.manifestBase('specimen', 'tables', { excelBom: bom.checked, files: items.map((f) => f.key), ...(this.mode === 'compare' ? { agreement: this.agreementParameters() } : {}) }),
             specimens: [{ id: st.specimen.id, file: this.currentFile(), sha256: st.mesh?.sha256 ?? null, project: ws.has(projectPathFor(this.currentFile())) ? projectPathFor(this.currentFile()) : null, annotator: st.specimen.annotator, size_s: this.specimenSizeS(), surface_slab_mm: this.edgeAngleCurves()[0]?.slab_mm ?? null }],
             failures: [],
+            framesToCheck: framesToCheck([{ file: this.currentFile(), state: st }]),
           });
           if (where) this.feedback.toast(t('batch.written', { path: where }), 'info', 5000);
           return;
         }
         if (chosen.length === 1) {
-          const f = chosen[0];
-          await this.save(f.name, f.text, f.name.endsWith('.csv') ? 'text/csv' : 'text/plain');
+          // (a download by itself is in no folder)
+          const f = chosen[0], name = f.name.split('/').pop()!;
+          await this.save(name, f.text, name.endsWith('.csv') ? 'text/csv' : 'text/plain');
           return;
         }
         const enc = new TextEncoder();
@@ -7215,7 +7418,7 @@ export class App implements AppApi {
       const st = structuredClone(p.state);
       const used = new Set(this.observers.map((o) => o.color));
       const color = OBSERVER_COLORS.find((c) => !used.has(c)) ?? OBSERVER_COLORS[this.observers.length % OBSERVER_COLORS.length];
-      this.observers.push({ id: uuid(), label: st.specimen.annotator || p.path, fileName: p.path, state: st, included: true, color, layers: null, faces: null, table: landmarkTable(st) });
+      this.observers.push({ id: uuid(), label: st.specimen.annotator || p.path, fileName: p.path, state: st, included: true, color, layers: null, faces: null });
       added++;
     }
     if (!added) this.feedback.toast(t('compare.noneInFolder'), 'info', 2500);
@@ -7240,7 +7443,7 @@ export class App implements AppApi {
       const used = new Set(this.observers.map((o) => o.color));
       const color = OBSERVER_COLORS.find((c) => !used.has(c)) ?? OBSERVER_COLORS[this.observers.length % OBSERVER_COLORS.length];
       const label = st.specimen.annotator || f.name.replace(/\.json$/i, '').replace(/\.lithicanalyst$/i, '');
-      this.observers.push({ id: uuid(), label, fileName: f.name, state: st, included: true, color, layers: null, faces: null, table: landmarkTable(st) });
+      this.observers.push({ id: uuid(), label, fileName: f.name, state: st, included: true, color, layers: null, faces: null });
     }
     this.observersChanged();
   }
@@ -7338,9 +7541,7 @@ export class App implements AppApi {
             ? st.scars.find((x) => x.label === k && x.vector)?.id
             : itemType === 'curve'
               ? st.curves.find((x) => x.label === k)?.id
-              : itemType === 'landmark'
-                ? landmarksByName(st).get(k)?.id
-                : semilandmarkPoint(st, k);
+              : landmarksByName(st).get(k)?.id;
         if (id) items.set(o.id, id);
       }
       this.agreementFocused = { key, items };
@@ -7371,7 +7572,7 @@ export class App implements AppApi {
       const display = { ...this.display.arrows, labels: this.display.arrows.labels && !o.state };
       o.layers.arrows.sync(st, focus, display, false);
       o.layers.curves.sync(st, focus, display, false);
-      o.layers.landmarks.sync(this.labelledLandmarks(st), (o.state ? o.table : this.landmarks)?.sets ?? [], focus, display.labels, this.display.arrows.showHidden);
+      o.layers.landmarks.sync(this.labelledLandmarks(st), focus, display.labels, this.display.arrows.showHidden);
     }
   }
 
@@ -7500,10 +7701,6 @@ export class App implements AppApi {
 
   // ------------------------------------------------------------ landmarks
 
-  landmarkTable(): LandmarkTable {
-    return this.landmarks;
-  }
-
   /** Landmark tool: a new landmark, named from the carried-over list while it lasts. */
   private placeLandmark(p: Vec3): void {
     const lm = addLandmark(this.store, p, this.nextName() ?? undefined);
@@ -7564,7 +7761,7 @@ export class App implements AppApi {
     this.sidebar.refresh('landmarks');
   }
 
-  private landmarkExport(kind: 'tps' | 'fcsv' | 'csv' | 'sliders', bom: boolean): { text: string; name: string; mime: string } {
+  private landmarkExport(kind: 'tps' | 'fcsv' | 'csv', bom: boolean): { text: string; name: string; mime: string } {
     const st = this.store.state;
     const tb = this.landmarks;
     switch (kind) {
@@ -7572,10 +7769,8 @@ export class App implements AppApi {
         return { text: landmarksTps(st, tb), name: `${this.stem()}_landmarks.tps`, mime: 'text/plain' };
       case 'fcsv':
         return { text: landmarksFcsv(tb), name: `${this.stem()}_landmarks.fcsv`, mime: 'text/plain' };
-      case 'csv':
-        return { text: landmarksCsv(st, tb, { excelBom: bom }), name: `${this.stem()}_landmarks.csv`, mime: 'text/csv' };
       default:
-        return { text: slidersCsv(tb), name: `${this.stem()}_sliders.csv`, mime: 'text/csv' };
+        return { text: landmarksCsv(st, tb, { excelBom: bom }), name: `${this.stem()}_landmarks.csv`, mime: 'text/csv' };
     }
   }
 
@@ -7925,11 +8120,12 @@ export class App implements AppApi {
           index: g.index!.array as Uint32Array,
           offset: loaded.offset,
           closed: base.topology.closed,
-          chainOf: async (c: Curve): Promise<number[] | null> => {
+          onMesh: (ring: EdgeRing) => this.edgeOnMesh(ring),
+          lineOf: async (edge: PartingEdge) => {
             await snap.prepare('off');
             const search = snap.search(3);
             return runSliced(
-              polylineEdgesSteps(c.points, true, (p) => snap.nearestVertex(p), base.edges, (a, b) => {
+              partingLineSteps(edge, (p) => snap.nearestVertex(p), base.edges, (a, b) => {
                 if (!search) return null;
                 search.start(a, null);
                 return search.reach(b) ? search.path(b) : null;
@@ -7999,6 +8195,8 @@ export class App implements AppApi {
       this.wantSymmetryVertices();
     }
     this.meshView?.setOverrideColors(deviation ? this.deviationColors(ref!.id) : null);
+    // (its own line is drawn with it: not the shading's as well)
+    if (this.symLine) this.symLine.group.visible = !ref;
     if (!group || !disc || !loaded || !base || !ref || !c) {
       this.symDiscRef = null;
       if (group?.visible) {
@@ -8012,9 +8210,10 @@ export class App implements AppApi {
     const point: Vec3 = [c.plane.point[0] + o[0], c.plane.point[1] + o[1], c.plane.point[2] + o[2]];
     const normal: Vec3 = [s * c.plane.normal[0], s * c.plane.normal[1], s * c.plane.normal[2]];
     const colour = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#d98e04';
-    // where the plane cuts the model: not along a curve (the curve itself parts the sides, and the rectangle is fitted to it)
-    const curve = ref.source.kind === 'curve' ? this.store.curve(ref.source.curveId) : undefined;
-    const cutKey = curve ? '' : JSON.stringify([c.plane.point, c.plane.normal]);
+    // where the plane cuts the model: not along an edge (which parts the sides itself, and the rectangle is fitted to it)
+    const ring = symmetryRing(ref, this.store.state), on = ring && !ring.closed ? this.edgeOnMesh(ring) : null;
+    const edge = on ?? ring?.curves[0].points;
+    const cutKey = edge ? '' : JSON.stringify([c.plane.point, c.plane.normal]);
     if (cutKey !== this.symCut.key) {
       this.symCut = { key: cutKey, lines: null };
       if (cutKey) {
@@ -8027,8 +8226,8 @@ export class App implements AppApi {
         });
       }
     }
-    if (curve && this.symCurveLines?.points !== curve.points) this.symCurveLines = { points: curve.points, lines: [{ points: curve.points, closed: true }] };
-    const lines = curve ? this.symCurveLines!.lines : this.symCut.lines;
+    if (edge && this.symEdgeLine?.edge !== edge) this.symEdgeLine = { edge, lines: [{ points: on && typeof on !== 'string' ? ringStretches(ring!, on).flatMap(({ points, gap }) => [...points, ...gap]) : ring!.curves[0].points, closed: true }] };
+    const lines = edge ? this.symEdgeLine!.lines : this.symCut.lines;
     disc.setShape({ point, normal, lines, box: { min: loaded.info.bboxMin, max: loaded.info.bboxMax }, frameX: this.specimenFrameX() }, o);
     disc.setColor(colour);
     // (the plane pointed at: as a selected one, at once)
@@ -8076,11 +8275,23 @@ export class App implements AppApi {
     return sequentialColors(d, limit && limit > 0 ? limit : 1);
   }
 
+  /** Over the shading by mirror deviation, the line the reference's sides part along when it goes by open curves: nothing else shows how these are joined. `id`: the reference (null: no such shading). */
+  private syncPartingLine(id: string | null): void {
+    const layer = this.symLine, loaded = this.loaded;
+    const filled = id ? this.symmetry.filled(id) : null;
+    const parts = (filled && this.symmetry.computed(id!)?.sides?.parts) || null;
+    if (!layer || parts === this.symLineOf) return;
+    this.symLineOf = parts;
+    if (parts && loaded) this.showHint(layer, partingLineHint(parts, loaded.offset, filled), loaded);
+    else layer.clear();
+  }
+
   /** Shading by mirror deviation: the chosen reference's d(v) on the sequential ramp, and its legend at the bottom left (its progress until then). */
   private updateSymmetryShading(): void {
     const mv = this.meshView, legend = this.symLegend;
     const on = this.display.shading === 'symmetry';
     const id = on ? this.symmetryShadingRef() : null;
+    this.syncPartingLine(id);
     this.wantSymmetryVertices();
     const d = id ? this.symmetry.vertexDeviation(id) : null;
     const limit = d ? this.symmetryLimit() : null;
@@ -8402,7 +8613,6 @@ export class App implements AppApi {
     else if (this.store.relation(sel)) deleteRelation(this.store, sel);
     else if (this.store.sequence(sel)) deleteSequence(this.store, sel);
     else if (this.store.landmark(sel)) deleteLandmark(this.store, sel);
-    else if (this.store.semilandmarkSet(sel)) deleteSemilandmarkSet(this.store, sel);
     else if (this.store.curve(sel)) deleteCurve(this.store, sel);
     else if (this.store.scar(sel)) deleteScar(this.store, sel);
   }
@@ -8571,6 +8781,7 @@ export class App implements AppApi {
     this.upperLayer?.clear();
     this.borderLayer?.clear();
     this.partition = null;
+    this.curveEdges = new Map();
     this.surfaceOutlines = [];
     this.fillBase = null;
     this.fill = null;
@@ -8594,6 +8805,7 @@ export class App implements AppApi {
     this.borders = [];
     this.bordersToken++;
     this.symmetry.reset();
+    this.syncPartingLine(null);
     this.symLimit = null;
     this.symShadeKey = '';
     this.symCut = { key: '', lines: null };
@@ -8604,7 +8816,7 @@ export class App implements AppApi {
     this.flakeToken++;
     this.edgeResults.clear();
     this.edgeToken++;
-    this.sinuosityResults.clear();
+    this.edgesOnMesh.clear();
     this.sinuosityToken++;
     this.edgeAt = null;
     this.samplingTyped = { edge: null, bulb: null };
@@ -9112,7 +9324,8 @@ export class App implements AppApi {
           return;
         case 'Enter':
         case 'NumpadEnter':
-          if (tool?.commit?.()) e.preventDefault();
+          // what is being drawn first; else, with the focus on no control, the specimen frame is right
+          if (tool?.commit?.() || (!controlOf(document.activeElement) && this.frameByEnter())) e.preventDefault();
           return;
         case 'Escape':
           // first what is fixed of a measure's drawing
@@ -9349,6 +9562,7 @@ export class App implements AppApi {
         ['S', 'help.k.snap'],
         ['Shift', 'help.k.shift', true],
         ['Enter', 'help.k.finish'],
+        ...(this.hasMesh() && this.byFrameGrid() ? ([['Enter', 'help.k.confirmFrame']] as Row[]) : []),
         ['Backspace', 'help.k.back'],
         ['] / [', 'help.k.next'],
         ['Enter / Esc', 'help.k.align'],
@@ -9365,6 +9579,7 @@ export class App implements AppApi {
         : []),
       ...group(t('appMode.present'), [
         ['X', 'help.k.section'],
+        ['Enter', 'help.k.confirmFrame'],
         ['help.m.handleDrag', 'help.m.moveSection'],
         ['Shift', 'help.k.unaligned', true],
       ]),
@@ -9477,7 +9692,7 @@ export class App implements AppApi {
       /** A curve's edge angles (null: not measured, or no unit stated). */
       edgeAngles: (curveId: string) => this.edgeAngleResult(curveId),
       edgeSinuosity: (curveId: string) => this.edgeSinuosity(curveId),
-      exportEdgeSinuosityCsvText: () => edgeSinuosityCsv(this.store.state, this.edgeSinuosityCurves(), { excelBom: false }),
+      exportEdgeSinuosityCsvText: () => edgeSinuosityCsv(this.store.state, this.edgeSinuosityRings(), { excelBom: false }),
       /** What the edge-angle colours show (null: none), and the two ends of their scale. */
       edgeColors: () => (this.edgeColorKey ? { key: this.edgeColorKey, min: this.edgeLegend?.querySelector('#edge-legend-min')?.textContent ?? null, max: this.edgeLegend?.querySelector('#edge-legend-max')?.textContent ?? null } : null),
       exportEdgeAnglesCsvText: () => this.edgeAnglesText({ excelBom: false }),
@@ -9501,7 +9716,7 @@ export class App implements AppApi {
         const g = this.gm;
         if (!g) return '';
         const st = this.store.state;
-        return kind === 'tps' ? landmarksTps(st, g) : kind === 'csv' ? gmLandmarksCsv(st, g, { excelBom: false }) : kind === 'curves' ? gmCurvesCsv(g) : kind === 'pairs' ? gmLandPairsCsv(g) : gmSurfacesCsv(g);
+        return kind === 'tps' ? landmarksTps(st, g) : kind === 'csv' ? gmLandmarksCsv(st, g, { excelBom: false }) : kind === 'curves' ? gmCurvesCsv(g) : kind === 'pairs' ? gmLandPairsCsv(g, st.gm) : gmSurfacesCsv(g);
       },
       gmTemplate: () => this.store.state.gm.template,
       gmTemplateInfo: () => this.gmTemplateInfo(),
@@ -9511,12 +9726,13 @@ export class App implements AppApi {
       exportRetouchAnglesCsvText: () => retouchAnglesCsv(this.store.state, this.retouchAngleCurves(), { excelBom: false }),
       /** Each working edge's row, why what is empty is empty, and how it is drawn. */
       workingEdges: () => ({ rows: this.workingEdgeDetails().map((d) => ({ ...d.row, reasons: d.reasons, focus: d.focus })), drawn: this.workingEdgeLayer?.counts() ?? null, picked: this.planEdgeId, pending: this.tools?.activeTool instanceof WorkingEdgeTool ? this.tools.activeTool.pending() : null }),
-      exportFramesCsvText: () => framesCsv(this.store.state, { excelBom: false }),
+      exportFramesCsvText: () => framesCsv(this.store.state, this.frameSize(), { excelBom: false }),
+      frameSize: () => this.frameSize(),
+      exportProfileCsvText: () => this.profileText({ excelBom: false }),
       exportWorkingEdgesCsvText: () => workingEdgesCsv(this.store.state, this.workingEdgeDetails().map((d) => d.row), { excelBom: false }),
-      /** What the 3D view draws now: arrows, curves, fixed landmarks, working edges and painted regions by id; semilandmarks counted. */
+      /** What the 3D view draws now: arrows, curves, landmarks, working edges and painted regions by id. */
       drawn: () => {
-        const lm = this.landmarkLayer?.drawn() ?? { fixed: [], semi: 0 };
-        return { arrows: this.arrows?.drawnIds() ?? [], curves: this.curves?.drawnIds() ?? [], landmarks: lm.fixed, semilandmarks: lm.semi, regions: [...this.paintedRegions], workingEdges: this.workingEdgeLayer?.drawnIds() ?? [], edgeColored: this.edgeColorCurve };
+        return { arrows: this.arrows?.drawnIds() ?? [], curves: this.curves?.drawnIds() ?? [], landmarks: this.landmarkLayer?.drawn() ?? [], regions: [...this.paintedRegions], workingEdges: this.workingEdgeLayer?.drawnIds() ?? [], edgeColored: this.edgeColorCurve };
       },
       /** The open curves' ends as the last partition found them (joined, distance, the curve they go to), and the rings drawn for them. */
       curveEnds: () => ({ states: Object.fromEntries(this.curveEndsOf), reach: this.measureBase ? JOIN_REACH_EDGES * this.measureBase.meanEdge : null, drawn: this.curves?.drawnEnds() ?? [] }),
@@ -9551,7 +9767,7 @@ export class App implements AppApi {
       configPanelShown: () => !!this.configEl && !this.configEl.hidden,
       exportConfigurationCsvText: () => configurationCsv(this.store.state, this.configResult, { excelBom: false }),
       exportFlakingSurfacesCsvText: () => flakingSurfacesCsv(this.store.state, this.configResult, { excelBom: false }),
-      exportCurvesCsvText: () => curveCsv(this.store.state, { excelBom: false }, this.edgeSinuosityCurves()),
+      exportCurvesCsvText: () => curveCsv(this.store.state, { excelBom: false }, this.edgeSinuosityRings()),
       autoMeasurements: () => this.auto,
       /** Tests: when the flake's card warns of a sparse mesh round P (mm; null: as set). */
       setMeshWarnMm: (mm: number | null) => {
@@ -9559,6 +9775,10 @@ export class App implements AppApi {
         this.sidebar.refresh('flake');
       },
       planes: () => this.planes,
+      /** Tests: planes take this much longer (ms) to be fitted to their regions, and as much again to have their lines on the model. */
+      slowPlanes: (ms: number) => {
+        this.planesDelay = ms;
+      },
       planeSectionCount: (id: string) => this.cuts.get(id)?.lines?.length ?? null,
       sectionFigure: async (id: string, format: 'png' | 'svg') => {
         const sec = this.store.section(id);
@@ -9604,7 +9824,7 @@ export class App implements AppApi {
       symmetry: () => ({ busy: this.symmetry.busy, values: this.symmetryValues(), partial: this.symmetry.values(this.store.state, this.loaded?.offset ?? null, true), worker: this.symmetry.inWorker }),
       /** Tests: hold back what the symmetry references ask for (they show as being computed), or let it go. */
       symmetryHold: (on: boolean) => this.symmetry.hold(on),
-      symmetryShading: () => ({ shading: this.display.shading, reference: this.symmetryShadingRef(), limit: this.symmetryLimit(), legend: this.symLegend && !this.symLegend.hidden ? this.symLegend.textContent : null, colored: !!this.symShadeKey }),
+      symmetryShading: () => ({ shading: this.display.shading, reference: this.symmetryShadingRef(), limit: this.symmetryLimit(), legend: this.symLegend && !this.symLegend.hidden ? this.symLegend.textContent : null, colored: !!this.symShadeKey, line: this.symLine?.group.visible ? this.symLine.looks() : [] }),
       /** A vertex's mirror deviation by a reference (its index in the mesh), once computed for the shading. */
       symmetryDeviation: (id: string, vertex: number) => this.symmetry.vertexDeviation(id)?.[vertex] ?? null,
       /** The drawing of how a measure was taken: which row, what is fixed, its parts and what is on the view. */
@@ -9636,7 +9856,7 @@ export class App implements AppApi {
       /** Specimen IDs of the folder's models, by path. */
       specimenIds: () => Object.fromEntries(this.wsIds),
       batch: () => this.batchInfo(),
-      exportLandmarksText: (kind: 'tps' | 'fcsv' | 'csv' | 'sliders') => this.landmarkExport(kind, false).text,
+      exportLandmarksText: (kind: 'tps' | 'fcsv' | 'csv') => this.landmarkExport(kind, false).text,
       exportSeriesCsvText: () => seriesCsv(this.store.state, { excelBom: false }),
       relationChecks: () => this.relationChecks(),
       harris: () => this.harrisLayoutNow(),
@@ -9713,9 +9933,3 @@ export class App implements AppApi {
   }
 }
 
-/** A semilandmark row key (`<set label>_<number>`) as the landmark layer's point id (`<set id>#<index>`). */
-function semilandmarkPoint(st: Readonly<ProjectState>, key: string): string | undefined {
-  const m = /^(.*)_(\d+)$/.exec(key);
-  const set = m ? st.semilandmarks.find((x) => x.label === m[1]) : undefined;
-  return set && m ? `${set.id}#${Number(m[2]) - 1}` : undefined;
-}

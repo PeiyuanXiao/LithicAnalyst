@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { landmarkTable } from '../src/compute/landmarks';
-import { addCurve, addLandmark, addRegion, addScarVector, addSemilandmarkSet, addWorkingEdge, setLandmarkNote, setRegionNote, setScarAttribute, setWorkingEdgeNote, updateSpecimen } from '../src/core/actions';
+import { addCurve, addLandmark, addRegion, addScarVector, addWorkingEdge, setLandmarkNote, setRegionNote, setScarAttribute, setWorkingEdgeNote, updateSpecimen } from '../src/core/actions';
 import { parseProjectFile, serializeProject } from '../src/core/schema';
 import { emptyProject, ProjectStore } from '../src/core/store';
 import type { Vec3 } from '../src/core/types';
@@ -74,12 +74,11 @@ describe('notes on regions, landmarks and working edges', () => {
     expect([old.regions[0].note, old.landmarks[0].note, old.workingEdges[0].note]).toEqual(['', '', '']);
   });
 
-  it('the exports: the last column of regions.csv, landmarks.csv (the fixed landmarks only) and working_edges.csv', () => {
+  it('the exports: the last column of regions.csv, landmarks.csv and working_edges.csv', () => {
     const { store, c, r, l, e } = scene();
     setRegionNote(store, r.id, 'cortex, rolled');
     setLandmarkNote(store, l.id, 'apex');
     setWorkingEdgeNote(store, e.id, 'notch');
-    addSemilandmarkSet(store, c.id, 3);
     const st = store.state;
     const regions = regionsCsv(st, [{ id: r.id, label: r.label, type: 'cortex', scarId: null, area: 4, centroid: [1, 2, 0.5], conflict: false, parent: null, retouchLayer: null }], plain).trim().split('\n');
     expect(regions[0].endsWith(',retouch_layer,note')).toBe(true);
@@ -87,7 +86,7 @@ describe('notes on regions, landmarks and working edges', () => {
     const lm = landmarksCsv(st, landmarkTable(st), plain).trim().split('\n');
     expect(lm[0]).toBe('specimen_id,index,name,kind,set_id,x,y,z,note');
     expect(lm[1]).toBe('A1,1,LM1,fixed,,2,0,0,apex');
-    expect(lm.slice(2).every((x) => x.includes(',curve,') && x.endsWith(','))).toBe(true);
+    expect(lm).toHaveLength(2);
     const row = { id: e.id, label: e.label, name: '', curveId: c.id, start_position: 0, end_position: 10, length: 10, retouched_length: null, retouch_perimeter: null, retouch_perimeter_dorsal: null, retouch_perimeter_ventral: null, removed_volume: null, erp: null, erp_filled_share: null, giur: null, giur_stations: null, edge_curvature: null, edge_curvature_chord: null, edge_curvature_depth: null };
     const edges = workingEdgesCsv(st, [row], plain).trim().split('\n');
     expect(edges[0].endsWith(',note')).toBe(true);

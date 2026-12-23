@@ -107,8 +107,12 @@ export interface LithicApi {
   };
   exportWorkingEdgesCsvText(): string;
   exportFramesCsvText(): string;
-  /** What the 3D view draws now: by id, the semilandmarks counted, and the curve coloured by its edge angles. */
-  drawn(): { arrows: string[]; curves: string[]; landmarks: string[]; semilandmarks: number; regions: string[]; workingEdges: string[]; edgeColored: string | null };
+  /** Length, width and thickness along the specimen frame; null without one. */
+  frameSize(): import('../src/compute/profile').FrameSize | null;
+  /** (computed for it: nothing keeps it) */
+  exportProfileCsvText(): Promise<string>;
+  /** What the 3D view draws now, by id, and the curve coloured by its edge angles. */
+  drawn(): { arrows: string[]; curves: string[]; landmarks: string[]; regions: string[]; workingEdges: string[]; edgeColored: string | null };
   /** The ids hidden for the session. */
   hidden(): string[];
   setHidden(id: string, hidden: boolean): void;
@@ -155,7 +159,7 @@ export interface LithicApi {
   /** Hold back what the symmetry references ask for (they show as being computed), or let it go. */
   symmetryHold(on: boolean): void;
   /** Shading by mirror deviation: the shading, the reference and the upper end of its colours, its legend's text, and whether it is coloured. */
-  symmetryShading(): { shading: string; reference: string | null; limit: { value: number; min: number; max: number; step: number; unit: string } | null; legend: string | null; colored: boolean };
+  symmetryShading(): { shading: string; reference: string | null; limit: { value: number; min: number; max: number; step: number; unit: string } | null; legend: string | null; colored: boolean; line: Array<{ kind: string; part: string; role: string; opacity: number; label: boolean }> };
   /** A vertex's mirror deviation by a reference. */
   symmetryDeviation(id: string, vertex: number): number | null;
   exportSymmetryCsvText(): string;
@@ -185,6 +189,8 @@ export interface LithicApi {
   autoMeasurements(): import('../src/core/derived').AutoMeasurements | null;
   /** When the flake's card warns of a sparse mesh round P (mm; null: as set). */
   setMeshWarnMm(mm: number | null): void;
+  /** Planes take this much longer (ms) to be fitted to their regions, and as much again to have their lines on the model. */
+  slowPlanes(ms: number): void;
   exportMeasurementsCsvText(): string;
   exportManualMeasurementsCsvText(): string;
   exportRelationsCsvText(): string;
@@ -205,9 +211,9 @@ export interface LithicApi {
   module(): 'core' | 'flake' | 'generic' | null;
   openFolderHandle(handle: never): Promise<void>;
   specimenIds(): Record<string, string>;
-  workspace(): { name: string; writable: boolean; meshes: string[]; index: number; started: boolean[]; toAlign: boolean[]; types: Array<'core' | 'flake' | 'generic' | null>; completion: Array<{ done: number; total: number } | null>; gm: Array<{ done: boolean; flagged: number } | null>; template: string | null; undownloaded: number } | null;
+  workspace(): { name: string; writable: boolean; meshes: string[]; index: number; started: boolean[]; toAlign: boolean[]; types: Array<'core' | 'flake' | 'generic' | null>; completion: Array<{ done: number; total: number } | null>; gm: Array<{ done: boolean; flagged: number; uncertain: string[] } | null>; template: string | null; framesToCheck: boolean[]; undownloaded: number } | null;
   landmarkTable(): import('../src/compute/landmarks').LandmarkTable;
-  exportLandmarksText(kind: 'tps' | 'fcsv' | 'csv' | 'sliders'): string;
+  exportLandmarksText(kind: 'tps' | 'fcsv' | 'csv'): string;
   mode(): string;
   setMode(m: 'annotate' | 'measure' | 'retouch' | 'present' | 'compare'): void;
   agreement(): { rows: import('../src/compute/agreement').AgreementRow[]; summary: import('../src/compute/agreement').SummaryRow[] } | null;
@@ -441,6 +447,11 @@ export async function addDistances(page: Page, kind: SamplingKind, pcts: readonl
 }
 
 /** Open a sidebar section (sections fold when another tool is chosen). */
+/** Unfold what a card keeps folded away (its `<details>` by id). */
+export async function unfold(page: Page, id: string): Promise<void> {
+  if (!(await page.locator(`#${id}`).evaluate((d) => (d as HTMLDetailsElement).open))) await page.locator(`#${id} > summary`).click();
+}
+
 export async function openSection(page: Page, id: string): Promise<void> {
   await page.locator(`#sec-${id}`).evaluate((d) => ((d as HTMLDetailsElement).open = true));
 }
@@ -472,17 +483,30 @@ export async function displayPanel(page: Page): Promise<void> {
   if (!(await page.locator('#display-panel').isVisible())) await page.locator('#btn-display').click();
 }
 
-/** Export one file through the export dialog (`key`: the dialog's file key, e.g. "curves"). */
-export async function exportFile(page: Page, key: string): Promise<{ name: string; text: string }> {
+/** Open the export dialog and tick these of its items alone (`keys`: the dialog's file keys, e.g. "curves"). */
+async function tickForExport(page: Page, keys: readonly string[]): Promise<void> {
   await page.locator('#btn-export').click();
   const boxes = page.locator('.export-list input[data-key]');
   for (let i = 0; i < (await boxes.count()); i++) {
     const box = boxes.nth(i);
     if (await box.isDisabled()) continue;
-    if ((await box.getAttribute('data-key')) === key) await box.check();
+    if (keys.includes((await box.getAttribute('data-key'))!)) await box.check();
     else await box.uncheck();
   }
+}
+
+/** Export one file through the export dialog. */
+export async function exportFile(page: Page, key: string): Promise<{ name: string; text: string }> {
+  await tickForExport(page, [key]);
   return download(page, () => page.locator('.modal [data-choice="export"]').click());
+}
+
+/** Export what comes as several files, in one ZIP: their texts by their paths in it. */
+export async function exportZip(page: Page, ...keys: string[]): Promise<Record<string, string>> {
+  await tickForExport(page, keys);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('.modal [data-choice="export"]').click()]);
+  expect(dl.suggestedFilename()).toMatch(/_export\.zip$/);
+  return unzip(await readFile(await dl.path()));
 }
 
 /** Add a plane in the measure mode by the menu: `what`, the end of the item's id (`plane-add-…`), or a type of regions, one plane for each of them. */
@@ -667,6 +691,18 @@ export const folderText = (page: Page, path: string): Promise<string | null> =>
 
 /** The last file of this name among the exports in the mock folder; null: none yet. */
 export const exported = async (page: Page, name: string): Promise<string | null> => (await folderPaths(page)).filter((p) => p.startsWith('LithicAnalyst/exports/') && p.endsWith(`/${name}`)).at(-1) ?? null;
+
+/** Export these items of the open specimen into the mock folder: the texts it wrote, by their paths in the export. */
+export async function exportHere(page: Page, ...keys: string[]): Promise<Record<string, string>> {
+  const before = await exported(page, 'manifest.json');
+  await tickForExport(page, keys);
+  await page.locator('.modal [data-choice="export"]').click();
+  // (the manifest is written last)
+  await expect.poll(async () => (await exported(page, 'manifest.json')) !== before).toBe(true);
+  const dir = (await exported(page, 'manifest.json'))!.replace(/manifest\.json$/, '');
+  const paths = (await folderPaths(page)).filter((p) => p.startsWith(dir));
+  return Object.fromEntries(await Promise.all(paths.map(async (p) => [p.slice(dir.length), (await folderText(page, p))!])));
+}
 
 /** Export the whole mock folder; what reads one of its files, by name. */
 export async function exportFolder(page: Page): Promise<(name: string) => Promise<string>> {

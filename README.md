@@ -83,7 +83,7 @@ Requires Node.js ≥ 20.
 | Draw curve | P | Polyline on the surface that follows ridges and valleys: scar outlines, edges, platform outlines, back ridges |
 | Region | R | Surfaces bounded by curves: scar, cortex, joint, damage, retouch; a flake’s platform, ventral and dorsal faces and back; the pieces the curves leave can be filled all at once, scars by their arrows; each can be exported as a PLY mesh |
 | Relation, Sequence | B, Q | Which scar cuts which, and removal sequences, with a live Harris matrix |
-| Landmark | K | Named fixed landmarks; curve semilandmarks along curves |
+| Landmark | K | Named landmarks |
 | Technological axis | T | A flake’s axis from the point of percussion, which sets its coordinate system |
 | Working edge | W | Stretches of an edge (E1, E2 …) measured on their own |
 
@@ -92,13 +92,14 @@ Requires Node.js ≥ 20.
 | Measure | Description |
 |:-----------------------------------|:-----------------------------------|
 | Dimensions | Length, width and thickness along a flake’s technological axis; morphological length, width and thickness whatever the orientation (largest dimension, then the widths across it), also for cores and generic specimens |
+| Dimensions along the specimen frame | Length, width and thickness as the specimen is oriented, for cores and generic specimens; the width and thickness at every 1 % of the length as a table for R, for measures such as Roe’s (1968) of handaxes |
 | Surface area, volume | Of the whole model (volume on closed meshes only) |
 | Platform and bulb | Width and depth (straight and along the surface), area; exterior platform angle (EPA; Grosman et al., 2022), interior platform angle (IPA) and platform surface interior angle (PSIA; McPherron et al., 2020); bulb angle (Li et al., 2022); bulb surface angle (BSA) and vertical interval (VI) of the bulb (Nagai, 2026). The EPA is taken at the distances of the edge angles, the bulb angle at its own, set by the user as a percentage of specimen size (the cube root of its volume), also as a continuous series |
 | Edge angles | Of a flake’s edge, a core’s edge or any curve the user ticks, on flakes, cores and generic specimens, every 1 mm along it, at distances from it the user sets as a percentage of specimen size (the cube root of its volume), also as a continuous series; by three methods: three points, two lines (Schunk et al., 2023) and surface average (Valletta et al., 2020, Artifact3-D) |
-| Edge waviness and roughness | Of a closed edge, such as a handaxe’s: how far its wide bends lie from a smooth outline (waviness) and its fine ones from the wide (roughness), the mean over the sharp part of the edge in % of its greatest length across; after [Muller et al. (2025)](https://doi.org/10.1007/s10816-025-09705-9) and the code they published ([Zenodo 14534846](https://doi.org/10.5281/zenodo.14534846), CC BY 4.0) |
+| Edge waviness and roughness | Of an edge, such as a handaxe’s, closed or drawn only where it is sharp: how far its wide bends lie from a smooth outline (waviness) and its fine ones from the wide (roughness), the mean over the sharp part of the edge in % of its greatest length across; after [Muller et al. (2025)](https://doi.org/10.1007/s10816-025-09705-9) and the code they published ([Zenodo 14534846](https://doi.org/10.5281/zenodo.14534846), CC BY 4.0) |
 | Fitted planes | Least-squares planes of a core’s edge or other curves, of the whole model, of chosen regions together, or of every region of a type by itself (such as each scar); `planes.csv` has each plane’s angle with a reference plane, such as that of a discoid core’s edge |
 | Volumetric configuration | Cores: faciality, flaking surfaces and their relations, platforms and polarity, on a box or bicone model, drawing on the Logical Analytical System |
-| Symmetry | About a plane the user chooses (a fitted plane, a closed curve or a frame’s mid-plane): volume, area and shape symmetry (shape as mirror overlap, the flip test in 3D; Hardaker & Dunn, 2005), the two sides’ volumes and areas and, as a supplement, mirror deviation |
+| Symmetry | About a plane the user chooses (a fitted plane, an edge, closed or with its cortex and blunt parts left open, or a frame’s mid-plane): volume, area and shape symmetry (shape as mirror overlap, the flip test in 3D; Hardaker & Dunn, 2005), the two sides’ volumes and areas and, as a supplement, mirror deviation |
 | Manual | Distances (straight and along the surface), angles; sections in any plane, or at a set position across, along or parallel to the front of the specimen |
 
 #### Retouch (flakes)
@@ -116,9 +117,9 @@ Requires Node.js ≥ 20.
 
 | Feature | Description |
 |:-----------------------------------|:-----------------------------------|
-| Semilandmarks | Along curves; on surfaces, a grid in a flake’s technological frame, or points laid on a template and carried to every specimen by thin-plate spline |
-| Landmark exports | TPS, 3D Slicer `.fcsv` and CSV, with sliding definitions for geomorph and Morpho, and left–right pairs of a flake’s grid semilandmarks for Procrustes asymmetry (Klingenberg et al., 2002) |
-| Orientation | A specimen frame from the view, a plane, an arrow, the model file’s axes or the surface normals (Normal Positioning; Grosman et al., 2022); the model’s coordinates are never changed; exported as `frames.csv` |
+| Geometric morphometrics | The same points on every specimen: landmarks, semilandmarks along curves, and on surfaces a grid in a flake’s technological frame or points laid on one specimen as the template and carried to the others by thin-plate spline; for cores and generic specimens such as handaxes also a grid over both faces and round the outline, from the specimen frame alone |
+| Landmark exports | TPS, 3D Slicer `.fcsv` and CSV, with sliding definitions for geomorph and Morpho, and left–right pairs of a grid’s points for Procrustes asymmetry (Klingenberg et al., 2002) |
+| Orientation | A specimen frame from the view, a plane, an arrow, the model file’s axes or the surface normals (Normal Positioning; Grosman et al., 2022), the last with what its front and top rest on and a mark until it is confirmed; the model’s coordinates are never changed; exported as `frames.csv` |
 | Figures | Six orthographic views with a scale bar, as PNG or SVG, in the specimen frame; for one specimen or a folder |
 | Compare | Agreement between observers on what they annotated: matched arrows, curves, landmarks and technological axes, region overlap, Cohen’s and Fleiss’ κ, ICC of manual measurements |
 | Folders | Every model of a folder, its project files kept alongside, a default frame for new cores and generic specimens, and summary exports |

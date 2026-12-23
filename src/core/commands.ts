@@ -660,7 +660,7 @@ export class SetSequencesCommand implements Command {
   }
 }
 
-/** Replace the landmarks and semilandmark sets (with their counters); typing a name merges. */
+/** Replace the landmarks (with their counter); typing a name merges. */
 export class SetLandmarksCommand implements Command {
   readonly createdAt = Date.now();
   constructor(

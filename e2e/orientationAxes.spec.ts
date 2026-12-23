@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { frameAxes } from '../src/core/frame';
 import { BOX, boxPly } from './fixtures/meshes';
-import { displayPanel, expect, loadMesh, nextFrames, openApp, openSection, state, test } from './helpers';
+import { displayPanel, expect, loadMesh, nextFrames, openApp, openSection, state, test, unfold } from './helpers';
 
 type V = [number, number, number];
 const frame = async (page: Page) => (await state(page)).specimen.frame;
@@ -66,6 +66,7 @@ test('shows the axes in the lower left: the model file’s before a frame is set
 test('sets the frame from the model file’s axes and from the surface normals; turns about X and Y and flips; undo restores; measurements stay', async ({ page }) => {
   await present(page);
   const before = await auto(page);
+  await unfold(page, 'frame-turning');
   await expect(page.locator('#frame-tilt-forward')).toBeDisabled();
   await expect(page.locator('#frame-flip')).toBeDisabled();
 
@@ -94,8 +95,8 @@ test('sets the frame from the model file’s axes and from the surface normals; 
   // swivel right 90°: the right side goes back
   await page.locator('#frame-swivel-right').click();
   expect(await axes(page)).toMatchObject({ x: [1, 0, 0], y: [0, 0, -1], z: [0, 1, 0] });
-  // flip: up stays up, the other face comes forward
-  await page.locator('#frame-flip').click();
+  // flip (by the face that is not the front now): up stays up, the other face comes forward
+  await page.locator('[id^="frame-front-"][aria-checked="false"]').click();
   expect(await axes(page)).toMatchObject({ x: [-1, 0, 0], y: [0, 0, -1], z: [0, -1, 0], origin: BOX.center });
   expect((await frame(page))!.source).toBe('normals; turned');
   expect(await auto(page)).toEqual(before);

@@ -1,25 +1,29 @@
-import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { gmAnchorRows, gmListTotal, gmMissingInputs, gmPoints, gmTotal, type GmResult } from '../src/compute/gm';
+import { gmAnchorRows, gmMissingInputs, gmTotal, type GmResult } from '../src/compute/gm';
 import { anchorsHashOf, FLAKE_TEMPLATE_PATCHES, gmCacheKey, gmConfigSummary, gmInUse, gmManifest, gmStanding, GM_TEMPLATE_PARAMETERS, layPatch, regionsHashOf, sameGmConfig, usesTemplate } from '../src/compute/gmTemplate';
 import { buildEdges } from '../src/compute/meshGeometry';
 import { gmOfProjectSteps, projectLayersSteps, regionSourceOf } from '../src/compute/projectRegions';
 import { runSync } from '../src/compute/steps';
 import { triangleBvhSteps } from '../src/compute/triangleBvh';
-import { addCurve, addLandmark, addRegion, addSemilandmarkSet, deleteRegion, placePlatformEnd, setCurveAttribute, setGmConfig, setSpecimenType, setTechnologicalAxis } from '../src/core/actions';
+import { addCurve, addLandmark, addRegion, deleteRegion, placePlatformEnd, setCurveAttribute, setGmConfig, setSpecimenType, setTechnologicalAxis } from '../src/core/actions';
 import { annotationStatus } from '../src/core/annotationStatus';
 import { frameMatrix } from '../src/core/frame';
 import { parseGmConfig, parseProjectFile, serializeProject } from '../src/core/schema';
 import { emptyProject, ProjectStore } from '../src/core/store';
-import { defaultGmConfig, GM_CONFIG_VERSION, type GmConfig, type MeshInfo, type ProjectState, type Vec3 } from '../src/core/types';
-import { gmOutputs, type BatchSpecimen } from '../src/io/batch';
-import { gmCurvesCsv, gmLandmarksCsv, gmModelsCsv, gmOutlines, gmOutlinesCsv, gmSmvectorCsv, gmSurfacesCsv, gmSurpCsv, landmarksCsv, landmarksFcsv, landmarksTps } from '../src/io/landmarks';
+import { defaultGmConfig, GM_CONFIG_VERSION, type GmConfig, type GmCurveListItem, type GmLandmarkItem, type GmPatchItem, type MeshInfo, type ProjectState, type Vec3 } from '../src/core/types';
+import { gmExpected, gmOutputs, type BatchSpecimen } from '../src/io/batch';
+import { gmFiles, gmLandmarksCsv, gmModelsCsv, gmOutlines, gmOutlinesCsv, gmSmvectorCsv, gmSurfacesCsv, gmSurpCsv, landmarksFcsv, landmarksTps } from '../src/io/landmarks';
 import { GM_CONFIG_FILE, SAMPLING_FILE, workspaceFromFiles } from '../src/io/workspace';
 import { flakeT1, mapped, rigid, T1, type Mesh } from './meshes';
 
 const shape = (points: Vec3[], closed: boolean) => ({ anchors: points, points, anchorIndex: points.map((_, i) => i), closed });
 const gap = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const meshInfo = (sha256: string): MeshInfo => ({ fileName: `${sha256}.ply`, format: 'ply', fileSize: 1, sha256, vertexCount: 1, triangleCount: 1, bboxMin: [0, 0, 0], bboxMax: [1, 1, 1] });
+/** Items of the lists, ticked. */
+const lm = (name: string): GmLandmarkItem => ({ on: true, name });
+const patch = (regionType: string, count: number): GmPatchItem => ({ on: true, regionType, count });
+const loop = (curveType: string, count: number, start: string, via: string, leftRegion = ''): GmCurveListItem => ({ on: true, curveType, count, closed: true, start, via, leftRegion });
+const open = (curveType: string, count: number, start: string, end: string): GmCurveListItem => ({ on: true, curveType, count, start, end });
 const storeOn = (sha256: string): ProjectStore => new ProjectStore({ ...emptyProject(), mesh: meshInfo(sha256) });
 
 /** What a specimen's points need of its mesh. */
@@ -67,9 +71,9 @@ function domeProject(m: ReturnType<typeof dome>, f: (p: Vec3) => Vec3, sha: stri
   addRegion(s, onTop(1, 1, f), 'cap', null);
   addRegion(s, f([1, 1, -0.5 * 8 * (1 - 2 / 900)]), 'base', null);
   setGmConfig(s, {
-    landmarks: names.map(([name]) => ({ name })),
-    curves: [{ curveType: 'rim', count: 25, closed: true, start: 'east', via: 'north' }],
-    patches: [{ regionType: 'cap', count: 60 }, { regionType: 'base', count: 40 }],
+    landmarks: names.map(([name]) => lm(name)),
+    curves: [loop('rim', 25, 'east', 'north')],
+    patches: [patch('cap', 60), patch('base', 40)],
     ...config,
   });
   return s;
@@ -180,7 +184,7 @@ describe('the configuration', () => {
     const again = parseProjectFile(JSON.parse(JSON.stringify(serializeProject(s.state, '0.1.0'))));
     expect(again.gm).toEqual(s.state.gm);
     expect(again.gm.patches.map((p) => p.regionType)).toEqual(['cap', 'base']);
-    expect(again.gm.curves[0]).toEqual({ curveType: 'rim', count: 25, closed: true, start: 'east', via: 'north' });
+    expect(again.gm.curves[0]).toEqual(loop('rim', 25, 'east', 'north'));
     // the results keep how many points were laid, not the points again
     const derived = serializeProject(s.state, '0.1.0', { measurements: null, vertices: null, gm: pointsOf(s.state, m) }).derived.gm!;
     expect(derived.config.template).toMatchObject({ file: 'template.ply', seed: 1, points: 100 });
@@ -195,35 +199,49 @@ describe('the configuration', () => {
     expect(c.curves).toEqual([]);
   });
 
-  it('counts: a curve\'s ends are single points, a loop\'s two ends one', () => {
-    const c: GmConfig = { ...defaultGmConfig(), landmarks: [{ name: 'a' }, { name: 'b' }], curves: [{ curveType: 'x', count: 10, start: 'a', end: 'b' }, { curveType: 'y', count: 8, closed: true, start: 'a', via: 'b' }, { curveType: 'z', count: 5, start: 'c', end: 'a' }], patches: [{ regionType: 'r', count: 100 }] };
+  it('counts: a curve\'s ends are single points, a loop\'s two ends one; what is not ticked does not count', () => {
+    const c: GmConfig = { ...defaultGmConfig(), landmarks: [lm('a'), lm('b')], curves: [open('x', 10, 'a', 'b'), loop('y', 8, 'a', 'b'), open('z', 5, 'c', 'a')], patches: [patch('r', 100)] };
     // a, b; c (new); 8 + 6 + 3 between; the patch
-    expect(gmListTotal(c)).toBe(3 + 8 + 6 + 3 + 100);
-    expect(gmTotal({ ...defaultGmConfig(), surfaceMethod: 'template', patches: FLAKE_TEMPLATE_PATCHES() })).toBe(3 + 48 + 24 + 332);
+    for (const type of ['core', 'generic'] as const) expect(gmTotal(c, type)).toBe(3 + 8 + 6 + 3 + 100);
+    expect(gmTotal({ ...c, curves: [c.curves[0], { ...c.curves[1], on: false }, { ...c.curves[2], on: false }], patches: [{ ...patch('r', 100), on: false }] }, 'core')).toBe(2 + 8);
+    expect(gmTotal({ ...defaultGmConfig(), surfaceMethod: 'template', patches: FLAKE_TEMPLATE_PATCHES() }, 'flake')).toBe(3 + 48 + 24 + 332);
+    // by the grid in the frame the lists wait
+    expect(gmTotal({ ...c, coreMethod: 'grid', coreGrid: { rows: 25, cols: 20 } }, 'core')).toBe(2 * 25 * 20 + 2 * 25 + 2 * 20);
+    expect(gmTotal({ ...defaultGmConfig(), coreMethod: 'grid' }, 'generic')).toBe(576);
+    expect(gmTotal({ ...defaultGmConfig(), coreMethod: 'grid' }, 'flake')).toBe(407);
   });
 
   it('stored points stand by the same configuration, however its fields were written', () => {
-    const c: GmConfig = { ...defaultGmConfig(), landmarks: [{ name: 'a' }], curves: [{ curveType: 'x', count: 5, closed: true, start: 'a', via: 'b' }], patches: [{ regionType: 'r', count: 10 }] };
+    const c: GmConfig = { ...defaultGmConfig(), landmarks: [lm('a')], curves: [loop('x', 5, 'a', 'b')], patches: [patch('r', 10)] };
     const written = JSON.parse(JSON.stringify(gmConfigSummary(c)));
-    expect(sameGmConfig(written, c)).toBe(true);
-    expect(sameGmConfig(written, { ...c, curves: [{ count: 5, curveType: 'x', via: 'b', start: 'a', closed: true }] })).toBe(true);
-    expect(sameGmConfig(written, { ...c, patches: [{ regionType: 'r', count: 11 }] })).toBe(false);
-    expect(sameGmConfig(written, { ...c, surfaceMethod: 'template' })).toBe(false);
+    for (const type of ['core', 'generic', 'flake'] as const) expect(sameGmConfig(written, c, type)).toBe(true);
+    expect(sameGmConfig(written, { ...c, curves: [{ leftRegion: '', count: 5, curveType: 'x', via: 'b', start: 'a', closed: true, on: true }] }, 'core')).toBe(true);
+    expect(sameGmConfig(written, { ...c, patches: [patch('r', 11)] }, 'core')).toBe(false);
+    expect(sameGmConfig(written, { ...c, curves: [loop('x', 5, 'a', 'b', 'r')] }, 'core')).toBe(false);
+    expect(sameGmConfig(written, { ...c, landmarks: [{ ...lm('a'), on: false }] }, 'core')).toBe(false);
     const laid = { file: 'a.ply', sha256: 'x', seed: 1, patches: [], anchors: [], anchorsHash: '', regionsHash: '' };
-    expect(sameGmConfig(gmConfigSummary({ ...c, template: laid }), { ...c, template: { ...laid, seed: 2 } })).toBe(false);
-    expect(gmStanding(null)).toEqual({ done: false, flagged: 0 });
-    expect(gmStanding({ complete: true })).toEqual({ done: true, flagged: 0 });
-    expect(gmStanding({ complete: true, flagged: [3, 4] })).toEqual({ done: false, flagged: 2 });
+    expect(sameGmConfig(gmConfigSummary({ ...c, template: laid }), { ...c, template: { ...laid, seed: 2 } }, 'core')).toBe(false);
+    // what a specimen of the type does not go by makes no difference: an item that is not ticked, the other types' settings
+    expect(sameGmConfig(written, { ...c, patches: [...c.patches, { ...patch('s', 50), on: false }] }, 'core')).toBe(true);
+    expect(sameGmConfig(written, { ...c, surfaceMethod: 'template', ventral: { on: false, rows: 2, cols: 2 } }, 'core')).toBe(true);
+    expect(sameGmConfig(written, { ...c, coreMethod: 'grid' }, 'flake')).toBe(true);
+    expect(sameGmConfig(written, { ...c, patches: [] }, 'flake')).toBe(true);
+    expect(sameGmConfig(written, { ...c, surfaceMethod: 'template' }, 'flake')).toBe(false);
+    expect(sameGmConfig(written, { ...c, coreMethod: 'grid' }, 'generic')).toBe(false);
+    const grid = (rows: number, landmarks: GmLandmarkItem[] = []): GmConfig => ({ ...c, coreMethod: 'grid', coreGrid: { rows, cols: 16 }, landmarks });
+    expect(sameGmConfig(grid(16), grid(16, [lm('b')]), 'core')).toBe(true);
+    expect(sameGmConfig(grid(16), grid(17), 'core')).toBe(false);
+    expect(gmStanding(null)).toEqual({ done: false, flagged: 0, uncertain: [] });
+    expect(gmStanding({ complete: true })).toEqual({ done: true, flagged: 0, uncertain: [] });
+    expect(gmStanding({ complete: true, flagged: [3, 4] })).toEqual({ done: false, flagged: 2, uncertain: [] });
+    expect(gmStanding({ complete: true, uncertain: ['rim'] })).toEqual({ done: false, flagged: 0, uncertain: ['rim'] });
   });
 
-  it('a result saved before the lists has the grid\'s fields alone, and is compared by those', () => {
+  it('a result of an earlier version of the configuration is made anew', () => {
     const d = defaultGmConfig();
     const { fixed, edge, platformOutline, ventral, dorsal, platform } = d;
-    const old = JSON.parse(JSON.stringify({ fixed, edge, platformOutline, ventral, dorsal, platform }));
-    expect(sameGmConfig(old, d)).toBe(true);
-    expect(sameGmConfig(old, { ...d, platform: { on: true, rows: 7, cols: 10 } })).toBe(false);
-    expect(sameGmConfig(old, { ...d, surfaceMethod: 'template' })).toBe(false);
-    expect(sameGmConfig(old, { ...d, patches: [{ regionType: 'r', count: 10 }] })).toBe(false);
+    expect(sameGmConfig(JSON.parse(JSON.stringify({ fixed, edge, platformOutline, ventral, dorsal, platform })), d, 'flake')).toBe(false);
+    expect(sameGmConfig({ ...d, version: GM_CONFIG_VERSION - 1 }, d, 'flake')).toBe(false);
   });
 
   it('which is in use, and how the surfaces go', () => {
@@ -231,14 +249,28 @@ describe('the configuration', () => {
     expect(gmInUse(d, 'core')).toBe(false);
     expect(gmInUse(d, 'generic')).toBe(false);
     expect(gmInUse(d, 'flake')).toBe(false);
-    expect(gmInUse({ ...d, patches: [{ regionType: 'a', count: 10 }] }, 'generic')).toBe(true);
+    expect(gmInUse({ ...d, patches: [patch('a', 10)] }, 'generic')).toBe(true);
+    expect(gmInUse({ ...d, patches: [{ ...patch('a', 10), on: false }] }, 'generic')).toBe(false);
+    expect(gmInUse({ ...d, coreMethod: 'grid' }, 'core')).toBe(true);
+    expect(gmInUse({ ...d, coreMethod: 'grid' }, 'flake')).toBe(false);
     expect(gmInUse({ ...d, surfaceMethod: 'template' }, 'flake')).toBe(true);
+    expect(gmInUse({ ...d, landmarks: [lm('a')] }, 'flake')).toBe(true);
     expect(gmInUse({ ...d, edge: { on: true, points: 9 } }, 'flake')).toBe(true);
     expect(usesTemplate(d, 'flake')).toBe(false);
     expect(usesTemplate(d, 'generic')).toBe(true);
+    expect(usesTemplate({ ...d, coreMethod: 'grid' }, 'generic')).toBe(false);
     expect(usesTemplate({ ...d, surfaceMethod: 'template' }, 'flake')).toBe(true);
-    expect(gmManifest(d, false)).toEqual({ surfaceMethod: 'grid', configVersion: GM_CONFIG_VERSION, template: null, seed: null });
-    expect(gmManifest(d, true).surfaceMethod).toBe('template');
+    // what a manifest says of them: a flake's grids, face by face; a core's or a generic specimen's in its frame, and how many frames wait to be checked; nothing asked for
+    const at = (checked: boolean | null) => ({ specimen: { ...emptyProject().specimen, frame: checked === null ? null : { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], source: 'model', checked } } }) as Pick<ProjectState, 'specimen'>;
+    const none = { configVersion: GM_CONFIG_VERSION, grids: null, template: null, seed: null, framesToCheck: null };
+    expect(gmManifest(d, 'flake', [at(false)])).toEqual({ ...none, method: 'grid', grids: { ventral: { rows: 15, cols: 10 }, dorsal: { rows: 15, cols: 10 }, platform: { rows: 4, cols: 8 } } });
+    expect(gmManifest({ ...d, platform: { ...d.platform, on: false } }, 'flake', []).grids).toEqual({ ventral: { rows: 15, cols: 10 }, dorsal: { rows: 15, cols: 10 } });
+    expect(gmManifest({ ...d, coreMethod: 'grid', coreGrid: { rows: 25, cols: 20 } }, 'core', [at(false), at(true), at(false), at(null)])).toEqual({ ...none, method: 'grid', grids: { front: { rows: 25, cols: 20 }, back: { rows: 25, cols: 20 } }, framesToCheck: 2 });
+    expect(gmManifest(d, 'core', [at(false)])).toEqual({ ...none, method: null });
+    const laid = { file: 'a.ply', sha256: 'x', seed: 3, patches: [], anchors: [], anchorsHash: '', regionsHash: '' };
+    expect(gmManifest({ ...d, landmarks: [lm('a')], template: laid }, 'generic', [at(false)])).toEqual({ ...none, method: 'template', template: 'a.ply', seed: 3 });
+    // (a template kept for later is not what the grid's points come from)
+    expect(gmManifest({ ...d, template: laid }, 'flake', []).template).toBeNull();
     expect(gmConfigSummary(d).template).toBeNull();
   });
 });
@@ -274,14 +306,14 @@ describe('a specimen by the lists', () => {
 
   it('the way round is by the via: by south it goes the other way', () => {
     const m = dome();
-    const s = domeProject(m, f, 'aaa', { curves: [{ curveType: 'rim', count: 25, closed: true, start: 'east', via: 'south' }], patches: [] });
+    const s = domeProject(m, f, 'aaa', { curves: [loop('rim', 25, 'east', 'south')], patches: [] });
     const r = pointsOf(s.state, m);
     expect(r.rows.filter((x) => x.kind === 'curve')[0].point[1]).toBeLessThan(0);
   });
 
   it('an open curve from one landmark to another, on the shorter way, its ends the landmarks themselves', () => {
     const m = dome();
-    const s = domeProject(m, f, 'aaa', { curves: [{ curveType: 'rim', count: 7, start: 'east', end: 'north' }], patches: [] });
+    const s = domeProject(m, f, 'aaa', { curves: [open('rim', 7, 'east', 'north')], patches: [] });
     const r = pointsOf(s.state, m);
     expect(r.rows).toHaveLength(4 + 5);
     expect(r.curves).toEqual([[1, 5, 6], [5, 6, 7], [6, 7, 8], [7, 8, 9], [8, 9, 2]]);
@@ -291,7 +323,7 @@ describe('a specimen by the lists', () => {
 
   it('an end landmark not itself listed is written once, where it is first needed', () => {
     const m = dome();
-    const s = domeProject(m, f, 'aaa', { landmarks: [{ name: 'east' }], curves: [{ curveType: 'rim', count: 3, start: 'east', end: 'west' }, { curveType: 'rim', count: 3, start: 'west', end: 'east' }], patches: [] });
+    const s = domeProject(m, f, 'aaa', { landmarks: [lm('east')], curves: [open('rim', 3, 'east', 'west'), open('rim', 3, 'west', 'east')], patches: [] });
     const r = pointsOf(s.state, m);
     expect(r.rows.map((x) => x.name)).toEqual(['east', 'rim', 'rim', 'rim']);
     expect(r.curves).toEqual([[1, 2, 3], [3, 4, 1]]);
@@ -316,7 +348,7 @@ describe('a specimen by the lists', () => {
     expect(gmMissingInputs(s.state)).toEqual(expect.arrayContaining(['landmark_missing', 'curve_missing']));
     // NA in the coordinates, and in every file alike
     const csv = gmLandmarksCsv(s.state, r, { excelBom: false }).trim().split('\n');
-    expect(csv[0]).toBe('specimen_id,index,name,kind,set_id,x,y,z,set_index,flagged');
+    expect(csv[0]).toBe('specimen_id,index,name,kind,set_id,x,y,z,set_index,flagged,row,col');
     expect(csv[2].split(',').slice(5, 8)).toEqual(['NA', 'NA', 'NA']);
     expect(landmarksTps(s.state, r).split('\n')[2]).toBe('NA NA NA');
     expect(landmarksFcsv(r).split('\n')[4].split(',').slice(1, 4)).toEqual(['NA', 'NA', 'NA']);
@@ -351,7 +383,7 @@ describe('passing the points on', () => {
     // the template itself is not affected: its points are as laid
     expect(pointsOf(t.state, m, false).complete).toBe(true);
 
-    const few = domeProject(m, same, 'bbb', { landmarks: [{ name: 'east' }, { name: 'north' }, { name: 'west' }], curves: [] });
+    const few = domeProject(m, same, 'bbb', { landmarks: [lm('east'), lm('north'), lm('west')], curves: [] });
     setGmConfig(few, { template: t.state.gm.template });
     expect(pointsOf(few.state, m).missing).toContain('template_stale');
     const lacking = other();
@@ -375,12 +407,12 @@ describe('passing the points on', () => {
 
     // the configuration changed since it was laid
     const changed = other();
-    setGmConfig(changed, { patches: [{ regionType: 'cap', count: 61 }, { regionType: 'base', count: 40 }] });
+    setGmConfig(changed, { patches: [patch('cap', 61), patch('base', 40)] });
     expect(pointsOf(changed.state, m).missing).toContain('template_stale');
   });
 
   it('a stretched and turned copy, its landmarks and regions with it: the points go exactly the same way, none flagged', () => {
-    const lists = { landmarks: ['east', 'north', 'west', 'south', 'top', 'bottom'].map((name) => ({ name })), curves: [] };
+    const lists = { landmarks: ['east', 'north', 'west', 'south', 'top', 'bottom'].map(lm), curves: [] };
     const t = dome();
     const template = domeProject(t, same, 'aaa', lists);
     makeTemplate(template, t);
@@ -451,14 +483,14 @@ describe('passing the points on', () => {
     const status = annotationStatus(s.state, null, r).items.find((i) => i.key === 'gm')!;
     expect(status).toMatchObject({ done: false, optional: true, flagged: r.flagged!.length });
     const csv = gmLandmarksCsv(s.state, r, { excelBom: false }).trim().split('\n').slice(1);
-    expect(csv.filter((l) => l.endsWith(',1'))).toHaveLength(r.flagged!.length);
+    expect(csv.filter((l) => l.endsWith(',1,,'))).toHaveLength(r.flagged!.length);
   });
 
   it('the status has no GM until points are asked for, and it does not count', () => {
     const s = new ProjectStore(emptyProject());
     setSpecimenType(s, 'generic');
     expect(annotationStatus(s.state).items.map((i) => i.key)).toEqual(['unit']);
-    setGmConfig(s, { landmarks: [{ name: 'a' }] });
+    setGmConfig(s, { landmarks: [lm('a')] });
     const st = annotationStatus(s.state, null, { complete: true });
     expect(st.items.map((i) => i.key)).toEqual(['unit', 'gm']);
     expect(st.items[1]).toMatchObject({ done: true, optional: true });
@@ -488,7 +520,7 @@ describe('passing the points on', () => {
     expect(gmCacheKey(s.state)).not.toBe(key);
     expect(gmCacheKey({ ...s.state, landmarks: s.state.landmarks.slice(0, -1) })).toBe(key);
     expect(gmCacheKey({ ...s.state, landmarks: s.state.landmarks.slice(0, -1), mesh: meshInfo('other') })).not.toBe(key);
-    setGmConfig(s, { patches: [{ regionType: 'cap', count: 61 }, { regionType: 'base', count: 40 }] });
+    setGmConfig(s, { patches: [patch('cap', 61), patch('base', 40)] });
     expect(gmCacheKey(s.state)).not.toBe(key);
   });
 });
@@ -521,7 +553,7 @@ describe('a flake by a template', () => {
   it('its anchors are the fixed landmarks and the curves, its patches on its faces and platform; a turned copy gets them', () => {
     const same = (p: Vec3) => p;
     const a = flake(same, 'aaa');
-    setGmConfig(a.s, { surfaceMethod: 'template', patches: [{ regionType: 'ventral', count: 30 }, { regionType: 'dorsal', count: 30 }, { regionType: 'platform', count: 12 }] });
+    setGmConfig(a.s, { surfaceMethod: 'template', patches: [patch('ventral', 30), patch('dorsal', 30), patch('platform', 12)] });
     expect(a.s.state.regions.map((r) => r.type).sort()).toEqual(['dorsal', 'platform', 'ventral']);
     makeTemplate(a.s, a.m);
     const own = pointsOf(a.s.state, a.m);
@@ -545,39 +577,6 @@ describe('a flake by a template', () => {
     r.rows.filter((x) => x.kind === 'surface').forEach((x, i) => expect(gap(x.point, turn(laid[i].point))).toBeLessThan(1e-3));
   }, 30_000);
 
-  it('by the grid nothing changes: the exports are those of before, to the byte', () => {
-    const m = flakeT1();
-    const s = new ProjectStore(emptyProject());
-    s.state.specimen.id = 'golden';
-    setSpecimenType(s, 'flake');
-    setTechnologicalAxis(s, { start: [0, 0, 0], end: T1.A, startNormal: [0, 0, 1], endNormal: [0, 0, 1], matrix: frameMatrix({ origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }), failure: null });
-    const corner = (x: number, k: number): Vec3 => [x, -2 * k, 10 * k];
-    const o = addCurve(s, shape([[-15, 0, 0], [0, 0, 0], [15, 0, 0], corner(15, 1), corner(-15, 1)], true));
-    setCurveAttribute(s, o.id, 'type', 'platform_outline');
-    for (const x of [-15, 15]) placePlatformEnd(s, [x, 0, 0]);
-    const e = addCurve(s, shape([[-15, 0, 0], [-15, 60, 0], [15, 60, 0], [15, 0, 0]], false));
-    setCurveAttribute(s, e.id, 'type', 'edge');
-    addLandmark(s, [0, 30, 0], 'mid');
-    const c = addCurve(s, shape([[-5, 10, 0], [5, 10, 0], [5, 20, 0]], false));
-    addSemilandmarkSet(s, c.id);
-    const platformFaces: number[] = [];
-    for (let t = 0; 3 * t < m.index.length; t++) {
-      const ids = [m.index[3 * t], m.index[3 * t + 1], m.index[3 * t + 2]];
-      if (ids.every((v) => Math.abs(m.positions[3 * v + 2] + 5 * m.positions[3 * v + 1]) < 1e-3)) platformFaces.push(t);
-    }
-    const r = gmPoints(s.state, { positions: m.positions, index: m.index, platformFaces });
-    const h = (x: string) => createHash('sha256').update(x).digest('hex');
-    // the hashes of these files as the code before the template made them
-    expect(r.complete).toBe(true);
-    expect(r.rows).toHaveLength(GOLDEN.rows);
-    expect(h(landmarksTps(s.state, r))).toBe(GOLDEN.tps);
-    expect(h(landmarksFcsv(r))).toBe(GOLDEN.fcsv);
-    expect(h(gmLandmarksCsv(s.state, r, { excelBom: false }))).toBe(GOLDEN.csv);
-    // the landmarks' table without its last column, the notes
-    expect(gmLandmarksCsv(s.state, r, { excelBom: false })).toBe(landmarksCsv(s.state, r, { excelBom: false }).split('\n').map((l) => l.replace(/,[^,]*$/, '')).join('\n'));
-    expect(h(gmCurvesCsv(r))).toBe(GOLDEN.curves);
-    expect(h(gmSurfacesCsv(r))).toBe(GOLDEN.surfaces);
-  });
 });
 
 describe('the exports by a template', () => {
@@ -624,7 +623,11 @@ describe('the exports by a template', () => {
     setGmConfig(none, t.state.gm);
     const nothing = specimen(none, pointsOf(none.state, m), 'nothing');
     const out = gmOutputs([full, some, nothing], { excelBom: false });
-    expect(out.files.map((f) => f.suffix)).toEqual(['gm_landmarks.csv', 'gm_landmarks.tps', 'gm_curves.csv', 'gm_smvector.csv', 'gm_outlines.csv', 'gm_surfaces.csv', 'gm_surp.csv', 'gm_models.csv']);
+    expect(out.files.map((f) => f.suffix)).toEqual(['gm_landmarks.csv', 'gm_curves.csv', 'gm_smvector.csv', 'gm_outlines.csv', 'gm_surfaces.csv', 'gm_surp.csv', 'gm_models.csv']);
+    // one of them by itself: the same kinds of files
+    expect(gmFiles(full.state, full.gm!, 'site/full.ply', { excelBom: false }, { tables: true, other: false }).map((f) => f.suffix)).toEqual(out.files.map((f) => f.suffix));
+    // before anything is made: the points there will be, of the two that have something to go by
+    expect(gmExpected([full, some, nothing].map((s) => s.state), t.state.gm)).toEqual({ points: full.gm!.rows.length, specimens: 2 });
     expect(out.skipped.map((x) => x.id)).toEqual(['nothing']);
     expect(out.incomplete).toEqual([{ file: 'site/partial.ply', id: 'partial', missing: ['region_missing'] }]);
     const csv = out.files[0].text.trim().split('\n');
@@ -634,13 +637,3 @@ describe('the exports by a template', () => {
     expect(out.files.find((f) => f.suffix === 'gm_models.csv')!.text).toBe('specimen_id,annotator,model\nfull,,site/full.ply\npartial,,site/partial.ply\n');
   });
 });
-
-/** The hashes of a flake's exports by the grid, taken with the code as it stood before the template. */
-const GOLDEN = {
-  rows: 418,
-  tps: '644b969c50d6bc75d663ca0912e205f8214fbe6dd7ee89159fdf34e52619abf4',
-  fcsv: '4c67ec3b43606a622a62480add3dce75635a4e920129be869504218bd021534b',
-  csv: 'd790c1aa585a8d8fb229ccda6a4f4e17a88c105015ad21a4adec4c2843e835ac',
-  curves: '85298007a28dce54368f16b9453cd77495bf77acf207fa22523c1760779ce6a5',
-  surfaces: '7efe63fadc2213983ce233d5d673b888b842774f0656d0503bdf5e583f2340ca',
-};

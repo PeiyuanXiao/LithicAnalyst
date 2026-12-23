@@ -12,6 +12,7 @@ import { emptyProject, ProjectStore } from '../src/core/store';
 import { defaultSampling, type ProjectState, type Sampling, type Vec3 } from '../src/core/types';
 import { batchOutputs, batchSpecimen, resultsToMeasure, savedResultsUsable, storedMeshResults, withResults, withSampling, type BatchProject, type BatchSpecimen, type ModelMeasures } from '../src/io/batch';
 import { domeAt, flakeT8, reordered, SEGMENTS, steppedTool, T8, t8Arcs, t8Dorsal, t8Rings, type Mesh } from './meshes';
+import { bluntLine, bluntMesh } from './sinuosity/files';
 
 /** Stage 34l: a summary goes by the folder's settings. What a project file stored with others is measured again on its model. */
 
@@ -44,9 +45,9 @@ function tool(): { store: ProjectStore; mesh: Mesh } {
 }
 
 /** T8 as a flake: its platform, its edge and its technological axis; a bulb, and no retouch. */
-function bulbed(): { store: ProjectStore; mesh: Mesh } {
-  const mesh = flakeT8(false);
-  const rings = t8Rings(false), arcs = t8Arcs(false), out = rings.slice(0, -1);
+function bulbed(fine = false): { store: ProjectStore; mesh: Mesh } {
+  const mesh = flakeT8(fine);
+  const rings = t8Rings(fine), arcs = t8Arcs(fine), out = rings.slice(0, -1);
   const store = flake('bulbed');
   const bottom: Vec3[] = [...[...rings].reverse().map((r): Vec3 => [-r, 0, 0]), [0, 0, 0], ...rings.map((r): Vec3 => [r, 0, 0])];
   const top: Vec3[] = [...[...out].reverse().map((r): Vec3 => [r, 0, t8Dorsal(r)]), [0, 0, T8.D], ...out.map((r): Vec3 => [-r, 0, t8Dorsal(r)])];
@@ -240,7 +241,7 @@ describe('a project file written before its results were out', { timeout: 30_000
   it('says so, whether there were none yet or some were still due; one that has them all does not', () => {
     const none = serializeProject(T.store.state, 'test');
     expect(none.derived.unfinished).toBe(true);
-    const all = storedMeshResults(savedProject(T).project.derived);
+    const all = storedMeshResults(savedProject(T).project.derived, T.store.state);
     expect(all.unfinished).toBe(false);
     expect(serializeProject(T.store.state, 'test', all).derived).not.toHaveProperty('unfinished');
     const due = serializeProject(T.store.state, 'test', { ...all, unfinished: true });
@@ -250,7 +251,7 @@ describe('a project file written before its results were out', { timeout: 30_000
     const read = upgradeDerived(due.derived as unknown as Record<string, unknown>);
     expect(read).toEqual({ unfinished: true });
     // written again without the model (an import into a folder), it stays so
-    expect(storedMeshResults(read)).toMatchObject({ unfinished: true, measurements: null, regions: null, retouchIndices: null, gm: null });
+    expect(storedMeshResults(read, T.store.state)).toMatchObject({ unfinished: true, measurements: null, regions: null, retouchIndices: null, gm: null });
     expect(savedResultsUsable({ path: 'x', state: T.store.state, derived: read, appVersion: 'test' }, 'test')).toBe(false);
   });
 
@@ -363,12 +364,61 @@ describe('a project file written before its results were out', { timeout: 30_000
       expect([empty.curve_id, empty.extent, empty.waviness_pct, empty.roughness_pct, empty.sharp_pct]).toEqual([row.curve_id, '', '', '', '']);
       expect(table([lost], 'curves.csv').every((r) => r.waviness === '' && r.sharp === '')).toBe(true);
     }
-    // a curve that is not closed has nothing to measure: it is not asked for
+    // a curve that is not closed is measured too, also when it was not before; so is one measured by other rules than the present ones
     const half = flake('half');
     addCurveOfType(half, { anchors: [[0, 0, 0], [5, 0, 0]], points: [[0, 0, 0], [5, 0, 0]], anchorIndex: [0, 1], closed: false }, 'edge');
     const file = savedProject({ store: half, mesh: T.mesh });
     delete (file.project.derived as Record<string, unknown>).edgeSinuosity;
-    expect(resultsToMeasure(batchSpecimen('x.ply', file, []))).toBeNull();
+    expect(resultsToMeasure(batchSpecimen('x.ply', file, []))).toMatchObject({ sinuosity: true, regions: false });
+    const old = savedProject(T), kept = (old.project.derived as unknown as { edgeSinuosity: { parameters: Record<string, number> } }).edgeSinuosity;
+    expect(resultsToMeasure(batchSpecimen('x.ply', old, []))).toBeNull();
+    kept.parameters = { ...kept.parameters };
+    delete kept.parameters.BLUNT_RIM;
+    expect(resultsToMeasure(batchSpecimen('x.ply', old, []))).toMatchObject({ sinuosity: true, regions: false });
+  });
+
+  it('an edge drawn open: a flake\'s has its values with its two ends on the platform; those a file of before has of one are not used', () => {
+    // (a mesh with vertices beside the edge near enough to say that it is sharp)
+    const fine = bulbed(true);
+    addSymmetry(fine.store, { kind: 'curve', curveId: fine.store.state.curves[1].id }, [0, 0, 1]);
+    const own = saved(fine), [winds] = table([own], 'edge_sinuosity.csv'), [sides] = table([own], 'symmetry.csv');
+    expect([winds.curve_id, winds.curve_type, winds.closed]).toEqual(['C2', 'edge', 'false']);
+    // (the rim lies in a plane, and winds where it goes over to the middle of the platform)
+    for (const k of ['waviness_pct', 'roughness_pct']) expect(Number(winds[k])).toBeGreaterThan(0.1);
+    // most of the way round, the platform left out
+    expect(Number(winds.sharp_pct)).toBeGreaterThan(45);
+    expect(Number(winds.sharp_pct)).toBeLessThan(70);
+    expect([sides.source, sides.source_id]).toEqual(['curve', 'C2']);
+    // (nearly all of it lies on one side of the edge's plane: its mirror image covers next to nothing of it)
+    for (const [k, least] of [['volume_symmetry', 0.1], ['area_symmetry', 0.1], ['shape_symmetry', 0]] as const) expect(Number(sides[k]), k).toBeGreaterThan(least);
+
+    // a core with an edge in two pieces and a closed curve, a reference on each
+    const store = new ProjectStore(emptyProject()), axe = bluntMesh(), line = bluntLine('blunt-open'), n = line.length;
+    updateSpecimen(store, { id: 'axe', unit: 'mm' });
+    const open = (points: Vec3[]) => addCurveOfType(store, { anchors: [points[0], points[points.length - 1]], points, anchorIndex: [0, points.length - 1], closed: false }, 'core_edge');
+    const first = open(line.slice(0, Math.floor(0.5 * n)));
+    open(line.slice(Math.floor(0.6 * n)));
+    const around = addCurve(store, { ...loop(bluntLine('blunt-edge')), attributes: { type: 'cortex' } });
+    for (const c of [first, around]) addSymmetry(store, { kind: 'curve', curveId: c.id }, [0, 0, 1]);
+    const whole = savedProject({ store, mesh: axe }), finished = batchSpecimen('x.ply', whole, []);
+    expect(resultsToMeasure(finished)).toBeNull();
+    expect(table([finished], 'symmetry.csv').map((r) => [r.source_id, r.volume_symmetry !== ''])).toEqual([['C1+C2', true], ['C3', true]]);
+    // as such a file was: no ring, so neither value; the closed curve's stay as they are stored
+    const derived = structuredClone(whole.project.derived) as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    for (const k of ['SINUOSITY_POINTS', 'SHARP_LEAN', 'SHARP_REACH', 'RING_STEP_DEG', 'RING_MIN_TURN_DEG', 'BLUNT_RIM', 'BLUNT_REACH']) delete derived.symmetry.parameters[k];
+    const [a, b] = derived.symmetry.refs;
+    derived.symmetry.refs = [{ ...a, plane: null, volumeSymmetry: null, volumeA: null, volumeB: null, reasons: { volume: 'no_source', area: 'no_source', shape: 'no_source', deviation: 'no_source' } }, { ...b, volumeSymmetry: 0.123 }];
+    derived.edgeSinuosity = { parameters: { SINUOSITY_POINTS: 1000 }, curves: [{ curveId: first.id, extent: null, waviness: null, roughness: null, sharp: null, empty: 'not_closed', stretches: [] }] };
+    const old = batchSpecimen('x.ply', { project: { ...whole.project, derived }, measures: whole.measures }, []);
+    expect(old.symmetry.map((v) => v.volumeSymmetry)).toEqual([0.123]);
+    expect(resultsToMeasure(old)).toEqual({ angles: false, measures: false, retouch: false, regions: true, sinuosity: true });
+    const again = withResults(old, resultsToMeasure(old)!, resultsOf(old.state, axe, resultsToMeasure(old)!));
+    expect(texts(again)).toEqual(texts(finished));
+    expect(resultsToMeasure(again)).toBeNull();
+    // it cannot be: empty, and not what the file had
+    const lost = withResults(old, resultsToMeasure(old)!, null);
+    expect(table([lost], 'symmetry.csv').map((r) => [r.source_id, r.volume_symmetry])).toEqual([['C1+C2', ''], ['C3', '0.123']]);
+    expect(table([lost], 'edge_sinuosity.csv').map((r) => [r.curve_id, r.waviness_pct])).toEqual([['C1+C2', '']]);
   });
 
   it('whatever the order of the model\'s triangles: the page\'s tree has another than the file, and the tables are the same', () => {

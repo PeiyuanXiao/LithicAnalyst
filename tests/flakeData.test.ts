@@ -34,7 +34,7 @@ describe('the type of specimen', () => {
   });
   it('switching keeps the other type\'s data, each with its own frame, in one undo step', () => {
     const s = new ProjectStore(emptyProject());
-    const coreFrame = { matrix: identity.map((x, i) => (i === 3 ? 5 : x)), source: 'view' };
+    const coreFrame = { matrix: identity.map((x, i) => (i === 3 ? 5 : x)), source: 'view', checked: true };
     updateSpecimen(s, { frame: coreFrame });
     s.history.clear();
     setSpecimenType(s, 'flake');
@@ -117,7 +117,7 @@ describe('the technological axis', () => {
   it('a frame set by hand stays when the axis gives none, or goes', () => {
     const s = flakeStore();
     setTechnologicalAxis(s, axis);
-    const hand = { matrix: identity, source: 'view' };
+    const hand = { matrix: identity, source: 'view', checked: true };
     updateSpecimen(s, { frame: hand });
     setTechnologicalAxis(s, { ...axis, matrix: null, failure: 'short' });
     expect(s.state.specimen.frame).toEqual(hand);

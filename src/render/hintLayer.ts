@@ -93,8 +93,8 @@ export class HintLayer {
   /** A drawing fading out (no row pointed at any more): the next drawing or clearing ends it at once. */
   private leaving: { finish: () => void } | null = null;
 
-  constructor(private readonly viewer: Viewer) {
-    this.group.name = 'measure-hint';
+  constructor(private readonly viewer: Viewer, name = 'measure-hint') {
+    this.group.name = name;
     viewer.overlay.add(this.group);
   }
 

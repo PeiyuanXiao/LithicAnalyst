@@ -98,7 +98,7 @@ describe('project file format 2', () => {
       expect(saved.formatVersion).toBe(3);
       expect(saved.annotations.scarVectors).toBeUndefined();
       expect(saved.annotations.scars).toHaveLength(2);
-      expect(saved.derived).toEqual({ unfinished: true, measurements: null, vertices: null, manualMeasurements: [], planes: [], regions: [], regionTotals: null, symmetry: null, relations: NO_RELATIONS, landmarks: { rows: [], sliders: [], sets: [] }, configuration: null, flake: null, edgeAngles: null, edgeSinuosity: null, retouchAngles: null, gm: null });
+      expect(saved.derived).toEqual({ unfinished: true, measurements: null, frameSize: null, vertices: null, manualMeasurements: [], planes: [], regions: [], regionTotals: null, symmetry: null, relations: NO_RELATIONS, landmarks: { rows: [] }, configuration: null, flake: null, edgeAngles: null, edgeSinuosity: null, retouchAngles: null, gm: null });
       // read → save → read again: nothing changes
       expect(second).toEqual(first);
     }
@@ -150,21 +150,21 @@ describe('project file format 2', () => {
   it('keeps the specimen frame and rejects a malformed one', () => {
     const s = new ProjectStore(emptyProject());
     const matrix = [0, 1, 0, -5, -1, 0, 0, 2, 0, 0, 1, 0.5, 0, 0, 0, 1];
-    updateSpecimen(s, { frame: { matrix, source: 'view' } });
+    updateSpecimen(s, { frame: { matrix, source: 'view', checked: true } });
     const file = JSON.parse(JSON.stringify(serializeProject(s.state, '0.2.0')));
-    expect(file.specimen.frame).toEqual({ matrix, source: 'view' });
-    expect(parseProjectFile(file).specimen.frame).toEqual({ matrix, source: 'view' });
+    expect(file.specimen.frame).toEqual({ matrix, source: 'view', checked: true });
+    expect(parseProjectFile(file).specimen.frame).toEqual({ matrix, source: 'view', checked: true });
     s.history.undo();
     expect(s.state.specimen.frame).toBeNull();
 
-    file.specimen.frame = { matrix: matrix.slice(0, 12), source: 'view' };
+    file.specimen.frame = { matrix: matrix.slice(0, 12), source: 'view', checked: true };
     expect(() => parseProjectFile(file)).toThrow(ProjectFileError);
   });
 
   it('ignores stored derived results on reading', () => {
     const file = JSON.parse(JSON.stringify(serializeProject(parseProjectFile(v1File()), '0.2.0')));
     file.derived = { stale: 42 };
-    expect(serializeProject(parseProjectFile(file), '0.2.0').derived).toEqual({ unfinished: true, measurements: null, vertices: null, manualMeasurements: [], planes: [], regions: [], regionTotals: null, symmetry: null, relations: NO_RELATIONS, landmarks: { rows: [], sliders: [], sets: [] }, configuration: null, flake: null, edgeAngles: null, edgeSinuosity: null, retouchAngles: null, gm: null });
+    expect(serializeProject(parseProjectFile(file), '0.2.0').derived).toEqual({ unfinished: true, measurements: null, frameSize: null, vertices: null, manualMeasurements: [], planes: [], regions: [], regionTotals: null, symmetry: null, relations: NO_RELATIONS, landmarks: { rows: [] }, configuration: null, flake: null, edgeAngles: null, edgeSinuosity: null, retouchAngles: null, gm: null });
   });
 
   it('rejects a scar vector without coordinates', () => {

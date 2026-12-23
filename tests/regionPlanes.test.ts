@@ -185,7 +185,7 @@ describe('a plane for each region of a type', () => {
     addPlane(s, { method: 'each_region', regionType: 'scar' }, N);
     setPlaneReference(s, 'none');
     const fits = fitsOf(s, FLAT), { vertices } = surfaceMeasures(FLAT.positions, FLAT.index);
-    const file = JSON.parse(JSON.stringify(serializeProject(s.state, 'test', { ...storedMeshResults({}), vertices, regionFits: fits })));
+    const file = JSON.parse(JSON.stringify(serializeProject(s.state, 'test', { ...storedMeshResults({}, s.state), vertices, regionFits: fits })));
     expect(file.annotations.planes[1]).toMatchObject({ method: 'each_region', regionType: 'scar' });
     expect(file.planeReference).toBe('none');
     expect(file.derived.planes[1].regions).toHaveLength(18);

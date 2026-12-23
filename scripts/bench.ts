@@ -24,9 +24,10 @@ import { planDrawing, PRINT_PALETTE, sectionDrawing, sectionModel, svgFile } fro
 import { flakeMeasuresSteps, morphDimensionsSteps, techDimensionsSteps } from '../src/compute/flake';
 import { crossSectionAt, lineNear, sectionByPlane } from '../src/compute/meshSection';
 import { regionPlaneSteps } from '../src/compute/planes';
+import { profileSteps } from '../src/compute/profile';
 import { regionPathSteps } from '../src/compute/regionPath';
 import { technologicalFrameSteps } from '../src/compute/technologicalFrame';
-import { normalTensorFrameSteps } from '../src/compute/normalFrame';
+import { frameEvidenceSteps, normalTensorFrameSteps } from '../src/compute/normalFrame';
 import { PREVIEW_SIMPLIFY, simplifySteps } from '../src/compute/simplify';
 import { frameAxes } from '../src/core/frame';
 import { bvhPlaneCandidates, bvhRayCandidates } from '../src/render/bvhPlane';
@@ -151,8 +152,11 @@ async function benchGenerated(triangles: number): Promise<void> {
   const base = steps('measure pass (area, volume, edges, topology)', surfaceMeasuresSteps(pos, idx));
   // ① the box comes with length, width and thickness
   const measured = once('1 box range (frameMeasures)', () => frameMeasures(pos, base, null, o));
-  // the specimen frame from the surface normals ("Automatic")
-  steps('specimen frame by the normals (two passes)', normalTensorFrameSteps(pos, idx, base.topology.closed));
+  // the specimen frame from the surface normals ("Automatic"), with what its front and its top rest on
+  const automatic = steps('specimen frame by the normals', normalTensorFrameSteps(pos, idx, base.topology.closed))!;
+  const alongFrame = { x: automatic.x, y: automatic.y, z: automatic.z, origin: [0, 0, 0] as Vec3 };
+  steps('what tells its faces and ends apart, along another frame', frameEvidenceSteps(pos, idx, alongFrame, base.topology.closed));
+  steps('widths and thicknesses along the length (profile.csv)', profileSteps(pos, idx, alongFrame));
   // the lighter model the figure's preview is drawn from
   const light = steps('simplified for the preview (vertex clustering)', simplifySteps(pos, idx, PREVIEW_SIMPLIFY.FACES));
   console.log(`preview: ${light.source.length} triangles`);
@@ -295,7 +299,13 @@ async function benchGenerated(triangles: number): Promise<void> {
   const sweep = sweepValues({ on: true, start: 2, end: 30, step: 2 });
   const swept = steps(`7f a sweep of ${sweep.length} distances, 2 to 30 %`, edgeAnglesOnSteps({ ...edgeInput, size, pcts: sweep }, farther));
   once('7g the triangles beside each station', () => facesBeside(edgeSections, mmAt(1), 1));
-  steps(`7h the waviness and roughness of the edge (${rim.length} points)`, edgeSinuositySteps({ points: rim, closed: true }, { positions: pos, normals: nor, offset: o }));
+  const onMesh = { positions: pos, normals: nor, offset: o };
+  steps(`7h the waviness and roughness of the edge (${rim.length} points)`, edgeSinuositySteps({ curves: [{ points: rim }], closed: true }, onMesh));
+  // two pieces of it, about 60 % of the way round: the gaps filled in; then the same edge blunt all along (normals that stand nowhere near the plane's)
+  const cut = (from: number, to: number) => ({ points: rim.slice(Math.floor(from * rim.length), Math.floor(to * rim.length)) });
+  const open = { curves: [cut(0, 0.35), cut(0.5, 0.75)], closed: false };
+  steps('7i the same of two pieces of the edge, the gaps between them filled in', edgeSinuositySteps(open, onMesh));
+  steps('7j where all of it is blunt: every place goes to the mean height beside it', edgeSinuositySteps(open, { ...onMesh, normals: new Float32Array(nor.length) }));
   console.log(`${swept.stations.length} stations`);
 
   // ⑧ the retouch layers along it: both sides of the edge a layer, as far as the whole section

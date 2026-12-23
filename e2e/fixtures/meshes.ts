@@ -5,7 +5,7 @@
  * traced curve that stays on the ridge shows that snapping worked.
  */
 
-import { bicone, domeAt, ellipsoid, flakeT1, flakeT2, flakeT6, flakeT8, flakeT9, halfCone, heightAt, mapped, rigid, S_BODY, steppedTool, symmetryS1, symmetryS2, T1, T6, t6Dorsal, t6Ventral, t6Zv, T8, t8Arcs, t8Bulb, t8Dorsal, t8Rings, type T8Variant } from '../../tests/meshes';
+import { bicone, domeAt, domedHandaxe, ellipsoid, flakeT1, flakeT2, flakeT6, flakeT8, flakeT9, halfCone, heightAt, mapped, rigid, S_BODY, steppedTool, symmetryS1, symmetryS2, T1, T6, t6Dorsal, t6Ventral, t6Zv, T8, t8Arcs, t8Bulb, t8Dorsal, t8Rings, type T8Variant } from '../../tests/meshes';
 
 export { domeAt, heightAt, T1, T6, t6Dorsal, t6Ventral, t6Zv, T8, t8Arcs, t8Bulb, t8Dorsal, t8Rings };
 
@@ -221,6 +221,13 @@ const halfConeAxis = (d: Vec3): Vec3 => {
 };
 export const HALF_CONE = { tip: halfConeAxis([0, 1, 0]), curved: halfConeAxis([0, 0, 1]) };
 export const halfConePly = (): MeshFile => ({ name: 'cone.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(mapped(halfCone(12, 8, 60), HALF_CONE_MOVE)) });
+/** A handaxe lying on its side in its file, its point away from +z: where its front, its tip and its right lie there. Its two faces are domes `front` and `back` mm high (110 × 70 mm). */
+const inAxeFile = rigid([1, 0.4, -0.2], 118, [-60, 210, 35]);
+const axeAxis = (v: Vec3): Vec3 => inAxeFile(v).map((x, i) => x - inAxeFile([0, 0, 0])[i]) as Vec3;
+export const HANDAXE = { front: axeAxis([0, 0, 1]), tip: axeAxis([0, 1, 0]), right: axeAxis([1, 0, 0]) };
+/** A point of it by its own coordinates (x to its right, y to its tip, z to its front; from the middle of its outline). */
+export const handaxePoint = (x: number, y: number, z: number): Vec3 => inAxeFile([x, y, z]);
+export const handaxePly = (front = 16, back = 13, name = 'handaxe.ply'): MeshFile => ({ name, mimeType: 'application/octet-stream', buffer: toBinaryPly(mapped(domedHandaxe(front, back), inAxeFile)) });
 /** T4 in few triangles: on neither side of its edge is there a centre of one within 2 mm, and its edges are longer than the surface average's slab. */
 export const coarseBiconePly = (): MeshFile => ({ name: 'coarse.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(bicone(T4.radius, T4.upper, T4.lower, 48, 3)) });
 

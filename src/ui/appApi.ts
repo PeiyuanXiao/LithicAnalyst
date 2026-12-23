@@ -3,6 +3,7 @@ import type { GmResult } from '../compute/gm';
 import type { RetouchAngleResult } from '../compute/retouchAngle';
 import type { SnapMode } from '../compute/surfacePath';
 import type { PlaneChoice, PlaneResult } from '../compute/planes';
+import type { FrameSize } from '../compute/profile';
 import type { SectionDirection, SectionPlace } from '../compute/sectionPlane';
 import type { FigureLayout, FigureSettings } from '../render/figure';
 import type { FillReason } from '../compute/fillRegions';
@@ -124,6 +125,8 @@ export interface AppApi {
   focusCurve(id: string): void;
   /** Null while the mesh is being measured (or without a mesh). */
   autoMeasurements(): AutoMeasurements | null;
+  /** The model's size along the specimen frame as it is now (null: there is none, or no model). */
+  frameSize(): FrameSize | null;
   /** The row of a measure (`group:item`) the pointer is on, after a moment drawn on the model (null: none). */
   hoverHint(key: string | null): void;
   /** The row of a measure with the keyboard's focus: drawn at once. */
@@ -159,6 +162,10 @@ export interface AppApi {
   turnFrame(deg: number, base?: number[], axis?: import('../core/frame').FrameAxis): void;
   flipFrame(): void;
   clearFrame(): void;
+  /** What tells the faces and the ends apart along a frame that a computation made, or was turned from one (null: none such, or nothing to tell them by); `pending`: being worked out, the last known meanwhile. */
+  frameEvidence(): { evidence: import('../compute/normalFrame').FrameEvidence | null; pending: boolean } | null;
+  /** The user has seen that the frame puts the right face and the right end first. */
+  confirmFrame(): void;
   /** Put the camera on the specimen frame (in a short transition). */
   viewFrame(): void;
   readonly figure: FigureSettings;
@@ -210,8 +217,6 @@ export interface AppApi {
   readonly problemsOpen: boolean;
   setProblems(open: boolean, focus?: number | null): void;
   problemFocus(): number | null;
-  /** Landmarks in export order, sliders and semilandmark points (follows the curves). */
-  landmarkTable(): import('../compute/landmarks').LandmarkTable;
   /** Landmark names carried over from the last specimen: the next one to use (null when used up), or null when not in use. */
   nameQueue(): { next: string | null } | null;
   /** The landmark names of the last specimen (empty when there are none). */
@@ -237,7 +242,7 @@ export interface AppApi {
    * The open folder: its models (paths), which one is open (−1: none of them), which have a
    * project and of which type (null: no project, or not read yet), and (read-only folder) how many edited models were not downloaded.
    */
-  workspaceInfo(): { name: string; writable: boolean; meshes: string[]; index: number; started: boolean[]; toAlign: boolean[]; types: Array<import('../core/fields').SpecimenType | null>; completion: Array<{ done: number; total: number } | null>; gm: Array<{ done: boolean; flagged: number } | null>; template: string | null; undownloaded: number } | null;
+  workspaceInfo(): { name: string; writable: boolean; meshes: string[]; index: number; started: boolean[]; toAlign: boolean[]; types: Array<import('../core/fields').SpecimenType | null>; completion: Array<{ done: number; total: number } | null>; gm: Array<import('../compute/gmTemplate').GmStanding | null>; template: string | null; framesToCheck: boolean[]; undownloaded: number } | null;
   openWorkspaceMesh(i: number): Promise<void>;
   stepWorkspace(step: number): void;
   /** Open the next model without a project. */
@@ -270,7 +275,7 @@ export interface AppApi {
   configStatus(): ConfigStatus | null;
   /** The configuration panel's content changed: keep it inside the view. */
   fitConfigPanel(): void;
-  /** Which side of a closed curve's plane is A for a new symmetry reference on it: the side with more scars, when even toward the viewer. */
+  /** Which side of an edge's plane is A for a new symmetry reference on it (`curveId`: one of its curves): the side with more scars, when even toward the viewer. */
   symmetryUpHint(curveId: string): Vec3;
   /** Stand the bicone on this closed curve: the symmetry reference on it (found or made) and the model, in one step. */
   useEdgeCurve(curveId: string): void;
@@ -292,7 +297,7 @@ export interface AppApi {
   facesOpen(): boolean;
   /** A curve's edge angles (null: not measured, or not yet). */
   edgeAngleResult(curveId: string): import('../compute/edgeAngle').EdgeAngleResult | null;
-  /** A curve's waviness and roughness (null: not measured, or not yet). */
+  /** The waviness and roughness of the edge a curve is of (null: not measured, or not yet). */
   edgeSinuosity(curveId: string): import('../compute/sinuosity').EdgeSinuosity | null;
   /** The mesh's mean edge length in mm when it is too coarse for the surface average at a distance, in % of S (null: it is not). */
   coarseMesh(pct: number): number | null;
@@ -312,6 +317,8 @@ export interface AppApi {
   gmCandidates(): { landmarks: string[]; curves: string[]; regions: string[] };
   /** The open specimen as the template, its points laid (again, by another seed, when it is). */
   layGmTemplate(): Promise<void>;
+  /** The same with the lists filled anew by the specimen's own annotations (asked first when there are any). */
+  useAsGmTemplate(): Promise<void>;
   /** A template is being laid. */
   gmLayingNow(): boolean;
   retouchAngleResult(curveId: string): RetouchAngleResult | null;

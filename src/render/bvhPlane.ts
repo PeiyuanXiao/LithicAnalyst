@@ -4,6 +4,7 @@ import { faceNormal, type SurfaceQuery } from '../compute/igesAlign';
 import type { Vec3 } from '../core/types';
 import type { RayCandidates } from '../compute/gm';
 import type { PlaneCandidates } from '../compute/meshSection';
+import { faceNearest } from '../compute/triangleBvh';
 
 /** The triangles a line may cross, from the mesh's BVH (null without one: the line then looks at all of them). */
 export function bvhRayCandidates(geometry: THREE.BufferGeometry): RayCandidates | null {
@@ -55,6 +56,26 @@ export function bvhPlaneCandidates(geometry: THREE.BufferGeometry): PlaneCandida
       },
     });
   };
+}
+
+/** The triangle a point (relative to the mesh's positions) is taken to lie on, from the mesh's BVH, by the rule `TriangleBvh.faceAt` goes by too; −1 without a BVH. */
+export function bvhFaceAt(geometry: THREE.BufferGeometry, p: Vec3): number {
+  const bvh = geometry.boundsTree as unknown as MeshBVH | undefined;
+  if (!bvh || !geometry.index) return -1;
+  const q = new THREE.Vector3(p[0], p[1], p[2]);
+  const near = bvh.closestPointToPoint(q);
+  if (!near) return -1;
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const { min, max } = geometry.boundingBox!;
+  return faceNearest(p, { face: near.faceIndex, distance: near.distance }, min.distanceTo(max), geometry.getAttribute('position').array as ArrayLike<number>, geometry.index.array as ArrayLike<number>, (reach, show) => {
+    bvh.shapecast({
+      intersectsBounds: (box) => (box.distanceToPoint(q) <= reach ? INTERSECTED : NOT_INTERSECTED),
+      intersectsRange: (offset, count) => {
+        for (let t = offset; t < offset + count; t++) show(t);
+        return false;
+      },
+    });
+  });
 }
 
 /**

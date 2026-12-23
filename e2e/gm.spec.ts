@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { T1, t1Ply, t2Ply, t3Ply, type Vec3 } from './fixtures/meshes';
-import { curveClick, displayPanel, expect, exportAvailable, exportFile, folderPaths, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, specimenPanel, state, test, toScreen } from './helpers';
+import { curveClick, displayPanel, expect, exportAvailable, exportZip, folderPaths, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, specimenPanel, state, test, toScreen, unfold } from './helpers';
 
 const gm = (page: Page) => page.evaluate(() => window.lithicanalyst.gm());
 /** 3 fixed; the edge's 48 and the outline's 3 × 8 between their ends; the grids. */
@@ -71,6 +71,9 @@ test('a flake\'s points: as configured, in the exports with their sliding defini
   await loadMesh(page, t1Ply());
   await setFlake(page);
   await annotate(page);
+  // closed until it is opened, with the total in its title
+  await expect(page.locator('#sec-gm')).not.toHaveAttribute('open');
+  await expect(page.locator('#gm-total-badge')).toHaveText(String(DEFAULT_TOTAL));
   await openSection(page, 'gm');
   await expect.poll(async () => (await gm(page))?.complete ?? false).toBe(true);
   expect((await gm(page))!.rows.length).toBe(DEFAULT_TOTAL);
@@ -82,12 +85,22 @@ test('a flake\'s points: as configured, in the exports with their sliding defini
   await expect(page.locator('#gm-count-platform')).toHaveText('32');
   await expect(page.locator('#gm-total')).toContainText(String(DEFAULT_TOTAL));
   await expect(page.locator('#gm-incomplete')).toBeHidden();
+  // the numbers are set among the details, which wait to be opened
+  await expect(page.locator('#gm-more')).not.toHaveAttribute('open');
+  await expect(page.locator('#gm-edge-points')).toBeHidden();
 
-  // the display shows them, or not
-  await displayPanel(page);
+  // the points in the view, or not: said here alone
+  const drawn = () => page.evaluate(() => window.lithicanalyst.gmDrawn());
   await expect(page.locator('#gm-show')).not.toBeChecked();
+  expect((await drawn())?.shown ?? false).toBe(false);
   await page.locator('#gm-show').check();
+  // (the three landmarks are drawn as such: the point of percussion with the arrow, the ends as landmarks)
+  await expect.poll(async () => (await drawn())?.shown ?? false).toBe(true);
+  expect((await drawn())!.points).toBe(DEFAULT_TOTAL - 3);
+  await displayPanel(page);
+  await expect(page.locator('#display-panel #gm-show')).toHaveCount(0);
   await page.keyboard.press('Escape');
+  await unfold(page, 'gm-more');
 
   // fewer points: recomputed, no annotation changed, one undo step
   const before = await state(page);
@@ -109,42 +122,44 @@ test('a flake\'s points: as configured, in the exports with their sliding defini
   await page.locator('#gm-dorsal-on').uncheck();
   await expect.poll(async () => (await gm(page))?.surfaces.length).toBe(182);
   await page.locator('#gm-dorsal-on').check();
-  await page.locator('#gm-fixed-pop').uncheck();
+  await page.locator('#gm-fixed-pop-on').uncheck();
   await expect.poll(async () => (await gm(page))?.rows[0].name).toBe('platform_left');
-  await page.locator('#gm-fixed-pop').check();
+  await page.locator('#gm-fixed-pop-on').check();
   await setNumber(page, '#gm-edge-points', 30);
   await expect.poll(async () => (await gm(page))?.rows.length).toBe(DEFAULT_TOTAL - 20);
 
   // the exports go with the number of points
-  const table = await exportFile(page, 'gm-csv');
-  expect(table.name).toBe('t1_gm_landmarks.csv');
-  const rows = parseCsv(table.text);
+  const tables = await exportZip(page, 'gm');
+  expect(Object.keys(tables)).toEqual(['gm_landmarks', 'gm_curves', 'gm_surfaces', 'gm_land_pairs'].map((n) => `gm/t1_${n}.csv`));
+  const rows = parseCsv(tables['gm/t1_gm_landmarks.csv']);
   expect(rows.length).toBe(DEFAULT_TOTAL - 20);
   expect(rows[0]).toMatchObject({ index: '1', name: 'pop', kind: 'fixed', set_id: '' });
   expect(new Set(rows.map((r) => r.kind))).toEqual(new Set(['fixed', 'curve', 'surface']));
-  const tps = await exportFile(page, 'gm-tps');
-  expect(tps.name).toBe('t1_gm_landmarks.tps');
-  expect(tps.text.split('\n')[0].trim()).toBe(`LM3=${DEFAULT_TOTAL - 20}`);
-  const curves = await exportFile(page, 'gm-curves');
-  expect(curves.name).toBe('t1_gm_curves.csv');
-  expect(curves.text.trim().split('\n')[0]).toBe('before,slide,after');
-  const sliding = parseCsv(curves.text);
+  const curves = tables['gm/t1_gm_curves.csv'];
+  expect(curves.trim().split('\n')[0]).toBe('before,slide,after');
+  const sliding = parseCsv(curves);
   expect(sliding.length).toBe(28 + 24);
   // the edge begins on the left end, a fixed point that does not slide
   expect(sliding[0].before).toBe('2');
   expect(sliding.every((r) => !['1', '2', '3'].includes(r.slide))).toBe(true);
-  const surfaces = await exportFile(page, 'gm-surfaces');
-  expect(surfaces.name).toBe('t1_gm_surfaces.csv');
-  const listed = parseCsv(surfaces.text);
+  const listed = parseCsv(tables['gm/t1_gm_surfaces.csv']);
   expect(listed.length).toBe(332);
   expect(rows[Number(listed[0].index) - 1].kind).toBe('surface');
   // left and right in pairs, by the same numbers: the platform's ends first
-  const pairs = await exportFile(page, 'gm-land-pairs');
-  expect(pairs.name).toBe('t1_gm_land_pairs.csv');
-  const paired = parseCsv(pairs.text);
+  const pairs = tables['gm/t1_gm_land_pairs.csv'];
+  const paired = parseCsv(pairs);
   expect(paired[0]).toEqual({ left: '2', right: '3' });
   expect(paired.every((p) => rows[Number(p.left) - 1].kind === rows[Number(p.right) - 1].kind)).toBe(true);
-  expect(await page.evaluate(() => window.lithicanalyst.exportGmText('pairs'))).toBe(pairs.text);
+  expect(await page.evaluate(() => window.lithicanalyst.exportGmText('pairs'))).toBe(pairs);
+  // what it holds is said beside it; the other formats wait to be asked for
+  await page.locator('#btn-export').click();
+  await expect(page.locator('#export-rows-gm')).toHaveText(`${DEFAULT_TOTAL - 20} points · 1 specimen`);
+  await expect(page.locator('#export-file-gm')).toBeChecked();
+  await expect(page.locator('#export-file-gm-other')).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  const all = await exportZip(page, 'gm', 'gm-other');
+  expect(Object.keys(all)).toEqual([...Object.keys(tables), 'gm/t1_gm_landmarks.tps', 'gm/t1_gm_landmarks.fcsv']);
+  expect(all['gm/t1_gm_landmarks.tps'].split('\n')[0].trim()).toBe(`LM3=${DEFAULT_TOTAL - 20}`);
 
   // the file holds the configuration and the points
   const file = await page.evaluate(() => window.lithicanalyst.projectJson());
@@ -154,14 +169,13 @@ test('a flake\'s points: as configured, in the exports with their sliding defini
 
   // a core asks for none of this until its own lists are filled
   await setType(page, 'core');
-  await expect(page.locator('#gm-add-landmark')).toHaveCount(1);
+  await expect(page.locator('#gm-use-this')).toBeVisible();
+  await expect(page.locator('#gm-parts')).toBeHidden();
   await expect(page.locator('#gm-edge-on')).toHaveCount(0);
   await expect.poll(() => gm(page)).toBeNull();
-  await displayPanel(page);
   await expect(page.locator('#gm-show')).toBeHidden();
-  await page.keyboard.press('Escape');
   await page.locator('#btn-export').click();
-  await expect(page.locator('.export-list input[data-key="gm-csv"]')).toHaveCount(0);
+  await expect(page.locator('.export-list input[data-key="gm"]')).toHaveCount(0);
   await page.keyboard.press('Escape');
 });
 
@@ -181,10 +195,12 @@ test('without platform ends: incomplete, and it says what is missing; nothing to
   expect((await gm(page))!.complete).toBe(false);
   await expect(page.locator('#gm-incomplete')).toBeVisible();
   await expect(page.locator('#gm-missing li')).toHaveText(['No platform ends']);
-  for (const key of ['gm-tps', 'gm-csv', 'gm-curves', 'gm-surfaces']) expect(await exportAvailable(page, key)).toBe(false);
+  // (without a look into the details)
+  await expect(page.locator('#gm-more')).not.toHaveAttribute('open');
+  for (const key of ['gm', 'gm-other']) expect(await exportAvailable(page, key)).toBe(false);
 
   // a point platform: what needs no ends is whole
-  for (const id of ['#gm-fixed-platform_left', '#gm-fixed-platform_right', '#gm-platformOutline-on', '#gm-platform-on']) await page.locator(id).uncheck();
+  for (const id of ['#gm-fixed-platform_left-on', '#gm-fixed-platform_right-on', '#gm-platformOutline-on', '#gm-platform-on']) await page.locator(id).uncheck();
   await expect.poll(async () => (await gm(page))?.complete ?? false).toBe(true);
   const r = (await gm(page))!;
   await expect(page.locator('#gm-incomplete')).toBeHidden();
@@ -192,7 +208,7 @@ test('without platform ends: incomplete, and it says what is missing; nothing to
   // the edge begins and ends at the point of percussion
   expect(r.curves[0][0]).toBe(1);
   expect(r.curves[r.curves.length - 1][2]).toBe(1);
-  expect(await exportAvailable(page, 'gm-csv')).toBe(true);
+  expect(await exportAvailable(page, 'gm')).toBe(true);
 });
 
 test('T3: grids over both faces of an ellipsoid, within its edge', async ({ page }) => {
@@ -224,7 +240,7 @@ test('T3: grids over both faces of an ellipsoid, within its edge', async ({ page
   await page.keyboard.press('v');
   await page.keyboard.press('2');
   await openSection(page, 'gm');
-  for (const id of ['#gm-fixed-platform_left', '#gm-fixed-platform_right', '#gm-platformOutline-on', '#gm-platform-on']) await page.locator(id).uncheck();
+  for (const id of ['#gm-fixed-platform_left-on', '#gm-fixed-platform_right-on', '#gm-platformOutline-on', '#gm-platform-on']) await page.locator(id).uncheck();
   await expect.poll(async () => (await gm(page))?.complete ?? false).toBe(true);
   const r = (await gm(page))!;
   const ventral = r.rows.filter((x) => x.setId === 'ventral'), dorsal = r.rows.filter((x) => x.setId === 'dorsal');
@@ -255,6 +271,7 @@ test('a folder has one configuration: in its own file; the summary makes the poi
   await drawAxis(page);
   await page.keyboard.press('v');
   await openSection(page, 'gm');
+  await unfold(page, 'gm-more');
   await setNumber(page, '#gm-edge-points', 12);
   await expect.poll(async () => JSON.parse((await folderText(page, FILE)) ?? '{}').edge?.points).toBe(12);
 
@@ -269,19 +286,26 @@ test('a folder has one configuration: in its own file; the summary makes the poi
   // the summary, from the other model: a's stored points are of this configuration only once it was opened
   await page.locator('#btn-export').click();
   await page.locator('#export-scope-folder').click();
+  // (what the annotations tell: one of the two flakes has all it needs)
+  await expect(page.locator('#export-rows-folder-gm')).toHaveText(`${DEFAULT_TOTAL - 38} points · 1 specimen`);
+  await expect(page.locator('#export-folder-gm')).toBeChecked();
+  await page.locator('#export-folder-gm-other').check();
   await page.locator('.modal [data-choice="export"]').click();
   const find = async (name: string) => (await folderPaths(page)).find((p) => new RegExp(`^LithicAnalyst/exports/[^/]+/${name}$`).test(p)) ?? null;
   await expect.poll(() => find('manifest\\.json'), { timeout: 60_000 }).not.toBeNull();
-  const rows = parseCsv((await folderText(page, (await find('gm_landmarks\\.csv'))!))!);
+  const rows = parseCsv((await folderText(page, (await find('gm/gm_landmarks\\.csv'))!))!);
   expect(new Set(rows.map((r) => r.specimen_id))).toEqual(new Set(['a']));
   expect(rows.length).toBe(DEFAULT_TOTAL - 38);
-  const tps = (await folderText(page, (await find('gm_landmarks\\.tps'))!))!;
+  const tps = (await folderText(page, (await find('gm/gm_landmarks\\.tps'))!))!;
   expect(tps.match(/LM3=/g)!.length).toBe(1);
-  expect(await find('gm_curves\\.csv')).not.toBeNull();
-  expect(await find('gm_surfaces\\.csv')).not.toBeNull();
+  for (const name of ['gm/gm_curves\\.csv', 'gm/gm_surfaces\\.csv', 'gm/a_gm_landmarks\\.fcsv']) expect(await find(name)).not.toBeNull();
+  expect(await find('gm_landmarks\\.csv')).toBeNull();
   const manifest = JSON.parse((await folderText(page, (await find('manifest\\.json'))!))!);
   expect(manifest.parameters.gm.edge.points).toBe(12);
   expect(manifest.gmSkipped).toEqual([{ file: 'b.ply', id: 'b', missing: ['platform_ends', 'edge', 'platform_outline'] }]);
+  expect(manifest.files).toContain('gm/gm_landmarks.csv');
+  const face = { rows: 15, cols: 10 };
+  expect(manifest.gm).toEqual({ method: 'grid', configVersion: 3, grids: { ventral: face, dorsal: face, platform: { rows: 4, cols: 8 } }, template: null, seed: null, framesToCheck: null });
   // the model that was open stays open
   await expect.poll(meshName).toBe('b.ply');
 });

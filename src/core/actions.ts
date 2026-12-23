@@ -32,6 +32,7 @@ import {
   type Command,
 } from './commands';
 import { editedCompletion, type CurveShape } from './curveGeometry';
+import { ringOf } from './edgeRings';
 import { emptyCorrections, hasFaceCorrections, joinKey } from '../compute/configuration';
 import { orderSequences, relationInputs } from '../compute/relations';
 import type { RetouchStation } from '../compute/retouchAngle';
@@ -45,7 +46,7 @@ import { backRidges, curveFieldByKey, defaultAttributes, defaultCurveAttributes,
 import { curveLabelForNumber, labelForNumber, nowIso, uuid } from './ids';
 import { landmarkData, symmetryData, type LandmarkData, type ProjectStore, type SymmetryData } from './store';
 import { retouchSettingsOf, type RetouchAxisChoice, type RetouchSettings } from './types';
-import type { GmConfig, ImportRecord, Sampling, SamplingKind, SamplingSet, SamplingSweep, AttributeValue, ConfigCorrections, Curve, CurveCompletion, Landmark, Measurement, MeasureType, Plane, PlaneReference, ProjectState, Region, RegionType, Relation, RelationKind, Scar, ScarWithVector, Section, SemilandmarkSet, Sequence, SpecimenFrame, SpecimenInfo, SymmetryRef, SymmetrySource, TechnologicalAxis, Vec3, WorkingEdge } from './types';
+import type { GmConfig, ImportRecord, Sampling, SamplingKind, SamplingSet, SamplingSweep, AttributeValue, ConfigCorrections, Curve, CurveCompletion, Landmark, Measurement, MeasureType, Plane, PlaneReference, ProjectState, Region, RegionType, Relation, RelationKind, Scar, ScarWithVector, Section, Sequence, SpecimenFrame, SpecimenInfo, SymmetryRef, SymmetrySource, TechnologicalAxis, Vec3, WorkingEdge } from './types';
 import { copy, distance } from './vec';
 
 /** High-level, undoable operations. UI code calls these, never the store's "_" methods. */
@@ -281,11 +282,26 @@ function edgesOfCurvesGone(store: ProjectStore, labelKey: string, ids: readonly 
   return [setEdges(store, labelKey, st.workingEdges.filter((e) => !ids.includes(e.curveId)), st.nextWorkingEdgeNumber)];
 }
 
+/**
+ * A symmetry reference on an edge holds one of its curves. When that one is no piece of an edge any more (`curves`: those there will be) and
+ * others of its edge are left, the reference goes on with the first of these.
+ */
+function referencesKept(store: ProjectStore, labelKey: string, id: string, curves: readonly Curve[]): Command[] {
+  const st = store.state;
+  const holds = (s: SymmetryRef) => s.source.kind === 'curve' && s.source.curveId === id;
+  if (!st.symmetry.some(holds) || ringOf({ curves, specimen: st.specimen }, id)) return [];
+  const next = ringOf(st, id)?.curves.find((c) => c.id !== id);
+  if (!next) return [];
+  const before = symmetryData(st), after = structuredClone(before);
+  for (const s of after.symmetry) if (holds(s)) Object.assign(s, { source: { kind: 'curve', curveId: next.id }, modifiedAt: nowIso() });
+  return [new SetSymmetryCommand(labelKey, before, after)];
+}
+
 export function deleteCurve(store: ProjectStore, id: string): void {
   const c = store.curve(id);
   if (!c) return;
   const left = store.state.curves.filter((x) => x.id !== id);
-  const parts: Command[] = [new DeleteCurveCommand(id), ...edgesOfCurvesGone(store, 'cmd.deleteCurve', [id]), ...autoRegionChanges(store, { curves: left, axis: store.state.flake.axis }, c.points[0]), ...endChanges(store, left, 'cmd.deleteCurve')];
+  const parts: Command[] = [...referencesKept(store, 'cmd.deleteCurve', id, left), new DeleteCurveCommand(id), ...edgesOfCurvesGone(store, 'cmd.deleteCurve', [id]), ...autoRegionChanges(store, { curves: left, axis: store.state.flake.axis }, c.points[0]), ...endChanges(store, left, 'cmd.deleteCurve')];
   store.history.execute(parts.length === 1 ? parts[0] : new CompoundCommand('cmd.deleteCurve', parts));
 }
 
@@ -301,7 +317,9 @@ function updateCurve(
   const after = structuredClone(before);
   change(after);
   after.modifiedAt = nowIso();
-  store.history.execute(new UpdateCurveCommand(labelKey, structuredClone(before), after, mergeKey));
+  const update = new UpdateCurveCommand(labelKey, structuredClone(before), after, mergeKey);
+  const kept = referencesKept(store, labelKey, id, store.state.curves.map((c) => (c.id === id ? after : c)));
+  store.history.execute(kept.length ? new CompoundCommand(labelKey, [...kept, update]) : update);
 }
 
 /** A change of a curve's points: with what follows from them, in one step. */
@@ -364,8 +382,9 @@ function setCurveType(store: ProjectStore, c: Curve, value: AttributeValue): voi
   // (made a retouch curve anew, it starts anew)
   if (value === 'retouch') delete after.retouchSide;
   const update = new UpdateCurveCommand('cmd.editField', structuredClone(c), after);
-  const { replaced, regions } = typeChanges(store, after, store.state.curves.map((x) => (x.id === c.id ? after : x)), 'cmd.editField');
-  const parts = [...replaced, update, ...regions];
+  const curves = store.state.curves.map((x) => (x.id === c.id ? after : x));
+  const { replaced, regions } = typeChanges(store, after, curves, 'cmd.editField');
+  const parts = [...referencesKept(store, 'cmd.editField', c.id, curves), ...replaced, update, ...regions];
   store.history.execute(parts.length === 1 ? parts[0] : new CompoundCommand('cmd.editField', parts));
 }
 
@@ -963,13 +982,9 @@ export const reorderLandmark = (store: ProjectStore, id: string, index: number):
     d.landmarks.splice(Math.max(0, Math.min(index, d.landmarks.length)), 0, l);
   });
 
-/** A landmark out of the list; semilandmark sets that ended at it run to the curve's end instead. */
+/** A landmark out of the list. */
 function removeLandmark(d: LandmarkData, id: string): void {
   d.landmarks = d.landmarks.filter((x) => x.id !== id);
-  for (const q of d.semilandmarks) {
-    if (q.startLandmarkId === id) touch(q).startLandmarkId = null;
-    if (q.endLandmarkId === id) touch(q).endLandmarkId = null;
-  }
 }
 
 /**
@@ -1034,32 +1049,6 @@ export function placePlatformEnd(store: ProjectStore, point: Vec3): string {
   changeLandmarks(store, 'cmd.addLandmark', (d) => void d.landmarks.push(structuredClone(lm)));
   return lm.id;
 }
-
-/** New curve semilandmarks on a curve (10 points by default). */
-export function addSemilandmarkSet(store: ProjectStore, curveId: string, count = 10): SemilandmarkSet {
-  const n = store.state.nextSemilandmarkNumber;
-  const t = nowIso();
-  const set: SemilandmarkSet = { id: uuid(), label: `SL${n}`, curveId, count, startLandmarkId: null, endLandmarkId: null, createdAt: t, modifiedAt: t };
-  changeLandmarks(store, 'cmd.addSemilandmarks', (d) => {
-    d.semilandmarks.push(structuredClone(set));
-    d.nextSemilandmarkNumber = n + 1;
-  });
-  return set;
-}
-
-export function updateSemilandmarkSet(store: ProjectStore, id: string, patch: Partial<Pick<SemilandmarkSet, 'curveId' | 'count' | 'startLandmarkId' | 'endLandmarkId'>>): void {
-  const count = patch.count;
-  if (count !== undefined && !(Number.isInteger(count) && count >= 1)) return;
-  changeLandmarks(store, 'cmd.editSemilandmarks', (d) => {
-    const q = d.semilandmarks.find((x) => x.id === id);
-    if (q && Object.entries(patch).some(([k, v]) => q[k as keyof typeof patch] !== v)) Object.assign(touch(q), patch);
-  }, 'count' in patch ? `semi-count:${id}` : null);
-}
-
-export const deleteSemilandmarkSet = (store: ProjectStore, id: string): void =>
-  changeLandmarks(store, 'cmd.deleteSemilandmarks', (d) => {
-    d.semilandmarks = d.semilandmarks.filter((x) => x.id !== id);
-  });
 
 // ---------------------------------------------------------------- symmetry
 
@@ -1175,6 +1164,14 @@ export function updateSpecimen(store: ProjectStore, patch: Partial<SpecimenInfo>
     : null;
   store.history.execute(new SetSpecimenCommand(structuredClone(before), after, merge ? `specimen:${key}` : null, config));
   return !!config;
+}
+
+/** The user has seen that the specimen frame puts the right face and the right end first (one undo step); false when there is nothing to check. */
+export function checkFrame(store: ProjectStore): boolean {
+  const f = store.state.specimen.frame;
+  if (!f || f.checked) return false;
+  updateSpecimen(store, { frame: { ...structuredClone(f), checked: true } }, false);
+  return true;
 }
 
 /** Whether the folder's default frame is to be given to this specimen: a core or generic one that has no frame and never was given it. */
@@ -1350,7 +1347,7 @@ export function setTechnologicalAxis(store: ProjectStore, input: NewAxisInput): 
   parts.push(new SetLandmarksCommand('cmd.setAxis', lmBefore, lmAfter));
   parts.push(...autoRegionChanges(store, { curves: st.curves, axis }, input.start));
   const before = st.specimen;
-  const frame: SpecimenFrame | null = axis.matrix ? { matrix: [...axis.matrix], source: TECHNOLOGICAL_FRAME } : isTechnologicalFrame(before.frame) ? null : before.frame;
+  const frame: SpecimenFrame | null = axis.matrix ? { matrix: [...axis.matrix], source: TECHNOLOGICAL_FRAME, checked: true } : isTechnologicalFrame(before.frame) ? null : before.frame;
   if (JSON.stringify(frame) !== JSON.stringify(before.frame)) parts.push(new SetSpecimenCommand(structuredClone(before), { ...structuredClone(before), frame: structuredClone(frame) }));
   store.history.execute(new CompoundCommand('cmd.setAxis', parts));
   return axis;
@@ -1365,11 +1362,7 @@ export function deleteTechnologicalAxis(store: ProjectStore): void {
   const lmAfter = structuredClone(lmBefore);
   const pop = lmAfter.landmarks.find((l) => l.code === 'pop');
   if (pop) {
-    lmAfter.landmarks = lmAfter.landmarks.filter((l) => l !== pop);
-    for (const q of lmAfter.semilandmarks) {
-      if (q.startLandmarkId === pop.id) touch(q).startLandmarkId = null;
-      if (q.endLandmarkId === pop.id) touch(q).endLandmarkId = null;
-    }
+    removeLandmark(lmAfter, pop.id);
     parts.push(new SetLandmarksCommand('cmd.deleteAxis', lmBefore, lmAfter));
   }
   parts.push(...autoRegionChanges(store, { curves: st.curves, axis: null }, st.flake.axis.start));

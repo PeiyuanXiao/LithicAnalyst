@@ -1,10 +1,9 @@
 import type { Page } from '@playwright/test';
 import { boxPly, boxPoint, spherePly, SPHERE, type Vec3 } from './fixtures/meshes';
-import { counts, curveClick, dist, download, expect, exportFile, fileMenu, loadMesh, nextFrames, openApp, openSection, parseCsv, state, test, toScreen, viewFromTop, waitForMesh } from './helpers';
+import { counts, curveClick, dist, download, expect, exportFile, fileMenu, loadMesh, nextFrames, openApp, parseCsv, state, test, toScreen, viewFromTop, waitForMesh } from './helpers';
 
 const table = (page: Page) => page.evaluate(() => window.lithicanalyst.landmarkTable());
 const names = async (page: Page) => (await state(page)).landmarks.map((l) => l.name);
-const xs = async (page: Page) => (await table(page)).sets[0].points.map((p) => +(p[0] - boxPoint(0, 0, 0)[0]).toFixed(3) + 0);
 
 /** Landmark tool: place a landmark exactly where clicked (Shift: no snapping). */
 async function place(page: Page, p: Vec3): Promise<void> {
@@ -17,7 +16,7 @@ async function place(page: Page, p: Vec3): Promise<void> {
   await expect.poll(async () => (await state(page)).landmarks.length).toBe(before + 1);
 }
 
-test('places, names, orders and moves landmarks; semilandmarks follow; exports agree', async ({ page, browser }) => {
+test('places, names, orders and moves landmarks; exports agree', async ({ page, browser }) => {
   const ply = boxPly();
   await openApp(page);
   await loadMesh(page, ply);
@@ -52,32 +51,10 @@ test('places, names, orders and moves landmarks; semilandmarks follow; exports a
   await expect.poll(() => names(page)).toEqual(['apex', 'LM2', 'LM1']);
   await page.keyboard.press('ControlOrMeta+z');
 
-  // four semilandmarks on the curve between LM1 and LM2
-  await page.locator('#semilandmark-add').click();
-  await expect(page.locator('#semilandmark-list .semilandmark-row')).toHaveCount(1);
-  await page.locator('#semilandmark-count').fill('4');
-  st = await state(page);
-  await page.locator('#semilandmark-start').selectOption(st.landmarks[1].id);
-  await page.locator('#semilandmark-end').selectOption(st.landmarks[2].id);
-  await expect.poll(() => xs(page)).toEqual([-9, -3, 3, 9]);
-  let tb = await table(page);
-  expect(tb.rows.map((r) => [r.index, r.name, r.kind])).toEqual([
-    [1, 'apex', 'fixed'],
-    [2, 'LM1', 'fixed'],
-    [3, 'LM2', 'fixed'],
-    [4, 'SL1_1', 'curve'],
-    [5, 'SL1_2', 'curve'],
-    [6, 'SL1_3', 'curve'],
-    [7, 'SL1_4', 'curve'],
-  ]);
-  expect(tb.sliders).toEqual([
-    [2, 4, 5],
-    [4, 5, 6],
-    [5, 6, 7],
-    [6, 7, 3],
-  ]);
+  // the card has the landmarks alone: points along a curve are asked for in the GM configuration
+  await expect(page.locator('#sec-landmarks select, #sec-landmarks input[type="number"]')).toHaveCount(0);
 
-  // drag LM1 along the curve: the semilandmarks follow
+  // drag LM1 along the curve
   await page.keyboard.press('k');
   const from = await toScreen(page, boxPoint(-15, -5, 5));
   const to = await toScreen(page, boxPoint(-10, -5, 5));
@@ -87,22 +64,15 @@ test('places, names, orders and moves landmarks; semilandmarks follow; exports a
   await page.mouse.move(to.x, to.y, { steps: 6 });
   await page.mouse.up();
   await page.keyboard.up('Shift');
-  await expect.poll(() => xs(page)).toEqual([-5, 0, 5, 10]);
+  await expect.poll(async () => dist((await state(page)).landmarks[1].point, boxPoint(-10, -5, 5))).toBeLessThan(0.2);
   expect((await state(page)).landmarks).toHaveLength(3);
-  // deleting the curve leaves the set without points; undo brings them back
-  await openSection(page, 'curves');
-  await page.locator('#curve-list .curve-row').first().click();
-  await page.keyboard.press('Delete');
-  await expect(page.locator('#semilandmark-list .arrow-len')).toHaveText('—');
-  await page.keyboard.press('ControlOrMeta+z');
-  await expect(page.locator('#semilandmark-list .arrow-len')).toHaveText('4');
-
-  // exports: the same seven points everywhere
-  tb = await table(page);
+  // exports: the same three points everywhere
+  const tb = await table(page);
+  expect(tb.rows.map((r) => [r.index, r.name, r.kind])).toEqual([[1, 'apex', 'fixed'], [2, 'LM1', 'fixed'], [3, 'LM2', 'fixed']]);
   const tps = await exportFile(page, 'landmarks-tps');
   expect(tps.name).toBe('box_landmarks.tps');
   const lines = tps.text.trim().split('\n');
-  expect([lines[0], lines[8], lines.length]).toEqual(['LM3=7', 'ID=box', 9]);
+  expect([lines[0], lines[4], lines.length]).toEqual(['LM3=3', 'ID=box', 5]);
   expect(lines[1].split(' ').map(Number)).toEqual(tb.rows[0].point.map((v) => +v.toFixed(6)));
   const fcsv = await exportFile(page, 'landmarks-fcsv');
   expect(fcsv.name).toBe('box_landmarks.fcsv');
@@ -110,9 +80,10 @@ test('places, names, orders and moves landmarks; semilandmarks follow; exports a
   expect(fcsv.text.split('\n')[3]).toMatch(/^1,[-\d.]+,[-\d.]+,[-\d.]+,0,0,0,1,1,1,0,apex,,$/);
   const csv = await exportFile(page, 'landmarks-csv');
   expect(parseCsv(csv.text).map((r) => [r.index, r.name, r.kind, r.set_id])).toEqual(tb.rows.map((r) => [String(r.index), r.name, r.kind, r.setId]));
-  const sliders = await exportFile(page, 'sliders');
-  expect(sliders.name).toBe('box_sliders.csv');
-  expect(sliders.text).toBe('before,slider,after\n2,4,5\n4,5,6\n5,6,7\n6,7,3\n');
+  await page.locator('#btn-export').click();
+  await expect(page.locator('.export-list input[data-key="landmarks-csv"]')).toHaveCount(1);
+  await expect(page.locator('.export-list input[data-key="sliders"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
 
   // figure: landmarks drawn as dots in the view from the top
   await page.keyboard.press('Shift+M');
@@ -121,13 +92,12 @@ test('places, names, orders and moves landmarks; semilandmarks follow; exports a
   const fig = await page.evaluate(() => window.lithicanalyst.figure('svg'));
   const front = /<g id="view-front"[\s\S]*?<\/g>\n<\/g>/.exec(fig!.data)?.[0] ?? '';
   expect(front.match(/<circle class="fixed"/g)).toHaveLength(3);
-  expect(front.match(/<circle class="curve"/g)).toHaveLength(4);
   await page.locator('#app-mode-annotate').click();
 
   // save, reopen
   st = await state(page);
   const saved = await download(page, () => page.locator('#btn-save-project').click());
-  expect(JSON.parse(saved.text).derived.landmarks.sliders).toEqual(tb.sliders);
+  expect(JSON.parse(saved.text).derived.landmarks).toEqual({ rows: tb.rows });
   const context = await browser.newContext();
   const fresh = await context.newPage();
   await openApp(fresh);
@@ -137,7 +107,6 @@ test('places, names, orders and moves landmarks; semilandmarks follow; exports a
   await (await chooser).setFiles({ name: saved.name, mimeType: 'application/json', buffer: Buffer.from(saved.text) });
   await waitForMesh(fresh, 'box.ply');
   await expect.poll(async () => (await state(fresh)).landmarks).toEqual(st.landmarks);
-  expect((await state(fresh)).semilandmarks).toEqual(st.semilandmarks);
   expect(await table(fresh)).toEqual(tb);
   await context.close();
 });

@@ -163,7 +163,7 @@ describe('legend items', () => {
     arrows: [e('completeness:bulb_complete', 1, '#a'), e('completeness:point_complete', 0, '#b'), e('completeness:bulb_complete', 1, '#a'), {}],
     curves: [e('edge', 2), e('scar_boundary', 0), e('edge', 2)],
     planes: [e('P2', 1), e('P1', 0)],
-    landmarks: [e('semi', 1), e('fixed', 0), e('semi', 1)],
+    landmarks: [e('fixed', 0), e('fixed', 0)],
     regions: [{ key: 'scar', label: 'Scar', colors: ['#1'], rank: 0 }, { key: 'cortex', label: 'Cortex', colors: ['#2'], rank: 10 }, { key: 'scar', label: 'Scar', colors: ['#3'], rank: 0 }],
   };
 
@@ -192,7 +192,6 @@ describe('legend items', () => {
       'plane:P1',
       'plane:P2',
       'landmark:fixed',
-      'landmark:semi',
     ]);
     expect(items.find((x) => x.key === 'scar')!.colors).toEqual(['#1', '#3']);
   });

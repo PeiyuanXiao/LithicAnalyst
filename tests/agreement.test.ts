@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { angleBetween, assign, cohenKappa, compareObservers, curveDistance, fleissKappa, icc21, summarize, type ObserverData } from '../src/compute/agreement';
-import { addCurve, addLandmark, addMeasurement, addPlane, addScarVector, addSemilandmarkSet, setCurveAttribute, setRelation, setScarAttribute } from '../src/core/actions';
+import { addCurve, addLandmark, addMeasurement, addPlane, addScarVector, setCurveAttribute, setRelation, setScarAttribute } from '../src/core/actions';
 import { frameMatrix } from '../src/core/frame';
 import { ProjectStore } from '../src/core/store';
 import type { ProjectState, Vec3 } from '../src/core/types';
@@ -153,7 +153,7 @@ describe('comparing observers', () => {
     expect(angles.max).toBeCloseTo(45, 9);
   });
 
-  it('matches curves of one type, landmarks by name, semilandmarks by set and number, measurements by label', () => {
+  it('matches curves of one type, landmarks by name, measurements by label', () => {
     const a = new ProjectStore(), b = new ProjectStore();
     const line = (y: number): Vec3[] => [[0, y, 0], [10, y, 0]];
     const shape = (pts: Vec3[]) => ({ anchors: pts, points: pts, anchorIndex: [0, pts.length - 1], closed: false });
@@ -166,8 +166,6 @@ describe('comparing observers', () => {
     addLandmark(a, [0, 0, 0], 'apex');
     addLandmark(b, [3, 4, 0], 'apex');
     addLandmark(b, [9, 9, 9], 'base');
-    addSemilandmarkSet(a, ca.id, 3);
-    addSemilandmarkSet(b, cb.id, 3);
     addMeasurement(a, { type: 'distance', points: [[0, 0, 0], [3, 4, 0]] });
     addMeasurement(b, { type: 'distance', points: [[0, 0, 0], [6, 8, 0]] });
     const rows = compareObservers([observer('A', a), observer('B', b)], { gate: 2, faceArea: null });
@@ -178,11 +176,8 @@ describe('comparing observers', () => {
     expect([get('curve', 'all', 'matched'), get('curve', 'all', 'unmatched_b')]).toEqual([1, 1]);
     expect(get('landmark', 'apex', 'distance')).toBe(5);
     expect(get('landmark', 'base', 'distance')).toBeUndefined();
-    expect(rows.filter((r) => r.itemType === 'semilandmark').map((r) => [r.itemKey, +r.value.toFixed(9)])).toEqual([
-      ['SL1_1', 0.5],
-      ['SL1_2', 0.5],
-      ['SL1_3', 0.5],
-    ]);
+    // (what is made from the annotations is not compared)
+    expect([...new Set(rows.map((r) => r.itemType))]).toEqual(['arrow', 'curve', 'landmark', 'measurement']);
     expect(get('measurement', 'M1', 'difference')).toBe(5);
   });
 

@@ -1,23 +1,25 @@
 import { curveLength } from '../core/curveGeometry';
 import { measuresEdgeAngle, takesWorkingEdges } from '../core/fields';
 import { mmPerUnit } from '../core/format';
-import type { EdgeAngleCurve, EdgeSinuosityCurve, RetouchAngleCurve } from '../core/derived';
+import type { EdgeAngleCurve, RetouchAngleCurve, RingSinuosity } from '../core/derived';
+import { measuredRings, type EdgeRing } from '../core/edgeRings';
 import { retouchSettingsOf, type ProjectState, type Vec3 } from '../core/types';
 import { signedVolume } from './curvature';
 import { EDGE_ANGLE_METHODS, EDGE_ANGLE_STEP_MM, edgeAnglesOnSteps, edgeSectionsSteps, facesBeside, reachFor } from './edgeAngle';
+import { edgeOnMeshSteps } from './edgeRing';
 import { EPA_METHODS, flakeAngles, flakeMeasuresSteps, flakeWalksSteps, morphDimensionsSteps, type FlakeAngles, type FlakeMeasures, type FlakeResult, type MorphDimensions } from './flake';
 import { measuredLine } from './measuredLine';
 import { surfaceMeasuresSteps } from './measure';
 import { vertexNormalsSteps } from './meshGeometry';
 import { computePlane, type PlaneResult } from './planes';
 import { facePieces, meshFinderSteps, projectLayersSteps, regionFitsSteps, regionPieces, retouchLayerPieces, startRegionsOf, stationRegionsOf, stationSideDistance, type MeshFinder, type RegionMesh, type StartRegion, type StationRegions } from './projectRegions';
-import { facesOfPiecesSteps, polylineEdgesSteps, resolveRegions, startPiece, type Partition, type RegionResult, type RegionTotals } from './regions';
+import { facesOfPiecesSteps, resolveRegions, startPiece, type Partition, type RegionResult, type RegionTotals } from './regions';
 import { retouchSectionsSteps } from './retouchAngle';
 import { faceOfTrianglesSteps, retouchIndexSteps, segmentFrameSteps, type RetouchCurve, type RetouchIndices } from './retouchIndex';
 import { allPcts, distanceAt, specimenSize } from './sampling';
-import { edgeSinuositySteps } from './sinuosity';
+import { edgeSinuosity } from './sinuosity';
 import type { Steps } from './steps';
-import { meshMomentsSteps, noSourceValues, symmetryMeshSteps, symmetrySource, symmetrySteps, symmetryValues, type SymmetryValues } from './symmetry';
+import { meshMomentsSteps, noSourceValues, partingLineSteps, partingRings, symmetryMeshSteps, symmetrySource, symmetrySteps, symmetryValues, type EdgeFinder, type SymmetryValues } from './symmetry';
 import { triangleBvhSteps } from './triangleBvh';
 import { workingEdgeDetails, type WorkingEdgeRow } from './workingEdge';
 
@@ -44,8 +46,8 @@ export interface ProjectResults {
   /** With the retouch indices, whose columns of these rows go by the fitted length too; on another type of specimen with the regions. */
   workingEdges: WorkingEdgeRow[] | null;
   regions: { results: RegionResult[]; totals: RegionTotals; planes: PlaneResult[]; symmetry: SymmetryValues[]; startRegions: StartRegion[]; stationRegions: StationRegions[] } | null;
-  /** The curves' waviness and roughness. */
-  sinuosity: EdgeSinuosityCurve[] | null;
+  /** The edges' waviness and roughness. */
+  sinuosity: RingSinuosity[] | null;
 }
 
 /**
@@ -66,7 +68,7 @@ export function expectedAngleRows(st: Readonly<ProjectState>, curves: ReadonlyAr
 }
 
 /** The symmetry references' values, in their order: as the app has them once they are all there. `planes`: the project's, computed. */
-function* symmetryOfSteps(st: ProjectState, planes: readonly PlaneResult[], mesh: RegionMesh, closed: boolean, finder: MeshFinder): Steps<SymmetryValues[]> {
+function* symmetryOfSteps(st: ProjectState, planes: readonly PlaneResult[], onMesh: EdgeFinder, mesh: RegionMesh, closed: boolean, finder: MeshFinder): Steps<SymmetryValues[]> {
   if (!st.symmetry.length) return [];
   const { positions, index, offset: o } = mesh;
   const moments = yield* meshMomentsSteps(positions, index);
@@ -74,14 +76,13 @@ function* symmetryOfSteps(st: ProjectState, planes: readonly PlaneResult[], mesh
   const model = yield* symmetryMeshSteps(positions, index, closed, moments);
   const out: SymmetryValues[] = [];
   for (const ref of st.symmetry) {
-    const src = symmetrySource(ref, st, planes, centroid);
-    if (!src) {
-      out.push(noSourceValues(ref));
+    const src = symmetrySource(ref, st, planes, centroid, onMesh);
+    if (!src || typeof src === 'string') {
+      out.push(noSourceValues(ref, src ?? undefined));
       continue;
     }
     const { point, normal } = src.plane;
-    const curve = src.curveId ? st.curves.find((c) => c.id === src.curveId) : undefined;
-    const chain = curve ? yield* polylineEdgesSteps(curve.points, true, finder.nearestVertex, finder.edges, finder.path) : null;
+    const chain = src.edge && (yield* partingLineSteps(src.edge, finder.nearestVertex, finder.edges, finder.path)).chain;
     const plane = { point: [point[0] - o[0], point[1] - o[1], point[2] - o[2]] as Vec3, normal };
     out.push(symmetryValues(ref, yield* symmetrySteps(model, { plane, chain, closed }), o));
   }
@@ -99,11 +100,16 @@ export function* projectResultsSteps(st: ProjectState, mesh: RegionMesh, asked: 
   const { edge, bulb, bsa_level_mm, retouch_fit_pct } = st.sampling;
   const measures = type === 'flake' && asked.measures, retouch = type === 'flake' && asked.retouch;
   const out: ProjectResults = { angles: asked.angles ? { edge: [], flake: null } : null, measures: null, retouch: null, workingEdges: null, regions: null, sinuosity: null };
-  if (asked.sinuosity) {
+  // the edges found on the mesh: those measured, and those of open curves that a symmetry reference goes by
+  const measured = asked.sinuosity ? measuredRings(st) : [];
+  const parting = asked.regions ? partingRings(st) : [];
+  const found = new Map<string, ReturnType<EdgeFinder>>();
+  if (measured.length || parting.length) {
     const normals = yield* vertexNormalsSteps(positions, index);
-    out.sinuosity = [];
-    for (const c of st.curves) if (measuresEdgeAngle(c, type)) out.sinuosity.push({ curveId: c.id, ...(yield* edgeSinuositySteps(c, { positions, normals, offset })) });
+    for (const ring of [...measured, ...parting]) if (!found.has(ring.id)) found.set(ring.id, yield* edgeOnMeshSteps(ring, { positions, normals, offset }));
   }
+  const onMesh = (ring: EdgeRing) => found.get(ring.id) ?? null;
+  if (asked.sinuosity) out.sinuosity = measured.map((ring) => ({ curveIds: ring.curves.map((c) => c.id), ...edgeSinuosity(onMesh(ring), ring.closed) }));
   if (!(asked.angles || measures || retouch || asked.regions)) return out;
   const base = yield* surfaceMeasuresSteps(positions, index);
   const { meanEdge, volume } = base;
@@ -134,13 +140,13 @@ export function* projectResultsSteps(st: ProjectState, mesh: RegionMesh, asked: 
   const layers = yield* projectLayersSteps(st, mesh, finder);
   if (asked.regions) {
     const over = type === 'generic' ? null : { component: layers.upperComponent, partition: layers.upper, over: layers.over };
-    const found = resolveRegions(st.regions, layers.lowerComponent, layers.lower, base.surfaceArea, over, offset);
+    const resolved = resolveRegions(st.regions, layers.lowerComponent, layers.lower, base.surfaceArea, over, offset);
     const m = base.vertices.mean, vertices = { ...base.vertices, mean: [m[0] + offset[0], m[1] + offset[1], m[2] + offset[2]] as Vec3 };
     const fits = yield* regionFitsSteps(st, layers, mesh, sign);
     const planes = st.planes.map((p) => computePlane(p, st, vertices, fits.get(p.id) ?? null));
     const pieceAt = (p: Vec3): number => (layers.upperBoundary.has(finder.nearestVertex(p)) ? -1 : (layers.upper.region[finder.faceAt(p)] ?? -1));
     const startRegions = startRegionsOf(st, layers.upperComponent, (v) => startPiece(v, { meanEdge, size }, pieceAt));
-    out.regions = { ...found, planes, symmetry: yield* symmetryOfSteps(st, planes, mesh, base.topology.closed, finder), startRegions, stationRegions: stationRegionsOf(st, layers, beside) };
+    out.regions = { ...resolved, planes, symmetry: yield* symmetryOfSteps(st, planes, onMesh, mesh, base.topology.closed, finder), startRegions, stationRegions: stationRegionsOf(st, layers, beside) };
     // each curve measured as a whole (a flake's working edges come with its retouch indices)
     if (type !== 'flake') out.workingEdges = workingEdgeDetails({ curves: st.curves.filter((c) => measuresEdgeAngle(c, type)).map((c) => ({ id: c.id, ...measuredLine(c, st), stations: stationsOf(c.id) })), edges: [], unit, retouch: null, volume }).map((d) => d.row);
   }

@@ -1,5 +1,6 @@
 import type { Vec3 } from '../core/types';
 import type { Adjacency } from './curvature';
+import { outlineSteps, vertexMeanSteps, wrap } from './edgeRing';
 import { vertexPca } from './meshGeometry';
 import { YIELD_EVERY, type Steps } from './steps';
 import { PathSearch, snapToFeature } from './surfacePath';
@@ -64,8 +65,6 @@ export type CompleteLoopResult =
 /** Vertices settled per step of a trace. */
 const TRACE_BUDGET = 20_000;
 
-const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
-
 /** The mean length of the mesh's edges (from at most about 100 000 vertices, evenly picked). */
 function* meanEdgeSteps(pos: ArrayLike<number>, adj: Adjacency): Steps<number> {
   const n = adj.offsets.length - 1;
@@ -117,15 +116,8 @@ export function* completeLoopSteps(input: CompleteLoopInput): Steps<CompleteLoop
   const e2: Vec3 = [n[1] * e1[2] - n[2] * e1[1], n[2] * e1[0] - n[0] * e1[2], n[0] * e1[1] - n[1] * e1[0]];
   const c = pca.mean;
   // ② the centre: the vertices' mean, on the plane
-  const count = Math.floor(pos.length / 3);
-  if (!count) return { ok: false, reason: 'edge' };
-  const ref: Vec3 = [pos[0], pos[1], pos[2]];
-  const mean = [0, 0, 0];
-  for (let v = 0; v < count; v++) {
-    if (v % YIELD_EVERY === 0) yield;
-    for (let k = 0; k < 3; k++) mean[k] += pos[3 * v + k] - ref[k];
-  }
-  const m: Vec3 = [0, 1, 2].map((k) => mean[k] / count + ref[k]) as Vec3;
+  if (pos.length < 3) return { ok: false, reason: 'edge' };
+  const m = yield* vertexMeanSteps(pos);
   const lift = (m[0] - c[0]) * n[0] + (m[1] - c[1]) * n[1] + (m[2] - c[2]) * n[2];
   const o: Vec3 = [m[0] - lift * n[0], m[1] - lift * n[1], m[2] - lift * n[2]];
   const angle = (p: Vec3) => {
@@ -140,30 +132,9 @@ export function* completeLoopSteps(input: CompleteLoopInput): Steps<CompleteLoop
   const from = angle(points[points.length - 1]);
   const gap = Math.max(0, 2 * Math.PI - Math.abs(turn));
   // ③ the outline over the gap: in each stretch of about `step` the vertex furthest from the centre
-  // (stretches centred every step from the curve's end, the ends themselves left out)
-  const bins = Math.round(gap / step);
-  const width = bins > 0 ? gap / bins : 0;
-  const best = new Int32Array(Math.max(0, bins)).fill(-1);
-  const far = new Float64Array(Math.max(0, bins));
-  if (bins > 1)
-    for (let v = 0; v < count; v++) {
-      if (v % YIELD_EVERY === 0) yield;
-      const dx = pos[3 * v] - o[0], dy = pos[3 * v + 1] - o[1], dz = pos[3 * v + 2] - o[2];
-      const x = dx * e1[0] + dy * e1[1] + dz * e1[2], y = dx * e2[0] + dy * e2[1] + dz * e2[2];
-      let along = dir * (Math.atan2(y, x) - from);
-      along -= 2 * Math.PI * Math.floor(along / (2 * Math.PI));
-      const k = Math.round(along / width);
-      if (k < 1 || k >= bins) continue;
-      const r = x * x + y * y;
-      if (best[k] < 0 || r > far[k]) {
-        best[k] = v;
-        far[k] = r;
-      }
-    }
-  const found: Array<{ k: number; v: number; r: number }> = [];
-  for (let k = 1; k < bins; k++) if (best[k] >= 0) found.push({ k, v: best[k], r: Math.sqrt(far[k]) });
+  const [found] = yield* outlineSteps(pos, o, e1, e2, [{ from, turn: gap, dir }], step);
   const outline = found.filter((p) => found.every((q) => Math.abs(q.k - p.k) > OUTLINE_REACH || p.r >= OUTLINE_KEEP * q.r));
-  if (bins > 1 && !outline.length) return { ok: false, reason: 'edge' };
+  if (Math.round(gap / step) > 1 && !outline.length) return { ok: false, reason: 'edge' };
   // ④ onto the ridge nearby
   const stops = [input.last];
   const around = [0];

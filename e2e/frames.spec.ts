@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { frameAxes } from '../src/core/frame';
 import { boxPly, coarseBiconePly, HALF_CONE, halfConePly, T4, t4Ply, twoAnglePly, type MeshFile, type Vec3 } from './fixtures/meshes';
-import { addDistances, exported, exportFile, exportFolder, expect, fileMenu, folderPaths, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, settled, state, test } from './helpers';
+import { addDistances, exported, exportFile, exportFolder, expect, fileMenu, folderPaths, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, settled, state, test, unfold } from './helpers';
 
 const frame = async (page: Page) => (await state(page)).specimen.frame;
 const meshName = (page: Page) => page.evaluate(() => window.lithicanalyst.state().mesh?.fileName ?? null);
@@ -46,7 +46,7 @@ test('automatic: the curved face toward the viewer, the point up; its file takes
   const a = frameAxes(f.matrix);
   expect(dot(a.z, HALF_CONE.curved)).toBeGreaterThan(0.99);
   expect(dot(a.y, HALF_CONE.tip)).toBeGreaterThan(0.99);
-  expect(f.normals).toMatchObject({ centroid: 'volume', parameters: { AREA_TIE: 1e-3, CENTROID_TIE: 1e-3 } });
+  expect(f.normals).toMatchObject({ centroid: 'volume', parameters: { CONVEXITY_CELL: 0.05, OPEN_SIZE: 0.8, CONVEXITY_TIE: 1e-3, CENTROID_TIE: 1e-3, CONVEXITY_SMALL: 0.03, CENTROID_SMALL: 0.01 } });
   await page.locator('#frame-view').click();
   await nextFrames(page);
   await page.screenshot({ path: 'test-results/34h/half-cone.png' });
@@ -76,16 +76,20 @@ test('automatic: the curved face toward the viewer, the point up; its file takes
   await expect(page.locator('#export-file-frames')).toBeEnabled();
   await expect(page.locator('#export-file-frames')).not.toBeChecked();
   await page.keyboard.press('Escape');
-  expect(await page.evaluate(() => window.lithicanalyst.exportFramesCsvText().trim().split('\n')[1])).toBe(`cone${','.repeat(13)}`);
+  expect(await page.evaluate(() => window.lithicanalyst.exportFramesCsvText().trim().split('\n')[1])).toBe(`cone${','.repeat(18)}`);
 });
 
-test('the orientation card: each axis’s row the same, flip beside the specimen’s view', async ({ page }) => {
+test('the orientation card: the front and the top in rows of their own, turning by hand folded away, each axis’s row the same', async ({ page }) => {
   await openApp(page, 'core');
   await loadMesh(page, boxPly());
   await page.locator('#app-mode-present').click();
   await openSection(page, 'orientation');
+  // (no frame: the two buttons, and nothing to confirm)
+  for (const id of ['#frame-flip', '#frame-upside-down', '#frame-confirm']) await expect(page.locator(id)).toBeDisabled();
   await page.locator('#frame-from-model').click();
-  await expect(page.locator('#frame-flip')).toBeEnabled();
+  for (const id of ['#frame-flip', '#frame-upside-down', '#frame-confirm']) await expect(page.locator(id)).toBeEnabled();
+  for (const id of ['#frame-front-more', '#frame-top-narrow', '#frame-evidence', '#frame-rot-cw', '#frame-fine-x']) await expect(page.locator(id)).toBeHidden();
+  await unfold(page, 'frame-turning');
   const left = async (sel: string) => {
     const b = (await page.locator(sel).boundingBox())!;
     return [b.x, b.width, b.y + b.height / 2].map(Math.round);
@@ -111,13 +115,24 @@ test('the orientation card: each axis’s row the same, flip beside the specimen
   };
   // the two of a row are opposite turns
   for (const [a, b] of [['#frame-rot-cw', '#frame-rot-ccw'], ['#frame-tilt-back', '#frame-tilt-forward'], ['#frame-swivel-left', '#frame-swivel-right']]) expect(await turns(a)).not.toEqual(await turns(b));
-  // flip: on the line of the view, not on the Y row
-  const [view, flip, swivel] = await Promise.all(['#frame-view', '#frame-flip', '#frame-swivel-left'].map(left));
-  expect(Math.abs(flip[2] - view[2])).toBeLessThanOrEqual(1);
-  expect(flip[2]).toBeGreaterThan(swivel[2] + 10);
-  const z = frameAxes((await frame(page))!.matrix).z;
+  // the front above the top, both above the turns, the confirming one and the view below them
+  const at = await Promise.all(['#frame-flip', '#frame-upside-down', '#frame-rot-ccw', '#frame-confirm', '#frame-view'].map(left));
+  expect(at[0][0]).toBe(at[1][0]);
+  expect(at[1][2]).toBeGreaterThan(at[0][2] + 10);
+  expect(at[2][2]).toBeGreaterThan(at[1][2] + 10);
+  expect(at[3][2]).toBeGreaterThan(at[2][2] + 10);
+  expect(at[4][2]).toBe(at[3][2]);
+  // flipped the other face is in front, up stays up; upside down the front stays in front
+  const axes = async () => frameAxes((await frame(page))!.matrix);
+  const a = await axes();
   await page.locator('#frame-flip').click();
-  expect(dot(frameAxes((await frame(page))!.matrix).z, z)).toBeCloseTo(-1, 9);
+  let b = await axes();
+  expect([dot(b.z, a.z), dot(b.y, a.y)]).toEqual([-1, 1]);
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.locator('#frame-upside-down').click();
+  b = await axes();
+  expect(dot(b.z, a.z)).toBeCloseTo(1, 9);
+  expect(dot(b.y, a.y)).toBeCloseTo(-1, 9);
   await page.locator('#sec-orientation').screenshot({ path: 'test-results/34h/card.png' });
 });
 
@@ -163,7 +178,7 @@ test('a folder’s default frame: for a core opened without one, once; a frame a
   await expect.poll(() => frame(page)).toBeNull();
   await open(2, 'c-set.ply');
   // one that has a frame: its own
-  expect(await frame(page)).toEqual(turned);
+  expect(await frame(page)).toEqual({ ...turned, checked: true });
   expect((await state(page)).specimen).not.toHaveProperty('defaultFrameApplied');
   await open(1, 'b-cone.ply');
   expect(await frame(page)).toBeNull();
@@ -190,10 +205,10 @@ test('a folder’s default frame: for a core opened without one, once; a frame a
     ['c-set', 'view', false],
     ['d-flake', '', true],
   ]);
-  expect(JSON.parse(await text('manifest.json')).parameters).toMatchObject({ normalFrame: { AREA_TIE: 1e-3, CENTROID_TIE: 1e-3 }, defaultFrame: 'model' });
+  expect(JSON.parse(await text('manifest.json')).parameters).toMatchObject({ normalFrame: { CONVEXITY_TIE: 1e-3, CENTROID_TIE: 1e-3 }, defaultFrame: 'model' });
 });
 
-test('the whole-model plane as the folder’s default frame: that of all the vertices, the side of more surface toward the viewer; named in the card and in frames.csv', async ({ page }) => {
+test('the whole-model plane as the folder’s default frame: that of all the vertices, the more convex side toward the viewer; named in the card and in frames.csv', async ({ page }) => {
   await mockFolder(page, 'dig', { 'a-box.ply': boxPly().buffer, 'b-cone.ply': halfConePly().buffer });
   await openApp(page, 'core');
   await openMockFolder(page);

@@ -11,12 +11,14 @@ import { FLAKE_PARAMETERS, type FlakeAngles, type FlakeGeometry, type FlakeMeasu
 import { WORKING_EDGE_PARAMETERS, type WorkingEdgeRow, type WorkingEdgesDerived } from '../compute/workingEdge';
 import { MEASURED_LINE_PARAMETERS, measuredLine } from '../compute/measuredLine';
 import { computePlane, type PlaneResult, type RegionFit } from '../compute/planes';
+import type { FrameSize } from '../compute/profile';
 import type { StartRegion, StationRegions } from '../compute/projectRegions';
 import type { RegionResult, RegionTotals } from '../compute/regions';
 import { landmarkTable, type LandmarkTable } from '../compute/landmarks';
 import { relationResults, type RelationResults } from '../compute/relations';
 import { SINUOSITY_PARAMETERS, type EdgeSinuosity } from '../compute/sinuosity';
 import { SYMMETRY_PARAMETERS, type SymmetryDerived, type SymmetryValues } from '../compute/symmetry';
+import type { EdgeRing } from './edgeRings';
 import { measurementUnit, measurementValue } from './measurements';
 import type { MeasureType, ProjectState, Vec3 } from './types';
 
@@ -67,8 +69,10 @@ export interface FlakeDerived {
 export type RetouchAngleCurve = RetouchAngleResult & { curveId: string };
 export type GmDerived = GmResult & { config: ReturnType<typeof gmConfigSummary> };
 export type EdgeAngleCurve = EdgeAngleResult & { curveId: string };
-/** One curve's waviness and roughness. */
-export type EdgeSinuosityCurve = EdgeSinuosity & { curveId: string };
+/** One edge's waviness and roughness: of a closed curve, or of the open ones that are its pieces (`core/edgeRings.ts`), in the project's order. */
+export type RingSinuosity = EdgeSinuosity & { curveIds: string[] };
+/** What was measured of an edge: the results of just its curves. */
+export const sinuosityOf = ({ curves }: Pick<EdgeRing, 'curves'>, measured: readonly RingSinuosity[]): RingSinuosity | undefined => measured.find((r) => r.curveIds.length === curves.length && curves.every((c, i) => c.id === r.curveIds[i]));
 
 /**
  * Results computed from the annotations and the mesh (later features add
@@ -85,6 +89,8 @@ export interface DerivedResults {
   unfinished?: true;
   /** Null until the mesh has been measured. */
   measurements: AutoMeasurements | null;
+  /** The model's size along the specimen frame: its ranges along Y, X and Z; null without a frame. Unlike the measurements above it goes with the frame. */
+  frameSize: FrameSize | null;
   /** Principal axes of all vertices (original coordinates; the `all_vertices` plane and the plane frames use them), null until measured. */
   vertices: PrincipalAxes | null;
   manualMeasurements: ManualMeasurementValue[];
@@ -99,7 +105,7 @@ export interface DerivedResults {
   symmetry: SymmetryDerived | null;
   /** Checks of the relations and sequences (scar ids), and the direct relations. */
   relations: RelationResults;
-  /** Every landmark in export order (fixed, then each set's semilandmarks), the sliders, and the sets' points. */
+  /** The landmarks, in the order of the exports. */
   landmarks: LandmarkTable;
   /** Volumetric configuration of the core by the box or the bicone model (null without arrows, before the mesh is measured, or for the bicone without the volumes of a symmetry reference on a closed curve). */
   configuration: CoreConfiguration | null;
@@ -109,8 +115,8 @@ export interface DerivedResults {
   edgeAngles: { parameters: typeof EDGE_ANGLE_PARAMETERS & { slab_mm: number }; curves: Array<Omit<EdgeAngleCurve, 'slab_mm'>> } | null;
   /** The region on each side of those curves' stations (absent until the mesh is partitioned). */
   stationRegions?: StationRegions[];
-  /** The waviness and roughness of the curves measured, with their parameters (null: no such curve). */
-  edgeSinuosity: { parameters: typeof SINUOSITY_PARAMETERS; curves: EdgeSinuosityCurve[] } | null;
+  /** The waviness and roughness of the edges measured, with their parameters (null: no such edge). */
+  edgeSinuosity: { parameters: typeof SINUOSITY_PARAMETERS; edges: RingSinuosity[] } | null;
   /** Edges that run along the platform outline: measured from `start` to `end`, not all round their curve. Absent when there are none. */
   measuredLines?: { parameters: typeof MEASURED_LINE_PARAMETERS; curves: Array<{ curveId: string; start: Vec3; end: Vec3 }> };
   /** The retouch layers along the curves measured (null: none). */
@@ -128,6 +134,8 @@ export interface MeshResults {
   /** Some of it is still to be computed from the annotations as they are now. */
   unfinished?: boolean;
   measurements: AutoMeasurements | null;
+  /** The model's size along the specimen frame. */
+  frameSize?: FrameSize | null;
   /** Principal axes of all vertices, original coordinates. */
   vertices: PrincipalAxes | null;
   regions?: { results: RegionResult[]; totals: RegionTotals } | null;
@@ -146,8 +154,8 @@ export interface MeshResults {
   /** The curves' edge angles, and the region on each side of their stations (null: not known). */
   edgeAngles?: readonly EdgeAngleCurve[] | null;
   stationRegions?: readonly StationRegions[] | null;
-  /** Their waviness and roughness. */
-  edgeSinuosity?: readonly EdgeSinuosityCurve[] | null;
+  /** The edges' waviness and roughness. */
+  edgeSinuosity?: readonly RingSinuosity[] | null;
   /** The retouch layers along them. */
   retouchAngles?: readonly RetouchAngleCurve[] | null;
   /** A flake's retouch indices. */
@@ -178,6 +186,7 @@ export function computeDerived(state: Readonly<ProjectState>, mesh: MeshResults 
   return {
     ...(!mesh || mesh.unfinished ? { unfinished: true as const } : {}),
     measurements: auto ? { ...auto } : null,
+    frameSize: state.specimen.frame && mesh?.frameSize ? { ...mesh.frameSize } : null,
     vertices: mesh?.vertices ? structuredClone(mesh.vertices) : null,
     manualMeasurements: state.measurements.map((m) => ({
       id: m.id,
@@ -197,7 +206,7 @@ export function computeDerived(state: Readonly<ProjectState>, mesh: MeshResults 
     flake: state.specimen.type === 'flake' && mesh?.flake ? { parameters: FLAKE_PARAMETERS, frameSource: frameSource(state), measures: mesh.flake.measures, geometry: mesh.flake.geometry, angles: mesh.flakeAngles ?? null, ipaBand: mesh.flake.ipaBand, bsaReference: mesh.flake.bsaReference, bsaLevel: mesh.flake.bsaLevel } : null,
     edgeAngles: mesh?.edgeAngles?.length ? { parameters: { ...EDGE_ANGLE_PARAMETERS, slab_mm: mesh.edgeAngles[0].slab_mm }, curves: mesh.edgeAngles.map(storedEdgeAngles) } : null,
     ...(mesh?.stationRegions ? { stationRegions: [...mesh.stationRegions] } : {}),
-    edgeSinuosity: mesh?.edgeSinuosity?.length ? { parameters: SINUOSITY_PARAMETERS, curves: [...mesh.edgeSinuosity] } : null,
+    edgeSinuosity: mesh?.edgeSinuosity?.length ? { parameters: SINUOSITY_PARAMETERS, edges: [...mesh.edgeSinuosity] } : null,
     retouchAngles: mesh?.retouchAngles?.length ? { curves: [...mesh.retouchAngles] } : null,
     ...(state.specimen.type === 'flake' && mesh?.retouchIndices ? { retouchIndices: mesh.retouchIndices } : {}),
     gm: mesh?.gm && (state.specimen.type === 'flake' || gmInUse(state.gm, state.specimen.type)) ? { config: structuredClone(gmConfigSummary(state.gm)), ...mesh.gm } : null,

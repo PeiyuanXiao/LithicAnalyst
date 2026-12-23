@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { EDGE_RING_PARAMETERS, edgeOnMeshSteps, type EdgeMesh } from '../src/compute/edgeRing';
 import { gmLandPairs, gmPoints } from '../src/compute/gm';
-import { meshTopology } from '../src/compute/meshGeometry';
+import { meshTopology, vertexNormalsSteps } from '../src/compute/meshGeometry';
+import { meshFinderSteps } from '../src/compute/projectRegions';
+import { projectResultsSteps } from '../src/compute/projectResults';
 import type { PlaneResult } from '../src/compute/planes';
 import { weightedQuantile } from '../src/compute/robust';
 import { runSync } from '../src/compute/steps';
 import {
   insideMesh,
+  partingLineSteps,
   SYMMETRY_PARAMETERS,
   symmetryMeshSteps,
   symmetrySource,
@@ -14,9 +18,11 @@ import {
   vertexDeviationSteps,
   type SymmetryComputed,
   type SymmetryMesh,
+  type PartingEdge,
   type SymmetryPlane,
+  type SymmetryValues,
 } from '../src/compute/symmetry';
-import { addCurve, addSymmetry, placePlatformEnd, setCurveAttribute, setSpecimenType, setSymmetryLabel, setSymmetryNote, setTechnologicalAxis, swapSymmetry, updateSpecimen } from '../src/core/actions';
+import { addCurve, addSymmetry, deleteCurve, placePlatformEnd, setCurveAttribute, setSpecimenType, setSymmetryLabel, setSymmetryNote, setTechnologicalAxis, swapSymmetry, updateSpecimen } from '../src/core/actions';
 import { frameMatrix } from '../src/core/frame';
 import { parseProjectFile, serializeProject } from '../src/core/schema';
 import { emptyProject, ProjectStore } from '../src/core/store';
@@ -28,6 +34,7 @@ import { pageBackend, type SymmetryReply, type SymmetryRequest } from '../src/io
 import { SYMMETRY_CACHE_SIZE, SymmetryRunner, type SymmetryModel } from '../src/ui/symmetryRunner';
 import { gridCube } from './gridCube';
 import { flakeT1, reordered, S_BODY, sphere, symmetryS1, symmetryS2, T1, type Mesh } from './meshes';
+import { bluntLine, bluntMesh } from './sinuosity/files';
 
 /** S1: an ellipsoid of three different half-axes, symmetric about each coordinate plane; S2: with a bump on its +X end. */
 const { a: A, b: B, c: C } = S_BODY;
@@ -233,7 +240,7 @@ describe('the three symmetries', () => {
     expect(eight.reasons).toEqual({ volume: 'curve_crosses', area: 'curve_crosses', shape: 'curve_crosses', deviation: null });
     expect(eight.deviationMean).not.toBeNull();
     // as a project file has it
-    expect(storedSymmetry({ symmetry: { refs: [JSON.parse(JSON.stringify(eight))] } }, { symmetry: [] })).toEqual([eight]);
+    expect(storedSymmetry({ symmetry: { refs: [JSON.parse(JSON.stringify(eight))] } }, emptyProject())).toEqual([eight]);
   });
 
   it('the parameters are named and as asked', () => {
@@ -243,7 +250,9 @@ describe('the three symmetries', () => {
       expect(Math.hypot(...d)).toBeCloseTo(1, 5);
       for (const x of d) expect(Math.abs(x)).toBeGreaterThan(0.1);
     }
-    expect(Object.keys(SYMMETRY_PARAMETERS).sort()).toEqual(['DEVIATION_QUANTILE', 'EMPTY_SIDE_SHARE', 'LOOP_FRAGMENT_SHARE', 'SYM_DEVIATION_SAMPLES', 'SYM_OVERLAP_SAMPLES', 'SYM_RAY_DIRECTIONS']);
+    const own = ['SYM_OVERLAP_SAMPLES', 'SYM_DEVIATION_SAMPLES', 'DEVIATION_QUANTILE', 'EMPTY_SIDE_SHARE', 'LOOP_FRAGMENT_SHARE', 'SYM_RAY_DIRECTIONS'];
+    expect(Object.keys(SYMMETRY_PARAMETERS).sort()).toEqual([...own, ...Object.keys(EDGE_RING_PARAMETERS)].sort());
+    expect(EDGE_RING_PARAMETERS).toEqual({ SINUOSITY_POINTS: 1000, SHARP_LEAN: 0.35, SHARP_REACH: 1 / 50, RING_STEP_DEG: 2, RING_MIN_TURN_DEG: 90, BLUNT_RIM: 0.9, BLUNT_REACH: 1 / 10 });
   });
 
   it('the weighted quantile', () => {
@@ -267,31 +276,39 @@ describe('the samples on the surface', () => {
 });
 
 describe('the references', () => {
-  it('their planes from the sources: a plane, a closed curve turned by upHint, the frames’ mid-planes; none without one', () => {
+  it('their planes from the sources: a plane, a closed curve turned by upHint, the frames’ mid-planes; why none, or that it is not known yet', () => {
     const s = new ProjectStore(emptyProject());
     const ring: Vec3[] = Array.from({ length: 16 }, (_, k) => [10 * Math.cos((k * Math.PI) / 8), 10 * Math.sin((k * Math.PI) / 8), 5]);
     const c = addCurve(s, { anchors: ring, points: ring, anchorIndex: ring.map((_, i) => i), closed: true });
     const planes = [{ id: 'p', label: 'P1', method: 'curves' as const, valid: true, center: [1, 2, 3] as Vec3, normal: [0, 1, 0] as Vec3, matrix: null, inputCount: 3, rms: 0, area: null }];
     const centroid: Vec3 = [4, 5, 6];
-    const at = (source: Parameters<typeof addSymmetry>[1], up: Vec3 = [0, 0, 1]) => symmetrySource({ source, upHint: up }, s.state, planes, centroid);
-    expect(at({ kind: 'plane', planeId: 'p' })).toEqual({ plane: { point: [1, 2, 3], normal: [0, 1, 0] }, curveId: null });
-    expect(at({ kind: 'plane', planeId: 'gone' })).toBeNull();
-    expect(at({ kind: 'curve', curveId: c.id })!.plane.normal[2]).toBeCloseTo(1, 9);
-    expect(at({ kind: 'curve', curveId: c.id }, [0, 0, -1])!.plane.normal[2]).toBeCloseTo(-1, 9);
-    expect(at({ kind: 'curve', curveId: c.id })!.plane.point[2]).toBeCloseTo(5, 9);
-    expect(at({ kind: 'curve', curveId: c.id })!.curveId).toBe(c.id);
+    const found = (source: Parameters<typeof addSymmetry>[1], up: Vec3 = [0, 0, 1], middle: Vec3 | null = centroid) => symmetrySource({ source, upHint: up }, s.state, planes, middle, () => undefined);
+    const at = (...args: Parameters<typeof found>) => found(...args) as Exclude<ReturnType<typeof found>, string | null>;
+    expect(at({ kind: 'plane', planeId: 'p' })).toEqual({ plane: { point: [1, 2, 3], normal: [0, 1, 0] }, edge: null });
+    expect(at({ kind: 'plane', planeId: 'gone' })).toBe('no_source');
+    expect(at({ kind: 'curve', curveId: c.id }).plane.normal[2]).toBeCloseTo(1, 9);
+    expect(at({ kind: 'curve', curveId: c.id }, [0, 0, -1]).plane.normal[2]).toBeCloseTo(-1, 9);
+    expect(at({ kind: 'curve', curveId: c.id }).plane.point[2]).toBeCloseTo(5, 9);
+    expect(at({ kind: 'curve', curveId: c.id }).edge).toEqual({ ring: { id: c.id, curves: [c], closed: true }, on: null });
+    // an open curve: one of an edge makes a ring, and it is not known yet which; another is none
+    const [half, other] = ['core_edge', 'scar_boundary'].map((type) => addCurve(s, { anchors: ring.slice(0, 2), points: ring.slice(0, 9), anchorIndex: [0, 8], closed: false, attributes: { type } }));
+    expect(at({ kind: 'curve', curveId: half.id })).toBeNull();
+    expect(at({ kind: 'curve', curveId: other.id })).toBe('no_source');
+    expect(at({ kind: 'curve', curveId: 'gone' })).toBe('no_source');
     // no specimen frame, no technological frame (a core's): none
-    expect(at({ kind: 'frame', frame: 'specimen', axis: 'x' })).toBeNull();
-    expect(at({ kind: 'frame', frame: 'technological', axis: 'x' })).toBeNull();
+    expect(at({ kind: 'frame', frame: 'specimen', axis: 'x' })).toBe('no_source');
+    expect(at({ kind: 'frame', frame: 'technological', axis: 'x' })).toBe('no_source');
     // the specimen frame: through the surface centroid
     const m = frameMatrix({ origin: [9, 9, 9], x: [0, 1, 0], y: [0, 0, 1], z: [1, 0, 0] });
-    updateSpecimen(s, { frame: { matrix: m, source: 'view' } }, false);
-    expect(at({ kind: 'frame', frame: 'specimen', axis: 'x' })).toEqual({ plane: { point: centroid, normal: [0, 1, 0] }, curveId: null });
-    expect(at({ kind: 'frame', frame: 'specimen', axis: 'z' })!.plane.normal).toEqual([1, 0, 0]);
+    updateSpecimen(s, { frame: { matrix: m, source: 'view', checked: true } }, false);
+    expect(at({ kind: 'frame', frame: 'specimen', axis: 'x' })).toEqual({ plane: { point: centroid, normal: [0, 1, 0] }, edge: null });
+    expect(at({ kind: 'frame', frame: 'specimen', axis: 'z' }).plane.normal).toEqual([1, 0, 0]);
+    // (the centroid is not known yet)
+    expect(at({ kind: 'frame', frame: 'specimen', axis: 'x' }, [0, 0, 1], null)).toBeNull();
     // a flake's technological frame: through the point of percussion
     setSpecimenType(s, 'flake');
     setTechnologicalAxis(s, { start: [1, 1, 1], end: [1, 11, 1], startNormal: [0, 0, 1], endNormal: [0, 0, 1], matrix: frameMatrix({ origin: [1, 1, 1], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }), failure: null });
-    const tech = at({ kind: 'frame', frame: 'technological', axis: 'x' })!.plane;
+    const tech = at({ kind: 'frame', frame: 'technological', axis: 'x' }, [0, 0, 1], null).plane;
     tech.point.forEach((x) => expect(x).toBeCloseTo(1, 9));
     expect(tech.normal).toEqual([1, 0, 0]);
   });
@@ -372,6 +389,113 @@ describe('the references', () => {
   });
 });
 
+describe('an edge of open curves (stage 34p, correction)', { timeout: 60_000 }, () => {
+  const axe = bluntMesh(), offset: Vec3 = [0, 0, 0];
+  const mesh: EdgeMesh = { positions: axe.positions, normals: runSync(vertexNormalsSteps(axe.positions, axe.index)), offset };
+  const line = bluntLine('blunt-open'), n = line.length;
+  /** A core with these open curves (or closed ones) along its edge, and a reference on the first. */
+  const core = (curves: Vec3[][], closed = false) => {
+    const s = new ProjectStore(emptyProject());
+    updateSpecimen(s, { id: 'axe', unit: 'mm' });
+    const drawn = curves.map((points) => addCurve(s, { anchors: [points[0], points[1]], points, anchorIndex: [0, 1], closed, attributes: { type: 'core_edge' } }));
+    addSymmetry(s, { kind: 'curve', curveId: drawn[0].id }, [0, 0, 1]);
+    return s;
+  };
+  /** As the folder's summary measures it. */
+  const summary = (s: ProjectStore): SymmetryValues => runSync(projectResultsSteps(s.state, { positions: axe.positions, index: axe.index, offset }, { angles: false, measures: false, retouch: false, regions: true, sinuosity: false })).regions!.symmetry[0];
+  const finder = runSync(meshFinderSteps({ positions: axe.positions, index: axe.index, offset }));
+  const lineOf = (edge: PartingEdge) => runSync(partingLineSteps(edge, finder.nearestVertex, finder.edges, finder.path));
+  const edgeOf = (s: ProjectStore) => (symmetrySource(s.state.symmetry[0], s.state, [], null, (ring) => runSync(edgeOnMeshSteps(ring, mesh))) as { edge: PartingEdge }).edge;
+
+  it('the volumes on either side, closed as before and open with the blunt stretch filled in: as the stage has them', () => {
+    const cases: Array<[string, boolean, number]> = [
+      ['blunt-upper', true, 0.736],
+      ['blunt-middle', true, 0.658],
+      ['blunt-lower', true, 0.578],
+      ['blunt-open', false, 0.672],
+      ['blunt-open-2', false, 0.679],
+    ];
+    for (const [name, closed, want] of cases) {
+      const v = summary(core([bluntLine(name)], closed));
+      expect(Math.abs(v.volumeSymmetry! - want), `${name}: ${v.volumeSymmetry}`).toBeLessThan(0.02);
+      for (const x of [v.areaSymmetry, v.shapeSymmetry]) expect(x).toBeGreaterThan(0.5);
+      expect(v.reasons).toEqual({ volume: null, area: null, shape: null, deviation: null });
+      // side A up, as the reference's hint has it
+      expect(v.plane!.normal[2]).toBeGreaterThan(0.99);
+    }
+  });
+
+  it('two pieces, whichever is first and runs which way: the same sides, one reference, C1+C2 in the table', () => {
+    const a = line.slice(0, Math.floor(0.5 * n)), b = line.slice(Math.floor(0.6 * n));
+    const v = summary(core([a, b]));
+    expect(v.volumeSymmetry).toBeGreaterThan(0.5);
+    const { id: _, ...values } = v;
+    for (const curves of [[b, a], [[...a].reverse(), b], [[...b].reverse(), a]]) {
+      const { id: __, ...other } = summary(core(curves));
+      expect(other).toEqual({ ...values, plane: { point: values.plane!.point.map((x) => expect.closeTo(x, 9)), normal: values.plane!.normal.map((x) => expect.closeTo(x, 9)) }, deviationMean: expect.closeTo(values.deviationMean!, 9), deviationRms: expect.closeTo(values.deviationRms!, 9), deviationP95: expect.closeTo(values.deviationP95!, 9) });
+    }
+    const s = core([a, b]);
+    expect(symmetryCsv(s.state, [summary(s)], { excelBom: false }).split('\n')[1]).toMatch(/^axe,S1,curve,C1\+C2,0\.\d+,0\.\d+,0\.\d+,/);
+    // one piece taken away: worked out again without it
+    deleteCurve(s, s.state.curves[0].id);
+    const left = summary(s);
+    expect(symmetryCsv(s.state, [left], { excelBom: false }).split('\n')[1]).toMatch(/^axe,S1,curve,C2,/);
+    expect(left.volumeSymmetry).not.toBe(v.volumeSymmetry);
+  });
+
+  it('parts along the curve, and over the gap along the wall beside it: a closed line whose parts say which is which', () => {
+    const edge = edgeOf(core([line])), { chain, filled } = lineOf(edge);
+    expect(filled).toHaveLength(chain.length / 2);
+    // each edge of the mesh goes on where the one before it ended, all the way round
+    for (let i = 0; i < chain.length; i += 2) expect(chain[(i + 2) % chain.length]).toBe(chain[i + 1]);
+    const at = (v: number): Vec3 => [axe.positions[3 * v], axe.positions[3 * v + 1], axe.positions[3 * v + 2]];
+    const toLine = (p: Vec3) => Math.min(...line.map((q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])));
+    const drawn = [0, 0], away = [0, 0];
+    filled!.forEach((on, i) => {
+      drawn[on]++;
+      away[on] = Math.max(away[on], toLine(at(chain[2 * i])));
+    });
+    expect(Math.min(...drawn)).toBeGreaterThan(10);
+    // (as far as the mesh's edges are long)
+    expect(away[0]).toBeLessThan(2.5);
+    expect(away[1]).toBeGreaterThan(5);
+    // a closed curve: all of it drawn
+    expect(lineOf(edgeOf(core([bluntLine('blunt-edge')], true))).filled).toBeNull();
+  });
+
+  it('too short to go round, or over one another: every value empty, and the reason', () => {
+    const short = summary(core([line.slice(0, Math.floor(0.15 * n))]));
+    const over = summary(core([line.slice(0, Math.floor(0.6 * n)), line.slice(Math.floor(0.4 * n))]));
+    for (const [v, why] of [[short, 'too_short'], [over, 'overlap']] as const) {
+      expect([v.plane, v.volumeSymmetry, v.areaSymmetry, v.shapeSymmetry, v.volumeA, v.areaA, v.deviationMean]).toEqual([null, null, null, null, null, null, null]);
+      expect(v.reasons).toEqual({ volume: why, area: why, shape: why, deviation: why });
+      // as a project file has it
+      expect(storedSymmetry({ symmetry: { parameters: SYMMETRY_PARAMETERS, refs: [JSON.parse(JSON.stringify(v))] } }, core([line]).state)).toEqual([v]);
+    }
+  });
+
+  it('the page has the summary\'s values; it waits for the ring, and says why when there is none', async () => {
+    const s = core([line.slice(0, Math.floor(0.5 * n)), line.slice(Math.floor(0.6 * n))]);
+    let known = false;
+    const model: SymmetryModel = { positions: axe.positions, index: axe.index, offset, closed: true, onMesh: (ring) => (known ? runSync(edgeOnMeshSteps(ring, mesh)) : undefined), lineOf: async (edge) => lineOf(edge) };
+    const runner = new SymmetryRunner(pageBackend(), () => {});
+    const [ref] = s.state.symmetry;
+    runner.update(s.state, [], model);
+    expect([runner.busy, runner.shown(ref, offset).now, runner.values(s.state, offset)]).toEqual([true, null, []]);
+    known = true;
+    runner.update(s.state, [], model);
+    for (let i = 0; i < 4000 && runner.busy; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(runner.busy).toBe(false);
+    expect(runner.values(s.state, offset)).toEqual([summary(s)]);
+    // which edges of its line were filled in
+    expect(runner.filled(ref.id)!.some((x) => x === 1)).toBe(true);
+    // drawn over one another: at once, without a value
+    addCurve(s, { anchors: [line[0], line[1]], points: line.slice(0, 60), anchorIndex: [0, 1], closed: false, attributes: { type: 'core_edge' } });
+    runner.update(s.state, [], model);
+    expect([runner.busy, runner.shown(ref, offset).now?.reasons.volume]).toEqual([false, 'overlap']);
+  });
+});
+
 /** The references' scheduler on the page's engine (no worker): what it asks for, and what the engine did. */
 function scheduler() {
   const backend = pageBackend();
@@ -391,7 +515,7 @@ function scheduler() {
     dispose: () => backend.dispose(),
   };
   const runner = new SymmetryRunner(watched, () => {});
-  const model: SymmetryModel = { positions: S2.positions, index: S2.index, offset: [0, 0, 0], closed: true, chainOf: async () => null };
+  const model: SymmetryModel = { positions: S2.positions, index: S2.index, offset: [0, 0, 0], closed: true, onMesh: () => undefined, lineOf: async () => null };
   const s = new ProjectStore(emptyProject());
   const ref = addSymmetry(s, { kind: 'plane', planeId: 'p' }, [0, 0, 1]);
   const plane = (normal: Vec3): PlaneResult[] => [{ id: 'p', label: 'P1', method: 'curves', valid: true, center: [0, 0, 0], normal, matrix: null, inputCount: 3, rms: 0, area: null }];
@@ -497,7 +621,7 @@ describe('left–right pairs of a flake’s grid points', () => {
     for (let t = 0; 3 * t < m.index.length; t++) if ([0, 1, 2].every((k) => Math.abs(m.positions[3 * m.index[3 * t + k] + 2] + 5 * m.positions[3 * m.index[3 * t + k] + 1]) < 1e-3)) platformFaces.push(t);
     const r = gmPoints(s.state, { positions: m.positions, index: m.index, platformFaces });
     expect(r.complete).toBe(true);
-    const pairs = gmLandPairs(r);
+    const pairs = gmLandPairs(r, s.state.gm);
     const at = (i: number) => r.rows[i - 1].point!;
     // mirrored: x opposite (the left one at x < 0), y and z alike, to a float's step on a model 60 long
     for (const [l, rr] of pairs) {
@@ -514,7 +638,7 @@ describe('left–right pairs of a flake’s grid points', () => {
     // the point of percussion, the edge's middle point (50: none), the outer rim's (10: none), the grids' middle columns (10 and 8: none)
     expect(middle).toBe(1);
     expect(pairs[0]).toEqual([r.rows.find((x) => x.name === 'platform_left')!.index, r.rows.find((x) => x.name === 'platform_right')!.index]);
-    expect(gmLandPairsCsv(r).split('\n')[0]).toBe('left,right');
-    expect(gmLandPairsCsv(r).trim().split('\n')).toHaveLength(pairs.length + 1);
+    expect(gmLandPairsCsv(r, s.state.gm).split('\n')[0]).toBe('left,right');
+    expect(gmLandPairsCsv(r, s.state.gm).trim().split('\n')).toHaveLength(pairs.length + 1);
   });
 });

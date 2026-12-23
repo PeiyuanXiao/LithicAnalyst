@@ -272,7 +272,7 @@ describe('bicone', () => {
     expect(old.configuration.model).toBe('box');
     expect(old.configuration.bicone).toEqual({ roles: {} });
     // a new orientation clears the corrections by face only
-    updateSpecimen(store, { frame: { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], source: 'view' } }, false);
+    updateSpecimen(store, { frame: { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], source: 'view', checked: true } }, false);
     expect(store.state.configuration).toMatchObject({ roles: {}, model: 'bicone', bicone: { roles: { negative: 'flaking' } } });
   });
 

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { boxPly, boxPoint, type Vec3 } from './fixtures/meshes';
-import { expect, loadMesh, openApp, openSection, state, test, toScreen, viewFromTop } from './helpers';
+import { expect, loadMesh, openApp, openSection, state, test, toScreen, unfold, viewFromTop } from './helpers';
 
 /** Landmark tool: a landmark exactly where clicked (Shift: no snapping). */
 async function place(page: Page, p: Vec3): Promise<void> {
@@ -104,6 +104,7 @@ test('a number changed in a box, then a button of the same section pressed at on
   await openApp(page, 'generic');
   await loadMesh(page, boxPly());
   await openSection(page, 'gm');
+  await unfold(page, 'gm-more');
   await page.locator('#gm-add-patch').click();
   await expect.poll(async () => (await state(page)).gm.patches.length).toBe(1);
   await page.locator('#gm-patch-0-count').fill('77');

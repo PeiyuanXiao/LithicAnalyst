@@ -5,6 +5,36 @@ import { runSync, type Steps } from './steps';
 
 /** Triangles a leaf holds, at most. */
 const LEAF = 8;
+/** Triangles are as near to a point when their distances from it differ by no more than this share of the mesh's diagonal: what rounding leaves between them. */
+const AS_NEAR = 1e-12;
+
+/** Whether triangle `t` comes before `u` by its vertices: by the smallest of their numbers, then the next, then the largest. */
+function comesBefore(index: ArrayLike<number>, t: number, u: number): boolean {
+  const sorted = (f: number): Vec3 => {
+    const a = index[3 * f], b = index[3 * f + 1], c = index[3 * f + 2], low = Math.min(a, b, c), high = Math.max(a, b, c);
+    return [low, a + b + c - low - high, high];
+  };
+  const a = sorted(t), b = sorted(u);
+  return (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) < 0;
+}
+
+/**
+ * The triangle a point is taken to lie on: the nearest one or, of several as near (a point on an edge or at a corner, as those of curves often are),
+ * the one whose vertices come first. Which one a search comes to first does not count: the view's tree and the one below have the triangles in orders
+ * of their own, and a folder's summary has to part the surface along a curve as the page does. `near`: a nearest triangle, and how near it is;
+ * `within` shows the triangles that may lie no farther from the point than `reach`.
+ */
+export function faceNearest(q: Vec3, near: { face: number; distance: number }, diagonal: number, positions: ArrayLike<number>, index: ArrayLike<number>, within: (reach: number, show: (t: number) => void) => void): number {
+  const P = (v: number): Vec3 => [positions[3 * v], positions[3 * v + 1], positions[3 * v + 2]];
+  const reach = near.distance + AS_NEAR * diagonal;
+  let face = near.face;
+  within(reach, (t) => {
+    if (!comesBefore(index, t, face)) return;
+    const x = closestOnTriangle(q, P(index[3 * t]), P(index[3 * t + 1]), P(index[3 * t + 2]));
+    if (Math.sqrt((x[0] - q[0]) ** 2 + (x[1] - q[1]) ** 2 + (x[2] - q[2]) ** 2) <= reach) face = t;
+  });
+  return face;
+}
 
 /**
  * A bounding-volume tree over some of a mesh's triangles, for the closest point on them. No three.js, so it runs in the batch worker as on the page;
@@ -120,21 +150,39 @@ export class TriangleBvh {
     }
   };
 
-  /** The closest point on the triangles to `q`, or null when there are none. */
+  /** How far `q` is from a node's box, squared. */
+  private gap(node: number, q: Vec3): number {
+    const boxes = this.boxes, b = 6 * node;
+    let d = 0;
+    for (let k = 0; k < 3; k++) {
+      const v = q[k];
+      const low = boxes[b + k], high = boxes[b + 3 + k];
+      if (v < low) d += (low - v) * (low - v);
+      else if (v > high) d += (v - high) * (v - high);
+    }
+    return d;
+  }
+
+  /** The triangle `q` is taken to lie on (`faceNearest`), −1 when there are none. */
+  faceAt(q: Vec3): number {
+    const near = this.closest(q);
+    if (!near) return -1;
+    const b = this.boxes;
+    return faceNearest(q, near, Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]), this.positions, this.index, (reach, show) => {
+      const stack = [0];
+      while (stack.length) {
+        const node = stack.pop()!;
+        if (this.gap(node, q) > reach * reach) continue;
+        const link = this.links[node];
+        if (link >= 0) stack.push(link, link + 1);
+        else for (let i = 0; i < this.counts[node]; i++) show(this.tris[-1 - link + i]);
+      }
+    });
+  }
+
+  /** The closest point on the triangles to `q`, or null when there are none (`face`: one it lies on; of several as near `faceAt` says which counts). */
   closest(q: Vec3): { face: number; point: Vec3; distance: number } | null {
     if (!this.tris.length) return null;
-    const boxes = this.boxes;
-    const gap = (node: number): number => {
-      const b = 6 * node;
-      let d = 0;
-      for (let k = 0; k < 3; k++) {
-        const v = q[k];
-        const low = boxes[b + k], high = boxes[b + 3 + k];
-        if (v < low) d += (low - v) * (low - v);
-        else if (v > high) d += (v - high) * (v - high);
-      }
-      return d;
-    };
     const P = (v: number): Vec3 => [this.positions[3 * v], this.positions[3 * v + 1], this.positions[3 * v + 2]];
     let best = Infinity, face = -1, point: Vec3 = q;
     const stack: number[] = [0];
@@ -157,7 +205,7 @@ export class TriangleBvh {
         }
         continue;
       }
-      const a = gap(link), b = gap(link + 1);
+      const a = this.gap(link, q), b = this.gap(link + 1, q);
       // the nearer one is looked at first
       if (a < b) {
         stack.push(link + 1, link);

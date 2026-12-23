@@ -81,6 +81,14 @@ export const flipFrame = (m: readonly number[]): number[] => rotateFrameAbout(m,
 /** Frame sources computed from the model or its annotations alone, so that their code says how to make the matrix again. */
 export const COMPUTED_FRAME_SOURCES = ['technological_axis', 'model', 'normals', 'vertices'] as const;
 
+const firstPart = (source: string): string => source.split('; ')[0];
+
+/** Whether a frame of this source puts the more convex face first by a computation (`compute/normalFrame.ts`), so that what it rests on can be shown. */
+export const facedByConvexity = (source: string): boolean => ['normals', 'vertices'].includes(firstPart(source));
+
+/** Whether a frame of this source is taken for right as it is set: by hand it is; one that no one has looked at (computed, or the model file's axes) waits to be checked. */
+export const checkedWhenSet = (source: string): boolean => !['normals', 'vertices', 'model'].includes(firstPart(source));
+
 /**
  * The source of a frame turned by hand about `axis`: `; turned` is added (once) when the turn makes the source no longer say
  * how the matrix was made — any turn of a computed frame (COMPUTED_FRAME_SOURCES), and a turn about X or Y (a flip too) of

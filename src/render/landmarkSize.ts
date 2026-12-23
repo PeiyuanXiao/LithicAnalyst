@@ -9,7 +9,7 @@ export const LANDMARK_WORLD_SHARE = 0.005;
 /** The limits of a fixed landmark's diameter on the screen. */
 export const LANDMARK_PX_MIN = 6;
 export const LANDMARK_PX_MAX = 16;
-/** A semilandmark (of a curve or of a surface) is this much of a fixed landmark, its limits with it (4–11 px). */
+/** A point for geometric morphometrics is this much of a landmark, its limits with it (4–11 px). */
 export const SEMILANDMARK_SCALE = 2 / 3;
 
 /** The parameters of the landmarks' size, together. */

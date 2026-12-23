@@ -2,7 +2,8 @@ import { fmtQuantity, fmtShare, quantityUnit, type Quantity } from '../core/form
 import type { Vec3 } from '../core/types';
 import { onPlane } from './bulb';
 import { angleDeg, VI_MEASURES, type BulbConstruction, type EpaMethod, type FlakeAngleKind, type FlakeAngles, type FlakeMeasure, type FlakeResult, type IpaConstruction, type MorphConstruction, type ProfileConstruction, type TechConstruction } from './flake';
-import { sharpPlaces, type EdgeSinuosity, type EdgeWaves } from './sinuosity';
+import { placePoints, type EdgeOnMesh } from './edgeRing';
+import { edgeWaves, runsOf, type EdgeSinuosity } from './sinuosity';
 import type { SplitParts } from './split';
 
 /**
@@ -235,6 +236,12 @@ function morphHint(current: Side, c: MorphConstruction, values: Record<Side, num
 /** A core's or a generic specimen's length, width and thickness: taken as a flake's morphological ones, and drawn so. */
 export const dimensionsHint = (current: Side, c: MorphConstruction, values: Record<Side, number>, unit: string): MeasureHint => morphHint(current, c, values, unit);
 
+/** A specimen's length, width or thickness along its frame: the box along the frame's axes (`min`, `max`: the model's ranges along X, Y and Z, not from the frame's origin). */
+export function frameHint(current: Side, axes: readonly [Vec3, Vec3, Vec3], min: Vec3, max: Vec3, unit: string): MeasureHint {
+  const b = frameBox([0, 0, 0], axes, min, max);
+  return [boxEdges(b, 'box'), ...boxDimensions(b, current, { length: max[1] - min[1], width: max[0] - min[0], thickness: max[2] - min[2] }, unit)];
+}
+
 /** The straight distance and the way over the surface between two points, one of them the measure; the points as dots. */
 function chordAndPath(current: 'chord' | 'path', a: Vec3, b: Vec3, path: Vec3[] | null, chord: number | null, along: number | null, unit: string): MeasureHint {
   const out: MeasureHint = [];
@@ -429,15 +436,27 @@ function splitFaces(flags: Uint8Array): { on: Uint32Array; off: Uint32Array } {
 }
 
 /**
- * A symmetry reference's sides: side A in a light colour and, parted along a closed curve, the curve (the plane, its disc and
+ * The line along which an edge parts a symmetry reference's sides (none: the plane parts them). Where no curve was drawn it is faint
+ * (`filled`: 1 for each such stretch from one vertex to the next; null: a curve was drawn all round).
+ */
+export function partingLineHint(parts: SplitParts, offset: Vec3, filled: ArrayLike<number> | null): MeasureHint {
+  if (parts.kind === 'plane') return [];
+  const drawn: Vec3[] = [], between: Vec3[] = [];
+  parts.segments.forEach((p, i) => (filled?.[i >> 1] ? between : drawn).push(add(p, offset)));
+  return [
+    ...(between.length ? [{ kind: 'line', part: 'symmetry-curve-filled', role: 'current', points: between, segments: true, faint: true } as const] : []),
+    ...(drawn.length ? [{ kind: 'line', part: 'symmetry-curve', role: 'current', points: drawn, segments: true } as const] : []),
+  ];
+}
+
+/**
+ * A symmetry reference's sides: side A in a light colour and, parted along an edge, that line (the plane, its disc and
  * where it cuts the model are drawn as a fitted plane's). `parts` are in the mesh's coordinates (relative to `offset`); `swap`: A and
  * B are exchanged.
  */
-export function symmetryHint(parts: SplitParts, swap: boolean, offset: Vec3): MeasureHint {
+export function symmetryHint(parts: SplitParts, swap: boolean, offset: Vec3, filled: ArrayLike<number> | null = null): MeasureHint {
   const { on, off } = splitFaces(parts.upper);
-  const faces: MeasureHint = [{ kind: 'faces', part: 'side-a', tint: 'upper', faces: swap ? off : on, through: false }];
-  if (parts.kind === 'plane') return faces;
-  return [...faces, { kind: 'line', part: 'symmetry-curve', role: 'current', points: parts.segments.map((p) => add(p, offset)), segments: true }];
+  return [{ kind: 'faces', part: 'side-a', tint: 'upper', faces: swap ? off : on, through: false }, ...partingLineHint(parts, offset, filled)];
 }
 
 /** A curve measured for edge angles and its stations. */
@@ -463,10 +482,11 @@ function middleOfLongest(stretches: EdgeSinuosity['stretches'], n: number): numb
 
 /**
  * What an edge's waviness or roughness is measured between: the line with the more harmonics, with the value, and the one with fewer in
- * the second colour. Its sharp part: the edge itself, as it was sampled. The blunt stretches, which count for none of them, are faint.
+ * the second colour. Its sharp part: the edge itself, as it was measured. All round it, what counts for none of them is faint: the blunt
+ * stretches, and those between open curves.
  */
-export function sinuosityHint(item: SinuosityItem, w: EdgeWaves, r: Pick<EdgeSinuosity, 'waviness' | 'roughness' | 'sharp' | 'stretches'>): MeasureHint {
-  const on = sharpPlaces(r.stretches), n = on.length, at = middleOfLongest(r.stretches, n);
+export function sinuosityHint(item: SinuosityItem, edge: EdgeOnMesh, r: Pick<EdgeSinuosity, 'waviness' | 'roughness' | 'sharp'>): MeasureHint {
+  const on = edge.sharp.map((x, i) => x & edge.drawn[i]), n = on.length, at = middleOfLongest(runsOf(on), n);
   const value = r[item];
   const label = value === null ? undefined : item === 'sharp' ? fmtShare(value) : written('percent', value, '');
   const drawn = (part: string, role: HintRole, points: readonly Vec3[]): HintLine[] => {
@@ -480,7 +500,8 @@ export function sinuosityHint(item: SinuosityItem, w: EdgeWaves, r: Pick<EdgeSin
       ...(sharp.length ? [{ kind: 'line', part, role, points: sharp, segments: true, ...(role === 'current' && label && at !== null ? { label, labelAt: points[at] } : {}) } as const] : []),
     ];
   };
-  if (item === 'sharp') return drawn('edge', 'current', w.places);
+  if (item === 'sharp') return drawn('edge', 'current', placePoints(edge.places, edge.shift));
+  const w = edgeWaves(edge.places, edge.shift);
   return item === 'waviness' ? [...drawn('low', 'second', w.low), ...drawn('high', 'current', w.high)] : [...drawn('high', 'second', w.high), ...drawn('full', 'current', w.full)];
 }
 

@@ -1,9 +1,11 @@
 import { PLATFORM_OUTLINE } from '../core/fields';
 import { frameAxes, type FrameAxes } from '../core/frame';
+import type { SpecimenType } from '../core/fields';
 import type { Curve, GmConfig, ProjectState, Vec3 } from '../core/types';
 import { resampleEven } from './flake';
+import { frameGridSteps, frameGridTotal, type FrameGridSet } from './frameGrid';
 import { GM_TEMPLATE_PARAMETERS } from './gmTemplate';
-import { arcLengths, landmarkTable, nearestArc, platformSides, pointAtArc, shownLandmarks, type LandmarkRow } from './landmarks';
+import { arcLengths, nearestArc, platformSides, pointAtArc, type LandmarkRow } from './landmarks';
 import { regionPlaneSteps } from './planes';
 import { runSync, type Steps } from './steps';
 import { anchorWarpSteps } from './tps';
@@ -12,7 +14,8 @@ import type { TriangleBvh } from './triangleBvh';
 /**
  * The points of a specimen for geometric morphometrics, by a configuration shared by every specimen. A flake: fixed landmarks,
  * curve semilandmarks along the edge and the platform outline, surface semilandmarks in grids over the ventral and
- * dorsal faces and the platform, or by a template. A core or a generic specimen: the lists of the configuration, and the template.
+ * dorsal faces and the platform, or by a template; and the landmarks and curves the lists of the configuration name besides. A core or a generic
+ * specimen: the lists and the template, or a grid in the specimen's frame (`frameGrid.ts`), which needs no annotation.
  * They follow from the annotations; none of them can be moved on its own. Sliding happens in R.
  */
 
@@ -21,7 +24,7 @@ export const GM_ANCHORS = ['pop', 'platform_left', 'platform_right'] as const;
 export type GmAnchor = (typeof GM_ANCHORS)[number];
 
 /** Why a specimen cannot have all its points. These codes are written to the manifest; keep them. */
-export const GM_MISSING = ['technological_axis', 'platform_ends', 'edge', 'platform_outline', 'platform_region', 'ventral_miss', 'dorsal_miss', 'platform_miss', 'point_count', 'landmark_missing', 'landmark_ambiguous', 'curve_missing', 'curve_ambiguous', 'curve_ends', 'region_missing', 'region_ambiguous', 'no_template', 'template_missing', 'template_stale', 'too_few_anchors', 'no_fit'] as const;
+export const GM_MISSING = ['technological_axis', 'platform_ends', 'edge', 'platform_outline', 'platform_region', 'ventral_miss', 'dorsal_miss', 'platform_miss', 'point_count', 'landmark_missing', 'landmark_ambiguous', 'curve_missing', 'curve_ambiguous', 'curve_ends', 'region_missing', 'region_ambiguous', 'no_template', 'template_missing', 'template_stale', 'too_few_anchors', 'no_fit', 'no_frame', 'front_miss', 'back_miss', 'outline_miss'] as const;
 export type GmMissing = (typeof GM_MISSING)[number];
 
 /** The three stretches of the platform outline, in their order. */
@@ -30,13 +33,21 @@ export const GM_OUTLINE_SETS = ['platform_left_pop', 'platform_pop_right', 'plat
 /** As in the landmark exports (`setId`: the curve or grid it belongs to). */
 export type GmRow = LandmarkRow;
 
+/** What lacks: by name, for the codes that go with a thing of the specimen's; how many points (`n`), for those of a grid's part. */
+export interface GmDetail {
+  code: GmMissing;
+  name: string;
+  n?: number;
+}
+
 export interface GmResult {
-  /** How the surface semilandmarks were made (`template`: rows may be missing, and the rows say more). Absent in results from before there was a choice: the grid. */
+  /** How the points on the surface were made (`template`: rows may be missing, and the rows say more). Absent in results from before there was a choice: the grid. */
   method?: 'grid' | 'template';
   complete: boolean;
   missing: GmMissing[];
-  /** What lacks, by name, for the codes that go with a thing of the specimen's. */
-  details?: Array<{ code: GmMissing; name: string }>;
+  details?: GmDetail[];
+  /** Closed curves (their types) that may run either way: nothing but a landmark about half-way round says so. To be looked at. */
+  uncertain?: string[];
   rows: GmRow[];
   /** One row per sliding curve semilandmark, by point number: before, slide, after. */
   curves: Array<[number, number, number]>;
@@ -53,7 +64,10 @@ export interface GmRegionSource {
   find(type: string): { reason: 'region_missing' | 'region_ambiguous' } | { faces: ArrayLike<number>; area: number; bvh: () => Steps<TriangleBvh> };
 }
 
-/** The points each item of a configuration asks for. A curve's count holds both its ends. */
+/** The items of a list that count. */
+export const ticked = <T extends { on: boolean }>(list: readonly T[]): T[] => list.filter((x) => x.on);
+
+/** The points each item of a flake's configuration asks for. A curve's count holds both its ends. */
 export function gmCounts(c: GmConfig): { fixed: number; edge: number; platformOutline: number; ventral: number; dorsal: number; platform: number } {
   return {
     fixed: GM_ANCHORS.filter((a) => c.fixed[a]).length,
@@ -66,31 +80,27 @@ export function gmCounts(c: GmConfig): { fixed: number; edge: number; platformOu
 }
 
 /**
- * How many points a specimen has by a configuration. A curve's ends are single points, which the fixed landmarks and
- * the other curves share: written once. `pointPlatform`: without platform ends, the edge begins and ends at the point of percussion.
+ * How many points a specimen of this type has by a configuration. A curve's ends are single points, which the fixed landmarks and the other curves share: written once (a loop's two ends
+ * are one). `pointPlatform`: a flake without platform ends, whose edge begins and ends at the point of percussion.
  */
-export function gmTotal(c: GmConfig, pointPlatform = false, own = 0): number {
-  const n = gmCounts(c);
-  const ends = new Set<GmAnchor>(GM_ANCHORS.filter((a) => c.fixed[a]));
-  if (c.edge.on) for (const a of pointPlatform ? (['pop'] as const) : (['platform_left', 'platform_right'] as const)) ends.add(a);
-  if (c.platformOutline.on) for (const a of GM_ANCHORS) ends.add(a);
-  const between = (c.edge.on ? c.edge.points - 2 : 0) + (c.platformOutline.on ? 3 * (c.platformOutline.points - 2) : 0);
-  const surfaces = c.surfaceMethod === 'template' ? patchPoints(c) : n.ventral + n.dorsal + n.platform;
-  return ends.size + between + surfaces + own;
-}
-
-const patchPoints = (c: GmConfig): number => c.patches.reduce((s, p) => s + p.count, 0);
-
-/** How many points a core or a generic specimen has by the lists. A curve's ends are single points, shared as above; a loop's two ends are one. */
-export function gmListTotal(c: GmConfig): number {
-  const ends = new Set(c.landmarks.map((l) => l.name));
+export function gmTotal(c: GmConfig, type: SpecimenType, pointPlatform = false): number {
+  const flake = type === 'flake';
+  if (!flake && c.coreMethod === 'grid') return frameGridTotal(c.coreGrid.rows, c.coreGrid.cols);
+  const single = new Set<string>(ticked(c.landmarks).map((l) => l.name));
   let between = 0;
-  for (const q of c.curves) {
-    ends.add(q.start);
-    if (!q.closed) ends.add(q.end);
+  if (flake) {
+    for (const a of GM_ANCHORS) if (c.fixed[a] || c.platformOutline.on) single.add(a);
+    if (c.edge.on) for (const a of pointPlatform ? (['pop'] as const) : (['platform_left', 'platform_right'] as const)) single.add(a);
+    between += (c.edge.on ? c.edge.points - 2 : 0) + (c.platformOutline.on ? 3 * (c.platformOutline.points - 2) : 0);
+  }
+  for (const q of ticked(c.curves)) {
+    single.add(q.start);
+    if (!q.closed) single.add(q.end);
     between += q.count - 2;
   }
-  return ends.size + between + patchPoints(c);
+  const n = gmCounts(c);
+  const surfaces = flake && c.surfaceMethod !== 'template' ? n.ventral + n.dorsal + n.platform : ticked(c.patches).reduce((s, p) => s + p.count, 0);
+  return single.size + between + surfaces;
 }
 
 /** The triangles a line may cross (the app's come from the BVH); all of them when there is none. */
@@ -108,6 +118,11 @@ export interface GmMesh {
   centroid?: Vec3;
   /** Where the points by a template go (none: no region can be found). */
   regions?: GmRegionSource | null;
+  /**
+   * How much of a curve (its length) has a region of this type on its left, and on its right, as the curve runs, seen from outside. Without it
+   * a closed curve that is to go by a region runs as it was drawn: enough to see whether the annotations changed, not for the points themselves.
+   */
+  sides?: ((curve: Pick<Curve, 'id' | 'points' | 'closed'>, regionType: string) => Steps<{ left: number; right: number }>) | null;
   /** The template's model is in the folder (false: nothing is passed on from it). */
   templateAvailable?: boolean;
 }
@@ -229,30 +244,44 @@ function crossings(line: ReadonlyArray<[number, number]>, closed: boolean, at: n
   return out;
 }
 
-type GmState = Pick<ProjectState, 'gm' | 'landmarks' | 'semilandmarks' | 'curves' | 'flake' | 'specimen'> & Partial<Pick<ProjectState, 'mesh'>>;
+type GmState = Pick<ProjectState, 'gm' | 'landmarks' | 'curves' | 'flake' | 'specimen'> & Partial<Pick<ProjectState, 'mesh'>>;
 
-/** What of a specimen's annotations a configuration needs and it has not; the rest can only be told on the mesh. A core or a generic specimen: of the lists. */
+const isAnchor = (name: string): name is GmAnchor => (GM_ANCHORS as readonly string[]).includes(name);
+
+/** The curves an item of the lists may mean. */
+const curvesOf = (state: Pick<GmState, 'curves'>, q: GmConfig['curves'][number]): Curve[] => state.curves.filter((x) => x.attributes.type === q.curveType && (!q.closed || x.closed) && x.points.length > 1);
+
+/** What of a specimen's annotations a configuration needs and it has not; the rest can only be told on the mesh. */
 export function gmMissingInputs(state: Pick<GmState, 'gm' | 'landmarks' | 'curves' | 'flake'> & Partial<Pick<GmState, 'specimen'>>): GmMissing[] {
   const c = state.gm;
   const out = new Set<GmMissing>();
-  if (state.specimen && state.specimen.type !== 'flake') {
-    const own = state.landmarks.filter((l) => !l.code);
-    const count = (name: string) => own.filter((l) => l.name === name).length;
-    for (const l of c.landmarks) if (count(l.name) !== 1) out.add(count(l.name) ? 'landmark_ambiguous' : 'landmark_missing');
-    for (const q of c.curves) {
-      const n = state.curves.filter((x) => x.attributes.type === q.curveType && (!q.closed || x.closed)).length;
-      if (n !== 1) out.add(n ? 'curve_ambiguous' : 'curve_missing');
-      for (const name of q.closed ? [q.start, q.via] : [q.start, q.end]) if (count(name) !== 1) out.add(name ? (count(name) ? 'landmark_ambiguous' : 'landmark_missing') : 'curve_ends');
-    }
-    return GM_MISSING.filter((m) => out.has(m));
+  const flake = !state.specimen || state.specimen.type === 'flake';
+  if (!flake && c.coreMethod === 'grid') return state.specimen!.frame ? [] : ['no_frame'];
+  // the lists: landmarks by name, curves by type
+  const own = state.landmarks.filter((l) => !l.code);
+  /** The landmarks of a flake's own that curves of the lists end on. */
+  const ending = new Set<GmAnchor>();
+  const look = (name: string) => {
+    if (flake && isAnchor(name)) return void ending.add(name);
+    const n = own.filter((l) => l.name === name).length;
+    if (n !== 1) out.add(n ? 'landmark_ambiguous' : 'landmark_missing');
+  };
+  for (const l of ticked(c.landmarks)) look(l.name);
+  for (const q of ticked(c.curves)) {
+    const n = curvesOf(state, q).length;
+    if (n !== 1) out.add(n ? 'curve_ambiguous' : 'curve_missing');
+    // (which way round a closed one runs may be told by a region instead)
+    for (const name of q.closed ? [q.start, ...(q.leftRegion ? [] : [q.via])] : [q.start, q.end]) if (name) look(name);
+    else out.add('curve_ends');
   }
+  if (!flake) return GM_MISSING.filter((m) => out.has(m));
   const byTemplate = c.surfaceMethod === 'template';
-  const wants = GM_ANCHORS.some((a) => c.fixed[a]) || c.edge.on || c.platformOutline.on || (!byTemplate && (c.ventral.on || c.dorsal.on || c.platform.on));
+  const wants = GM_ANCHORS.some((a) => c.fixed[a]) || ending.size > 0 || c.edge.on || c.platformOutline.on || (!byTemplate && (c.ventral.on || c.dorsal.on || c.platform.on));
   if (wants && !state.flake.axis?.matrix) out.add('technological_axis');
   const ends = state.landmarks.filter((l) => l.code === 'platform_end').length;
   const grid = !byTemplate && (c.ventral.on || c.dorsal.on);
   const platform = !byTemplate && c.platform.on;
-  const needEnds = c.fixed.platform_left || c.fixed.platform_right || c.platformOutline.on || platform;
+  const needEnds = c.fixed.platform_left || c.fixed.platform_right || ending.has('platform_left') || ending.has('platform_right') || c.platformOutline.on || platform;
   if ((needEnds && ends !== 2) || ((c.edge.on || grid) && ends === 1)) out.add('platform_ends');
   if ((c.edge.on || grid) && !state.curves.some((x) => x.attributes.type === 'edge')) out.add('edge');
   const outlined = state.curves.some((x) => x.attributes.type === PLATFORM_OUTLINE && x.closed);
@@ -260,12 +289,111 @@ export function gmMissingInputs(state: Pick<GmState, 'gm' | 'landmarks' | 'curve
   return GM_MISSING.filter((m) => out.has(m));
 }
 
-/** What the rows being made need to go on with the points of the template. */
+/** The rows as they are made, and what is told with them. */
 interface RowSink {
   rows: GmRow[];
+  curves: GmResult['curves'];
   surfaces: number[];
   missing: Set<GmMissing>;
-  details: Array<{ code: GmMissing; name: string }>;
+  details: GmDetail[];
+  uncertain: string[];
+  /** A landmark is a single point, whatever ends on it: the number it stands under, by its name. */
+  numbered: Map<string, number>;
+  /** Where the landmark of a name is; null when there is none or more than one, which it notes. */
+  landmark: (name: string) => Vec3 | null;
+}
+
+const newSink = (landmark: (sink: RowSink) => (name: string) => Vec3 | null): RowSink => {
+  const sink: RowSink = { rows: [], curves: [], surfaces: [], missing: new Set(), details: [], uncertain: [], numbered: new Map(), landmark: () => null };
+  sink.landmark = landmark(sink);
+  return sink;
+};
+
+function note(sink: RowSink, code: GmMissing, name: string): void {
+  sink.missing.add(code);
+  if (!sink.details.some((d) => d.code === code && d.name === name)) sink.details.push({ code, name });
+}
+
+/** A row more (`point` null: the specimen has no such point); its number. */
+function addRow(sink: RowSink, name: string, kind: GmRow['kind'], setId: string, point: Vec3 | null): number {
+  sink.rows.push({ index: sink.rows.length + 1, name, kind, setId, point: point ? [point[0], point[1], point[2]] : NOWHERE(), ...(point ? {} : { missing: true }) });
+  return sink.rows.length;
+}
+
+/** The user's landmark of a name. */
+const ownLandmark = (state: Pick<GmState, 'landmarks'>, sink: RowSink) => {
+  const own = state.landmarks.filter((l) => !l.code);
+  return (name: string): Vec3 | null => {
+    const found = own.filter((l) => l.name === name);
+    if (found.length === 1) return found[0].point;
+    note(sink, found.length ? 'landmark_ambiguous' : 'landmark_missing', name);
+    return null;
+  };
+};
+
+const sinkResult = (sink: RowSink): Pick<GmResult, 'complete' | 'missing' | 'rows' | 'curves' | 'surfaces'> & Pick<GmResult, 'uncertain'> => {
+  const missing = GM_MISSING.filter((m) => sink.missing.has(m));
+  return { complete: missing.length === 0, missing, ...(sink.uncertain.length ? { uncertain: sink.uncertain } : {}), rows: sink.rows, curves: sink.curves, surfaces: sink.surfaces };
+};
+
+/** The landmarks of the lists, each written once. */
+function listedLandmarks(state: GmState, sink: RowSink): void {
+  for (const l of ticked(state.gm.landmarks)) if (!sink.numbered.has(l.name)) sink.numbered.set(l.name, addRow(sink, l.name, 'fixed', '', sink.landmark(l.name)));
+}
+
+/**
+ * The curves of the lists, in their order. Their points are named after the curve's type and their place on it (`ridge_1` is the start, though a landmark that is there already keeps its own
+ * name). `taken`: the numbers a type's points have so far, which those of another item of the type go on from; null: by the type alone (`numberWithinSets` numbers them).
+ */
+function* listedCurvesSteps(state: GmState, mesh: GmMesh, sink: RowSink, taken: Map<string, number> | null): Steps<void> {
+  for (const q of ticked(state.gm.curves)) {
+    yield;
+    const set = q.curveType;
+    const from = taken?.get(set) ?? 0;
+    taken?.set(set, from + q.count);
+    const nameAt = (k: number) => (taken ? `${set}_${from + k}` : set);
+    const endAt = (name: string, k: number, p: Vec3 | null): number => {
+      let i = sink.numbered.get(name);
+      if (i === undefined) {
+        // (a landmark of a flake's own keeps its name)
+        i = addRow(sink, taken && isAnchor(name) ? name : nameAt(k), 'curve', set, p);
+        sink.numbered.set(name, i);
+      }
+      return i;
+    };
+    const found = curvesOf(state, q);
+    if (found.length !== 1) note(sink, found.length ? 'curve_ambiguous' : 'curve_missing', set);
+    const curve = found.length === 1 ? found[0] : null;
+    if (!q.start || (q.closed ? !q.leftRegion && !q.via : !q.end)) note(sink, 'curve_ends', set);
+    const start = q.start ? sink.landmark(q.start) : null;
+    let line: Vec3[] | null = null, end: Vec3 | null = null;
+    if (q.closed) {
+      let way: 1 | -1 | null = null;
+      if (curve && q.leftRegion) {
+        const { left, right } = mesh.sides ? yield* mesh.sides(curve, q.leftRegion) : { left: 1, right: 0 };
+        if (left !== right) way = left > right ? 1 : -1;
+        // (a region on both its sides says little)
+        if (way !== null && Math.abs(left - right) < GM_WAY_ROUND_SHARE * (left + right)) sink.uncertain.push(set);
+      }
+      // by the landmark on the way round only when no region says it
+      if (way === null && curve && q.leftRegion && !q.via) note(sink, 'curve_ends', set);
+      const via = way === null && q.via ? sink.landmark(q.via) : null;
+      if (curve && start && (way !== null || via)) {
+        const loop = loopFrom(curve, start, way ?? via!);
+        line = loop.points;
+        if (loop.uncertain) sink.uncertain.push(set);
+      }
+    } else {
+      end = q.end ? sink.landmark(q.end) : null;
+      if (curve && start && end) line = curveBetween(curve, start, end);
+    }
+    const pts = line ? resampleEven(line, q.count) : null;
+    const first = endAt(q.start, 1, start);
+    const between = Array.from({ length: q.count - 2 }, (_, k) => addRow(sink, nameAt(k + 2), 'curve', set, pts ? pts[k + 1] : null));
+    const last = q.closed ? first : endAt(q.end, q.count, end);
+    const chain = [first, ...between, last];
+    for (let k = 1; k + 1 < chain.length; k++) sink.curves.push([chain[k - 1], chain[k], chain[k + 1]]);
+  }
 }
 
 /**
@@ -273,8 +401,8 @@ interface RowSink {
  * the region of the patch's type. What cannot be had stays in the rows as missing, so every specimen has the same rows. A point is flagged that moved far onto the surface or came too near another.
  */
 function* templatePointsSteps(state: GmState, mesh: GmMesh, sink: RowSink): Steps<number[]> {
-  const c = state.gm;
-  const t = c.template;
+  const t = state.gm.template;
+  const patches = ticked(state.gm.patches);
   const { rows, surfaces, missing, details } = sink;
   const flagged: number[] = [];
   const add = (name: string, k: number, p: Vec3 | null, flag = false) => {
@@ -285,19 +413,19 @@ function* templatePointsSteps(state: GmState, mesh: GmMesh, sink: RowSink): Step
   const blank = (name: string, count: number) => {
     for (let k = 0; k < count; k++) add(name, k, null);
   };
-  if (!c.patches.length) return flagged;
+  if (!patches.length) return flagged;
   const fails = (code: GmMissing) => {
     missing.add(code);
-    for (const p of c.patches) blank(p.regionType, p.count);
+    for (const p of patches) blank(p.regionType, p.count);
     return flagged;
   };
   if (!t) return fails('no_template');
   const isTemplate = state.mesh?.sha256 === t.sha256;
   if (!isTemplate && mesh.templateAvailable === false) return fails('template_missing');
-  const stale = c.patches.length !== t.patches.length || c.patches.some((p, i) => p.regionType !== t.patches[i].regionType || p.count !== t.patches[i].points.length);
-  if (stale) return fails('template_stale');
+  const laid = patches.map((p) => t.patches.find((q) => q.regionType === p.regionType && q.points.length === p.count));
+  if (laid.some((q) => !q)) return fails('template_stale');
   if (isTemplate) {
-    c.patches.forEach((p, i) => t.patches[i].points.forEach((q, k) => add(p.regionType, k, q.point)));
+    patches.forEach((p, i) => laid[i]!.points.forEach((q, k) => add(p.regionType, k, q.point)));
     return flagged;
   }
   const own = rows.filter((r) => r.kind !== 'surface');
@@ -307,7 +435,7 @@ function* templatePointsSteps(state: GmState, mesh: GmMesh, sink: RowSink): Step
   const warp = yield* anchorWarpSteps(pairs.map((i) => t.anchors[i]), pairs.map((i) => own[i].point));
   if (!warp) return fails('no_fit');
   const o: Vec3 = mesh.offset ?? [0, 0, 0];
-  for (const [i, p] of c.patches.entries()) {
+  for (const [i, p] of patches.entries()) {
     const found = mesh.regions ? mesh.regions.find(p.regionType) : ({ reason: 'region_missing' } as const);
     if ('reason' in found) {
       missing.add(found.reason);
@@ -321,7 +449,7 @@ function* templatePointsSteps(state: GmState, mesh: GmMesh, sink: RowSink): Step
     const placed: Vec3[] = [];
     for (let k = 0; k < p.count; k++) {
       if (k % 64 === 0) yield;
-      const q = warp(t.patches[i].points[k].point);
+      const q = warp(laid[i]!.points[k].point);
       const hit = bvh.closest([q[0] - o[0], q[1] - o[1], q[2] - o[2]]);
       if (!hit) {
         placed.push(NOWHERE());
@@ -362,121 +490,101 @@ function numberWithinSets(rows: GmRow[]): void {
 
 /** The points of a core or a generic specimen: the lists of the configuration, in their order, and the template's. */
 function* gmOfListsSteps(state: GmState, mesh: GmMesh): Steps<GmResult> {
-  const c = state.gm;
-  const rows: GmRow[] = [];
-  const curves: GmResult['curves'] = [];
-  const surfaces: number[] = [];
-  const missing = new Set<GmMissing>();
-  const details: Array<{ code: GmMissing; name: string }> = [];
-  const note = (code: GmMissing, name: string) => {
-    missing.add(code);
-    if (!details.some((d) => d.code === code && d.name === name)) details.push({ code, name });
-  };
-  const add = (name: string, kind: GmRow['kind'], setId: string, point: Vec3 | null): number => {
-    rows.push({ index: rows.length + 1, name, kind, setId, point: point ?? NOWHERE(), ...(point ? {} : { missing: true }) });
-    return rows.length;
-  };
-  const own = state.landmarks.filter((l) => !l.code);
-  /** A landmark by its name: the one of that name, or nothing, and why. */
-  const landmark = (name: string): Vec3 | null => {
-    const found = own.filter((l) => l.name === name);
-    if (found.length === 1) return found[0].point;
-    note(found.length ? 'landmark_ambiguous' : 'landmark_missing', name);
-    return null;
-  };
-  // a landmark is a single point, whatever is ending on it
-  const numbered = new Map<string, number>();
-  for (const l of c.landmarks) if (!numbered.has(l.name)) numbered.set(l.name, add(l.name, 'fixed', '', landmark(l.name)));
-  const endAt = (name: string, set: string, p: Vec3 | null): number => {
-    let i = numbered.get(name);
-    if (i === undefined) {
-      i = add(set, 'curve', set, p);
-      numbered.set(name, i);
-    }
-    return i;
-  };
-  for (const q of c.curves) {
-    yield;
-    const found = state.curves.filter((x) => x.attributes.type === q.curveType && (!q.closed || x.closed) && x.points.length > 1);
-    if (found.length !== 1) note(found.length ? 'curve_ambiguous' : 'curve_missing', q.curveType);
-    if (!q.start || !(q.closed ? q.via : q.end)) note('curve_ends', q.curveType);
-    const start = q.start ? landmark(q.start) : null;
-    const other = q.closed ? (q.via ? landmark(q.via) : null) : q.end ? landmark(q.end) : null;
-    const curve = found.length === 1 ? found[0] : null;
-    const pts = curve && start && other ? resampleEven(curveStretch(curve, start, other, !!q.closed), q.count) : null;
-    const first = endAt(q.start, q.curveType, start);
-    const between = Array.from({ length: q.count - 2 }, (_, k) => add(q.curveType, 'curve', q.curveType, pts ? pts[k + 1] : null));
-    const last = q.closed ? first : endAt(q.end, q.curveType, other);
-    const chain = [first, ...between, last];
-    for (let k = 1; k + 1 < chain.length; k++) curves.push([chain[k - 1], chain[k], chain[k + 1]]);
-  }
-  numberWithinSets(rows);
-  const flagged = yield* templatePointsSteps(state, mesh, { rows, surfaces, missing, details });
-  const list = GM_MISSING.filter((m) => missing.has(m));
-  return { method: 'template', complete: list.length === 0, missing: list, details, rows, curves, surfaces, flagged };
+  const sink = newSink((s) => ownLandmark(state, s));
+  listedLandmarks(state, sink);
+  yield* listedCurvesSteps(state, mesh, sink, null);
+  numberWithinSets(sink.rows);
+  const flagged = yield* templatePointsSteps(state, mesh, sink);
+  return { method: 'template', ...sinkResult(sink), details: sink.details, flagged };
 }
 
-/** The stretch of a curve between two landmarks, ending on them. A loop (`round`): from the first, the way that reaches the second sooner, back to the first. On a closed curve taken as an open one: the shorter way. */
-function curveStretch(curve: Pick<Curve, 'points' | 'closed'>, a: Vec3, b: Vec3, round: boolean): Vec3[] {
+/**
+ * The points of a core or a generic specimen by the grid in its frame: all of them follow from the frame and the model's shape, so none slides. A point that finds nothing (the model has a hole
+ * there) keeps its row, so every specimen has the same ones; how many lack is told for the front, the back and the outline.
+ */
+function* gmOfFrameSteps(state: GmState, mesh: GmMesh): Steps<GmResult> {
+  const matrix = state.specimen.frame?.matrix;
+  if (!matrix) return { method: 'grid', complete: false, missing: ['no_frame'], rows: [], curves: [], surfaces: [] };
+  const o: Vec3 = mesh.offset ?? [0, 0, 0];
+  const axes = frameAxes(matrix);
+  const { rows: R, cols: C } = state.gm.coreGrid;
+  const found = yield* frameGridSteps(mesh.positions, mesh.index, { ...axes, origin: sub(axes.origin, o) }, R, C);
+  const lost = new Map<GmMissing, number>();
+  const partOf = (set: FrameGridSet): GmMissing => (set === 'front' ? 'front_miss' : set === 'back' ? 'back_miss' : 'outline_miss');
+  const rows = found.map(({ set, row, col, point }, i): GmRow => {
+    if (!point) lost.set(partOf(set), (lost.get(partOf(set)) ?? 0) + 1);
+    return {
+      index: i + 1,
+      name: [set, ...(row === null ? [] : [row]), ...(col === null ? [] : [col])].join('_'),
+      kind: 'fixed',
+      setId: set,
+      point: point ? [point[0] + o[0], point[1] + o[1], point[2] + o[2]] : NOWHERE(),
+      ...(point ? {} : { missing: true }),
+      ...(row === null ? {} : { row }),
+      ...(col === null ? {} : { col }),
+    };
+  });
+  const missing = GM_MISSING.filter((m) => lost.has(m));
+  return { method: 'grid', complete: missing.length === 0, missing, ...(missing.length ? { details: missing.map((code) => ({ code, name: '', n: lost.get(code)! })) } : {}), rows, curves: [], surfaces: [] };
+}
+
+/** The stretch of a curve between two landmarks, ending on them; on a closed one the shorter way. */
+function curveBetween(curve: Pick<Curve, 'points' | 'closed'>, a: Vec3, b: Vec3): Vec3[] {
   const pts = curve.points;
   const cum = arcLengths(pts, curve.closed);
   const L = cum[cum.length - 1];
   const s = nearestArc(pts, curve.closed, cum, a), e = nearestArc(pts, curve.closed, cum, b);
-  if (round) {
-    const loop = arcSlice(pts, true, cum, s, s);
-    return [a, ...(((e - s + L) % L) <= ((s - e + L) % L) ? loop : loop.reverse()), a];
-  }
   if (!curve.closed) return [a, ...(s <= e ? arcSlice(pts, false, cum, s, e) : arcSlice(pts, false, cum, e, s).reverse()), b];
   return [a, ...(((e - s + L) % L) <= ((s - e + L) % L) ? arcSlice(pts, true, cum, s, e) : arcSlice(pts, true, cum, e, s).reverse()), b];
 }
 
-/** The points of a flake (in slices). */
+/** A closed curve's way round is a guess when what is to tell it does so by less than this share: a landmark about half-way (of the curve), or a region about as much on its right as on its left (of what lies along it). */
+export const GM_WAY_ROUND_SHARE = 0.1;
+
+/** A closed curve from the landmark `a` once round, back to it: as it was drawn (`way` 1) or against it (−1), or the way that reaches a landmark sooner. */
+function loopFrom(curve: Pick<Curve, 'points'>, a: Vec3, way: 1 | -1 | Vec3): { points: Vec3[]; uncertain: boolean } {
+  const pts = curve.points;
+  const cum = arcLengths(pts, true);
+  const s = nearestArc(pts, true, cum, a);
+  const loop = arcSlice(pts, true, cum, s, s);
+  if (typeof way === 'number') return { points: [a, ...(way > 0 ? loop : loop.reverse()), a], uncertain: false };
+  const L = cum[cum.length - 1];
+  const e = nearestArc(pts, true, cum, way);
+  const forward = (e - s + L) % L, back = (s - e + L) % L;
+  return { points: [a, ...(forward <= back ? loop : loop.reverse()), a], uncertain: Math.abs(forward - back) < GM_WAY_ROUND_SHARE * L };
+}
+
+/** The points of a specimen (in slices). */
 export function* gmSteps(state: GmState, mesh: GmMesh): Steps<GmResult> {
-  if (state.specimen.type !== 'flake') return yield* gmOfListsSteps(state, mesh);
   const c = state.gm;
+  if (state.specimen.type !== 'flake') return yield* (c.coreMethod === 'grid' ? gmOfFrameSteps(state, mesh) : gmOfListsSteps(state, mesh));
   const byTemplate = c.surfaceMethod === 'template';
   const o: Vec3 = mesh.offset ?? [0, 0, 0];
-  const missing = new Set<GmMissing>(gmMissingInputs(state));
-  const rows: GmRow[] = [];
-  const curves: GmResult['curves'] = [];
-  const surfaces: number[] = [];
-  const add = (name: string, kind: GmRow['kind'], setId: string, point: Vec3): number => {
-    rows.push({ index: rows.length + 1, name, kind, setId, point: [point[0], point[1], point[2]] });
-    return rows.length;
-  };
-
   const axis = state.flake.axis;
   const f = axis?.matrix ? frameAxes(axis.matrix) : null;
   const sides = platformSides(axis?.matrix, state.landmarks);
   const pointOf = (id: string | null) => state.landmarks.find((l) => l.id === id)?.point ?? null;
   const anchors: Record<GmAnchor, Vec3 | null> = { pop: axis?.matrix ? axis.start : null, platform_left: pointOf(sides.left), platform_right: pointOf(sides.right) };
-  const numbered = new Map<GmAnchor, number>();
+  const sink = newSink((s) => {
+    const own = ownLandmark(state, s);
+    return (name) => (isAnchor(name) ? anchors[name] : own(name));
+  });
+  const { rows, curves, surfaces, missing, numbered } = sink;
+  for (const m of gmMissingInputs(state)) missing.add(m);
+  const add = (name: string, kind: GmRow['kind'], setId: string, point: Vec3): number => addRow(sink, name, kind, setId, point);
   // a curve's end is a single point: the fixed landmark, or else written where it is first needed
   const anchorAt = (a: GmAnchor, setId: string): number => {
     let i = numbered.get(a);
     if (i === undefined) {
-      i = add(a, 'curve', setId, anchors[a] ?? NOWHERE());
-      if (!anchors[a]) rows[i - 1].missing = true;
+      i = addRow(sink, a, 'curve', setId, anchors[a]);
       numbered.set(a, i);
     }
     return i;
   };
 
-  // fixed landmarks: the flake's own, then the user's
-  for (const a of GM_ANCHORS) {
-    if (c.fixed[a] && anchors[a]) numbered.set(a, add(a, 'fixed', '', anchors[a]!));
-    // (by a template every specimen has the same rows, and what is not there says so)
-    else if (c.fixed[a] && byTemplate) {
-      numbered.set(a, add(a, 'fixed', '', NOWHERE()));
-      rows[rows.length - 1].missing = true;
-    }
-  }
-  const table = landmarkTable(state);
-  const listed = shownLandmarks(state);
-  const newIndex = new Map<number, number>();
-  listed.forEach((l, i) => {
-    if (!l.code) newIndex.set(i + 1, add(table.rows[i].name, 'fixed', '', l.point));
-  });
+  // fixed landmarks: the flake's own, then those of the lists (by a template every specimen has the same rows, and what is not there says so)
+  for (const a of GM_ANCHORS) if (c.fixed[a] && (anchors[a] || byTemplate)) numbered.set(a, addRow(sink, a, 'fixed', '', anchors[a]));
+  listedLandmarks(state, sink);
 
   // curve semilandmarks
   const writeCurve = (line: readonly Vec3[], count: number, setId: string, start: GmAnchor, end: GmAnchor) => {
@@ -497,11 +605,7 @@ export function* gmSteps(state: GmState, mesh: GmMesh): Steps<GmResult> {
   /** By a template a curve that is not there still has its rows. */
   const blankCurve = (count: number, setId: string, start: GmAnchor, end: GmAnchor) => {
     const first = anchorAt(start, setId);
-    const between = Array.from({ length: count - 2 }, (_, k) => {
-      const i = add(`${setId}_${k + 2}`, 'curve', setId, NOWHERE());
-      rows[i - 1].missing = true;
-      return i;
-    });
+    const between = Array.from({ length: count - 2 }, (_, k) => addRow(sink, `${setId}_${k + 2}`, 'curve', setId, null));
     const last = anchorAt(end, setId);
     const chain = [first, ...between, last];
     for (let k = 1; k + 1 < chain.length; k++) curves.push([chain[k - 1], chain[k], chain[k + 1]]);
@@ -517,27 +621,20 @@ export function* gmSteps(state: GmState, mesh: GmMesh): Steps<GmResult> {
     blankCurve(c.platformOutline.points, GM_OUTLINE_SETS[1], 'pop', 'platform_right');
     blankCurve(c.platformOutline.points, GM_OUTLINE_SETS[2], 'platform_right', 'platform_left');
   }
-  // the user's own sets; their ends may be landmarks of the flake's own
-  table.rows.forEach((r, i) => {
-    if (r.kind === 'curve') newIndex.set(i + 1, add(r.name, 'curve', r.setId, r.point));
-  });
-  const renumber = (old: number): number => {
-    const known = newIndex.get(old);
-    if (known !== undefined) return known;
-    const l = listed[old - 1];
-    const name: GmAnchor = l.code === 'pop' ? 'pop' : l.id === sides.left ? 'platform_left' : 'platform_right';
-    return anchorAt(name, '');
-  };
-  for (const [a, b, d] of table.sliders) curves.push([renumber(a), renumber(b), renumber(d)]);
+  // the curves of the lists
+  yield* listedCurvesSteps(state, mesh, sink, byTemplate ? null : new Map(c.edge.on ? [['edge', c.edge.points]] : []));
 
   if (byTemplate) {
     numberWithinSets(rows);
-    const details: NonNullable<GmResult['details']> = [];
-    const flagged = yield* templatePointsSteps(state, mesh, { rows, surfaces, missing, details });
-    const list = GM_MISSING.filter((m) => missing.has(m));
-    return { method: 'template', complete: list.length === 0, missing: list, details, rows, curves, surfaces, flagged };
+    const flagged = yield* templatePointsSteps(state, mesh, sink);
+    return { method: 'template', ...sinkResult(sink), details: sink.details, flagged };
   }
 
+  /** A point of a grid, by its row and column. */
+  const addToGrid = (set: 'ventral' | 'dorsal' | 'platform', row: number, col: number, p: Vec3): void => {
+    surfaces.push(add(`${set}_${row}_${col}`, 'surface', set, p));
+    Object.assign(rows[rows.length - 1], { row, col });
+  };
   // surface semilandmarks: the faces, by lines along the frame's Z over the outline in its XY plane
   const grid = c.ventral.on || c.dorsal.on;
   if (f && line && grid && (ends === 0 || stretches)) {
@@ -563,7 +660,7 @@ export function* gmSteps(state: GmState, mesh: GmMesh): Steps<GmResult> {
             continue;
           }
           const at = along(from, f.z, face === 'ventral' ? hit.min : hit.max);
-          surfaces.push(add(`${face}_${i}_${j}`, 'surface', face, [at[0] + o[0], at[1] + o[1], at[2] + o[2]]));
+          addToGrid(face, i, j, [at[0] + o[0], at[1] + o[1], at[2] + o[2]]);
         }
       }
     }
@@ -627,25 +724,25 @@ export function* gmSteps(state: GmState, mesh: GmMesh): Steps<GmResult> {
               continue;
             }
             const at = along(start, down, first);
-            surfaces.push(add(`platform_${i}_${j + 1}`, 'surface', 'platform', [at[0] + o[0], at[1] + o[1], at[2] + o[2]]));
+            addToGrid('platform', i, j + 1, [at[0] + o[0], at[1] + o[1], at[2] + o[2]]);
           }
         }
       }
     }
   }
-  const list = GM_MISSING.filter((m) => missing.has(m));
-  return { method: 'grid', complete: list.length === 0, missing: list, rows, curves, surfaces };
+  return { method: 'grid', ...sinkResult(sink), ...(sink.details.length ? { details: sink.details } : {}) };
 }
 
 /**
- * A flake's points by the grid in left–right pairs, by point number (as gm_landmarks.csv and gm_curves.csv), the left one first:
+ * The points by a grid in left–right pairs, by point number (as gm_landmarks.csv and gm_curves.csv), the left one first. A flake:
  * the platform's two ends; along the edge (from its left end) the i-th point and the i-th from its right end; the outline's stretch
  * from the left end to the point of percussion against the one from it to the right end, reversed; its outer rim against itself,
  * reversed; in each row of the ventral, dorsal and platform grids (columns across the technological X) the j-th column and the j-th from
- * the other side. What lies on the middle (the point of percussion, a middle point or column) has no pair, nor have the user's own
- * landmarks and sets. For a bilateral object symmetry analysis (Klingenberg et al. 2002) in R.
+ * the other side. A core or a generic specimen: the two ends of each row; in each row of the front and the back, and along the top and the bottom, the j-th column and
+ * the j-th from the other side. What lies on the middle (the point of percussion, a middle point or column) has no pair, nor have the landmarks and curves of a flake's
+ * lists. For a bilateral object symmetry analysis (Klingenberg et al. 2002) in R.
  */
-export function gmLandPairs(r: Pick<GmResult, 'rows'>): Array<[number, number]> {
+export function gmLandPairs(r: Pick<GmResult, 'rows'>, c: Pick<GmConfig, 'edge' | 'platformOutline'>): Array<[number, number]> {
   const byName = new Map<string, number>();
   for (const x of r.rows) if (!byName.has(x.name)) byName.set(x.name, x.index);
   const out: Array<[number, number]> = [];
@@ -657,40 +754,40 @@ export function gmLandPairs(r: Pick<GmResult, 'rows'>): Array<[number, number]> 
     seen.add(key);
     out.push([left, right]);
   };
-  /** A curve's points in their order, its ends among them; null when it has none between them. */
-  const curve = (setId: string, start: string, end: string): Array<number | undefined> | null => {
+  /** A curve's points in their order, its ends among them; null when it has none between them. (Written before any curve of the lists, which may be of the same type.) */
+  const curve = (item: GmConfig['edge'], setId: string, start: string, end: string): Array<number | undefined> | null => {
     const between = r.rows
-      .filter((x) => x.setId === setId && x.name.startsWith(`${setId}_`))
-      .map((x) => ({ k: Number(x.name.slice(setId.length + 1)), index: x.index }))
-      .sort((a, b) => a.k - b.k);
-    return between.length ? [byName.get(start), ...between.map((x) => x.index), byName.get(end)] : null;
+      .filter((x) => x.kind === 'curve' && x.setId === setId && x.name.startsWith(`${setId}_`))
+      .slice(0, item.on ? item.points - 2 : 0)
+      .map((x) => x.index);
+    return between.length ? [byName.get(start), ...between, byName.get(end)] : null;
   };
   pair(byName.get('platform_left'), byName.get('platform_right'));
   // the edge: from the left end (or the point of percussion, without platform ends) round to the right
   const ends = byName.has('platform_left') && byName.has('platform_right');
-  const edge = curve('edge', ends ? 'platform_left' : 'pop', ends ? 'platform_right' : 'pop');
+  const edge = curve(c.edge, 'edge', ends ? 'platform_left' : 'pop', ends ? 'platform_right' : 'pop');
   if (edge) for (let k = 0; 2 * k < edge.length - 1; k++) pair(edge[k], edge[edge.length - 1 - k]);
-  const [a, b, c] = GM_OUTLINE_SETS;
-  const inner = [curve(a, 'platform_left', 'pop'), curve(b, 'pop', 'platform_right')];
+  const [a, b, d] = GM_OUTLINE_SETS;
+  const inner = [curve(c.platformOutline, a, 'platform_left', 'pop'), curve(c.platformOutline, b, 'pop', 'platform_right')];
   if (inner[0] && inner[1] && inner[0].length === inner[1].length) for (let k = 0; k < inner[0].length; k++) pair(inner[0][k], inner[1][inner[1].length - 1 - k]);
   // the outer rim runs from the right end to the left
-  const outer = curve(c, 'platform_right', 'platform_left');
+  const outer = curve(c.platformOutline, d, 'platform_right', 'platform_left');
   if (outer) for (let k = 0; 2 * k < outer.length - 1; k++) pair(outer[outer.length - 1 - k], outer[k]);
-  for (const face of ['ventral', 'dorsal', 'platform']) {
+  // row by row: the columns from the left against those from the right (the top and the bottom of an outline: one row each)
+  for (const set of ['ventral', 'dorsal', 'platform', 'front', 'back', 'outline_top', 'outline_bottom']) {
     const grid = new Map<number, Map<number, number>>();
     for (const x of r.rows) {
-      // `face_row_column`
-      const m = x.setId === face ? x.name.slice(face.length + 1).split('_').map(Number) : null;
-      if (!m || m.length !== 2 || !m.every(Number.isInteger)) continue;
-      const row = m[0];
+      if (x.setId !== set || x.col === undefined) continue;
+      const row = x.row ?? 0;
       if (!grid.has(row)) grid.set(row, new Map());
-      grid.get(row)!.set(m[1], x.index);
+      grid.get(row)!.set(x.col, x.index);
     }
     for (const [, cols] of [...grid].sort((p, q) => p[0] - q[0])) {
       const n = Math.max(...cols.keys());
       for (let j = 1; 2 * j < n + 1; j++) pair(cols.get(j), cols.get(n + 1 - j));
     }
   }
+  for (const x of r.rows) if (x.setId === 'outline_left') pair(x.index, byName.get(`outline_right_${x.row}`));
   return out;
 }
 
@@ -703,5 +800,8 @@ function meanVertex(p: ArrayLike<number>): Vec3 {
 
 export const gmPoints = (state: GmState, mesh: GmMesh): GmResult => runSync(gmSteps(state, mesh));
 
-/** The rows that are not on a surface, and what lacks of them: the anchors of the points by a template. They need no mesh, only the annotations. */
-export const gmAnchorRows = (state: GmState): GmResult => gmPoints({ ...state, gm: { ...state.gm, surfaceMethod: 'template', patches: [] } }, { positions: [], index: [], platformFaces: null });
+/** The rows that are not on a surface, and what lacks of them: the anchors of the points by a template. `sides`: which way closed curves run that go by a region (see `GmMesh`). */
+export const gmAnchorsSteps = (state: GmState, sides: GmMesh['sides']): Steps<GmResult> => gmSteps({ ...state, gm: { ...state.gm, surfaceMethod: 'template', coreMethod: 'template', patches: [] } }, { positions: [], index: [], platformFaces: null, sides });
+
+/** The same from the annotations alone, closed curves as they were drawn: a change of the annotations shows in them (`anchorsHashOf`). */
+export const gmAnchorRows = (state: GmState): GmResult => runSync(gmAnchorsSteps(state, null));

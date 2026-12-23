@@ -1,6 +1,7 @@
 import { sha256Hex } from '../compute/hash';
 import type { ConfigBox } from '../compute/configuration';
 import type { GmResult } from '../compute/gm';
+import { alongFramesSteps, type AlongFrames, type FramesAsked } from '../compute/profile';
 import { autoMeasurementsSteps, frameMeasuresSteps, surfaceMeasuresSteps } from '../compute/measure';
 import type { PrincipalAxes } from '../compute/meshGeometry';
 import { projectResultsSteps, type ProjectResults, type ResultsAsked } from '../compute/projectResults';
@@ -36,13 +37,14 @@ export type Runner = <T>(steps: Steps<T>) => Promise<T>;
 
 /**
  * The work of a batch export on each model, one model per id: first its
- * checksum (the file is read once and kept), then, only when the saved results
- * of its projects cannot be used, the measurements (parsing, joining vertices,
+ * checksum (the file is read once and kept), then its size and profile along
+ * the frames of its projects, if they have any, and, only when their saved
+ * results cannot be used, the measurements (parsing, joining vertices,
  * measuring). The same code runs in the batch worker and, where a worker
  * cannot be made, on the page.
  */
 export class MeshJobs {
-  private files = new Map<number, { name: string; size: number; buffer: ArrayBuffer; sha256: string }>();
+  private files = new Map<number, { name: string; size: number; buffer: ArrayBuffer; sha256: string; mesh?: ReturnType<typeof centredMesh> }>();
 
   constructor(private readonly run: Runner) {}
 
@@ -53,12 +55,25 @@ export class MeshJobs {
     return sha256;
   }
 
-  /** Measure model `id` along each frame (null: its principal axes); the file is let go. */
-  async measure(id: number, frames: ReadonlyArray<SpecimenFrame | null>): Promise<MeshMeasures> {
+  /** The model of file `id`, parsed once. */
+  private meshOf(id: number): ReturnType<typeof centredMesh> {
     const f = this.files.get(id);
     if (!f) throw new Error('The model was not read.');
+    return (f.mesh ??= centredMesh(parseMeshBuffer(f.name, f.size, f.buffer, f.sha256)));
+  }
+
+  /** Model `id` along the frames of each of its projects: its size and its profile. The file is kept (`measure`, `drop`). */
+  async along(id: number, asked: readonly FramesAsked[]): Promise<AlongFrames[]> {
+    const mesh = this.meshOf(id);
+    const out: AlongFrames[] = [];
+    for (const a of asked) out.push(await this.run(alongFramesSteps(mesh.positions, mesh.index, mesh.offset, a)));
+    return out;
+  }
+
+  /** Measure model `id` along each frame (null: its principal axes); the file is let go. */
+  async measure(id: number, frames: ReadonlyArray<SpecimenFrame | null>): Promise<MeshMeasures> {
+    const mesh = this.meshOf(id);
     this.files.delete(id);
-    const mesh = centredMesh(parseMeshBuffer(f.name, f.size, f.buffer, f.sha256));
     const base = await this.run(surfaceMeasuresSteps(mesh.positions, mesh.index));
     const o = mesh.offset;
     const { auto } = await this.run(autoMeasurementsSteps(mesh.positions, base, o));
@@ -104,6 +119,7 @@ export class MeshJobs {
 export type JobRequest =
   | { seq: number; type: 'ping' }
   | { seq: number; type: 'hash'; id: number; file: File }
+  | { seq: number; type: 'along'; id: number; asked: FramesAsked[] }
   | { seq: number; type: 'measure'; id: number; frames: Array<SpecimenFrame | null> }
   | { seq: number; type: 'drop'; id: number }
   | { seq: number; type: 'gm'; file: File; state: ProjectState; templateAvailable: boolean }

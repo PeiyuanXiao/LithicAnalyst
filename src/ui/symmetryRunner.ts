@@ -1,6 +1,6 @@
 import type { PlaneResult } from '../compute/planes';
-import { isComplete, needsCentroid, noSourceValues, symmetrySource, symmetryValues, wantsShape, type SymmetryComputed, type SymmetryPlane, type SymmetryValues } from '../compute/symmetry';
-import type { Curve, ProjectState, SymmetryRef, Vec3 } from '../core/types';
+import { isComplete, noSourceValues, symmetrySource, symmetryValues, wantsShape, type EdgeFinder, type PartingEdge, type PartingLine, type SymmetryComputed, type SymmetryPlane, type SymmetryReason, type SymmetryValues } from '../compute/symmetry';
+import type { ProjectState, SymmetryRef, Vec3 } from '../core/types';
 import type { SymmetryBackend, SymmetryJob, SymmetryPhase, SymmetryReply, SymmetryStage } from '../io/symmetryJobs';
 
 /** Results kept, by their inputs: going back to a source used before shows its values at once. */
@@ -14,16 +14,19 @@ export interface SymmetryModel {
   index: Uint32Array;
   offset: Vec3;
   closed: boolean;
-  /** The chain of mesh vertices along a closed curve (null: it cannot be followed). */
-  chainOf: (curve: Curve) => Promise<number[] | null>;
+  /** The rings that open curves make on it, as far as they are found. */
+  onMesh: EdgeFinder;
+  /** The line along an edge (null: it cannot be followed). */
+  lineOf: (edge: PartingEdge) => Promise<PartingLine | null>;
 }
 
 interface Entry {
   key: string;
   /** Positions' coordinates; the normal toward side A (before any swap). */
   plane: SymmetryPlane;
-  /** The curve that parts the sides (null: the plane does). */
-  curve: Curve | null;
+  /** The edge that parts the sides (null: the plane does), and which parts of its line lie where no curve was drawn. */
+  edge: PartingEdge | null;
+  filled: Uint8Array | null;
   computed: SymmetryComputed;
   vertices?: Float32Array;
   failed?: boolean;
@@ -32,13 +35,17 @@ interface Entry {
 }
 
 interface RefState {
-  /** The key of its inputs; null: no plane from its source; WAIT: the surface centroid is not known yet. */
+  /** The key of its inputs; null: no plane from its source, and why; WAIT: what it goes by is not known yet (the surface centroid, the ring of open curves). */
   key: string | null;
+  why: SymmetryReason | null;
   /** Its inputs before, shown (faded) until the present ones have their values. */
   prev: string | null;
 }
 
 const WAIT = 'wait';
+
+/** The line of an edge goes by the points of its curves, and by how they make a ring. */
+const lineKey = ({ ring }: PartingEdge): string => JSON.stringify([ring.closed, ...ring.curves.map((c) => c.points)]);
 
 /** How long each stage takes, roughly (for the progress told). */
 const WEIGHT: Record<SymmetryStage, number> = { prepare: 3, sides: 1, deviation: 1, shape: 2, vertices: 2 };
@@ -68,8 +75,8 @@ export class SymmetryRunner {
   private prepared = false;
   private cache = new Map<string, Entry>();
   private refs = new Map<string, RefState>();
-  /** Chains by the curve's points: being followed, or followed. */
-  private chains = new Map<string, number[] | null | 'pending'>();
+  /** The lines along the edges, by the points of their curves: being followed, or followed. */
+  private lines = new Map<string, PartingLine | 'pending'>();
   /** `key|phase` asked for and not yet back. */
   private inflight = new Set<string>();
   private taskId = 0;
@@ -139,7 +146,7 @@ export class SymmetryRunner {
       this.centroid = null;
       this.prepared = false;
       this.cache.clear();
-      this.chains.clear();
+      this.lines.clear();
       this.inflight.clear();
       this.refs.clear();
       this.vertexKeys = [];
@@ -168,28 +175,28 @@ export class SymmetryRunner {
   /** The key of a reference's inputs, its entry made when they are new; whether the key is another. */
   private resolve(ref: SymmetryRef, state: Readonly<ProjectState>, planes: readonly PlaneResult[], model: SymmetryModel): boolean {
     const o = model.offset;
-    const src = symmetrySource(ref, state, planes, this.surfaceCentroid());
-    let key: string | null;
-    if (!src) key = needsCentroid(ref) && !this.centroid && state.specimen.frame ? WAIT : null;
-    else {
-      const curve = src.curveId ? (state.curves.find((c) => c.id === src.curveId) ?? null) : null;
-      key = JSON.stringify([this.meshId, src.plane.point, src.plane.normal, curve ? curve.points : null, model.closed]);
+    const src = symmetrySource(ref, state, planes, this.surfaceCentroid(), model.onMesh);
+    const why = typeof src === 'string' ? src : null;
+    let key: string | null = why ? null : WAIT;
+    if (src && typeof src !== 'string') {
+      const { plane: p, edge } = src;
+      key = JSON.stringify([this.meshId, p.point, p.normal, edge && lineKey(edge), model.closed]);
       let e = this.cache.get(key);
       if (e) this.cache.delete(key);
       else {
-        const p = src.plane;
         const plane: SymmetryPlane = { point: [p.point[0] - o[0], p.point[1] - o[1], p.point[2] - o[2]], normal: [...p.normal] as Vec3 };
-        e = { key, plane, curve, computed: { plane }, planned: { prepare: !this.prepared, phases: ['sides', 'deviation', 'shape'] } };
+        e = { key, plane, edge, filled: null, computed: { plane }, planned: { prepare: !this.prepared, phases: ['sides', 'deviation', 'shape'] } };
       }
       // (the newest last: the oldest go first)
       this.cache.set(key, e);
     }
     const rs = this.refs.get(ref.id);
-    if (!rs) this.refs.set(ref.id, { key, prev: null });
-    else if (rs.key !== key) {
+    if (!rs) this.refs.set(ref.id, { key, why, prev: null });
+    else if (rs.key !== key || rs.why !== why) {
       const old = rs.key && rs.key !== WAIT ? this.cache.get(rs.key) : undefined;
       if (old && (old.computed.sides || old.computed.deviation || old.computed.shape !== undefined)) rs.prev = rs.key;
       rs.key = key;
+      rs.why = why;
     } else return false;
     return true;
   }
@@ -207,26 +214,19 @@ export class SymmetryRunner {
     }
   }
 
-  /** The chain along an entry's curve: followed on the page (once); null while it is. */
-  private chainOf(e: Entry): number[] | null | 'pending' {
-    const curve = e.curve!, model = this.model!;
-    const key = JSON.stringify(curve.points);
-    const have = this.chains.get(key);
+  /** The line along an edge: followed on the page (once). */
+  private lineOf(edge: PartingEdge): PartingLine | 'pending' {
+    const key = lineKey(edge);
+    const have = this.lines.get(key);
     if (have !== undefined) return have;
-    this.chains.set(key, 'pending');
+    this.lines.set(key, 'pending');
     const meshId = this.meshId;
-    void model.chainOf(curve).then(
-      (chain) => {
-        if (meshId !== this.meshId) return;
-        this.chains.set(key, chain ?? []);
-        if (this.dispatch()) this.onChange();
-      },
-      () => {
-        if (meshId !== this.meshId) return;
-        this.chains.set(key, []);
-        if (this.dispatch()) this.onChange();
-      },
-    );
+    const followed = (line: PartingLine | null) => {
+      if (meshId !== this.meshId) return;
+      this.lines.set(key, line ?? { chain: [], filled: null });
+      if (this.dispatch()) this.onChange();
+    };
+    void this.model!.lineOf(edge).then(followed, () => followed(null));
     return 'pending';
   }
 
@@ -250,13 +250,13 @@ export class SymmetryRunner {
       if (!e.vertices && last.state.symmetry.some((s) => this.vertexRefs.includes(s.id) && this.refs.get(s.id)?.key === e.key)) phases.push('vertices');
       if (!phases.length) continue;
       let chain: number[] | null = null;
-      if (e.curve && phases.includes('sides')) {
-        const ch = this.chainOf(e);
-        // (the sides wait for the chain, and the shape for the sides)
-        if (ch === 'pending') continue;
-        chain = ch;
+      if (e.edge && phases.includes('sides')) {
+        const line = this.lineOf(e.edge);
+        // (the sides wait for the line, and the shape for the sides)
+        if (line === 'pending') continue;
+        ({ chain, filled: e.filled } = line);
       }
-      jobs.push({ key: e.key, plane: e.plane, chain: phases.includes('sides') ? chain : null, closed: model.closed, phases });
+      jobs.push({ key: e.key, plane: e.plane, chain, closed: model.closed, phases });
     }
     const want = new Set(jobs.flatMap((j) => j.phases.map((p) => `${j.key}|${p}`)));
     if (this.held || (want.size === this.inflight.size && [...want].every((x) => this.inflight.has(x)))) return false;
@@ -342,7 +342,12 @@ export class SymmetryRunner {
     return this.entryOf(id)?.computed ?? null;
   }
 
-  /** Whether the reference has a plane, or will have once the model's moments are known. */
+  /** Of each edge of the line its sides part along, whether it lies where no curve was drawn (null: the curve was drawn all round, or the plane parts them). */
+  filled(id: string): Uint8Array | null {
+    return this.entryOf(id)?.filled ?? null;
+  }
+
+  /** Whether the reference has a plane, or may have once what it goes by is known. */
   hasSource(id: string): boolean {
     return !!this.refs.get(id)?.key;
   }
@@ -386,7 +391,7 @@ export class SymmetryRunner {
     const none = { sides: false, deviation: false, shape: false };
     const rs = this.refs.get(ref.id);
     if (!rs || !offset) return { now: null, before: null, done: none, progress: this.model ? 0 : null };
-    if (rs.key === null) return { now: noSourceValues(ref), before: null, done: { sides: true, deviation: true, shape: true }, progress: null };
+    if (rs.key === null) return { now: noSourceValues(ref, rs.why ?? undefined), before: null, done: { sides: true, deviation: true, shape: true }, progress: null };
     const e = this.entryOf(ref.id);
     const old = rs.prev ? this.cache.get(rs.prev) : undefined;
     const c = e?.computed;
@@ -408,7 +413,7 @@ export class SymmetryRunner {
     return state.symmetry.flatMap((ref) => {
       const rs = this.refs.get(ref.id);
       if (!rs) return [];
-      if (rs.key === null) return [noSourceValues(ref)];
+      if (rs.key === null) return [noSourceValues(ref, rs.why ?? undefined)];
       const e = this.entryOf(ref.id);
       if (!e || !offset || (!partial && !isComplete(e.computed))) return [];
       return [symmetryValues(ref, e.computed, offset)];

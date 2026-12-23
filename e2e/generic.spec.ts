@@ -36,7 +36,7 @@ test('a generic specimen has none of the tools, panels and sections of a core or
   }
   for (const id of ['axis', 'relations']) await expect(page.locator(`#sec-${id}`)).toBeHidden();
   await displayPanel(page);
-  for (const id of ['config-show', 'harris-show', 'profile-show', 'gm-show']) await expect(page.locator(`#${id}`)).toBeHidden();
+  for (const id of ['config-show', 'harris-show', 'profile-show']) await expect(page.locator(`#${id}`)).toBeHidden();
   const colours = await page.locator('#arrow-color option').evaluateAll((els) => els.filter((e) => !(e as HTMLOptionElement).hidden).map((e) => (e as HTMLOptionElement).value));
   expect(colours).toEqual(['uniform', 'direction']);
   await page.keyboard.press('Escape');
@@ -177,7 +177,7 @@ test('the export dialog has no file of the other types', async ({ page }) => {
     return keys;
   };
   const annotate = await offered();
-  for (const key of ['configuration', 'flaking-surfaces', 'relations', 'series', 'gm-tps', 'flakes']) expect(annotate).not.toContain(key);
+  for (const key of ['configuration', 'flaking-surfaces', 'relations', 'series', 'gm', 'flakes']) expect(annotate).not.toContain(key);
   for (const key of ['scar-vectors', 'curves', 'regions', 'landmarks-csv', 'landmarks-tps']) expect(annotate).toContain(key);
   await page.locator('#app-mode-measure').click();
   const measure = await offered();

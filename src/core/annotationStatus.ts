@@ -1,6 +1,6 @@
 import type { SpecimenType } from './fields';
 import { PLATFORM_OUTLINE } from './fields';
-import { gmInUse } from '../compute/gmTemplate';
+import { gmInUse, gmStanding } from '../compute/gmTemplate';
 import { platformEndsOf } from '../compute/measuredLine';
 import { hasVector, type ProjectState } from './types';
 
@@ -18,6 +18,8 @@ export interface StatusItem {
   notMeeting?: true;
   /** The points are there, and this many of them need looking at. */
   flagged?: number;
+  /** The types of the closed curves whose points may run either way. */
+  uncertain?: readonly string[];
 }
 
 export interface AnnotationStatus {
@@ -30,7 +32,7 @@ export interface AnnotationStatus {
 type StatusInput = Pick<ProjectState, 'specimen' | 'flake' | 'curves' | 'landmarks' | 'regions' | 'scars'> & Partial<Pick<ProjectState, 'gm'>>;
 
 /** How a specimen's points stand, as far as they are known. */
-type GmFound = { complete: boolean; flagged?: readonly number[] } | null;
+type GmFound = { complete: boolean; flagged?: readonly number[]; uncertain?: readonly string[] } | null;
 
 /** How many pieces of surface have no region and are no strips, as far as they are known. */
 type BlankFound = number | null;
@@ -93,8 +95,8 @@ export function annotationStatus(st: StatusInput, found: readonly RegionFound[] 
   if (blank !== null && st.specimen.type === 'core' && st.regions.some((r) => r.type === 'scar')) items.push({ key: 'scar_regions', done: blank === 0, optional: true });
   // only when the points have been asked for
   if (st.gm && gmInUse(st.gm, st.specimen.type)) {
-    const flagged = gm?.flagged?.length ?? 0;
-    items.push({ key: 'gm', done: !!gm?.complete && !flagged, optional: true, ...(flagged ? { flagged } : {}) });
+    const { done, flagged, uncertain } = gmStanding(gm);
+    items.push({ key: 'gm', done, optional: true, ...(flagged ? { flagged } : {}), ...(uncertain.length ? { uncertain } : {}) });
   }
   const counted = items.filter((i) => !i.optional);
   return { items, done: counted.filter((i) => i.done).length, total: counted.length };

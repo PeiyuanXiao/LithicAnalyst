@@ -43,7 +43,9 @@ export interface SpecimenFrame {
   matrix: number[];
   /** How the frame was set, e.g. "plane:P1" or "view". */
   source: string;
-  /** A frame by the surface normals (also when turned since): which centroid gave its length axis its sign, and the parameters (compute/normalFrame.ts). */
+  /** Whether the user has seen that the right face and the right end are first: set by hand it is, by a computation not before the user says so. */
+  checked: boolean;
+  /** A frame by a computation that puts the more convex face first (`normals`, `vertices`; also when turned since): the centroid that tells its ends apart, and the parameters (compute/normalFrame.ts). */
   normals?: { centroid: 'volume' | 'surface'; parameters: Record<string, number> };
 }
 
@@ -199,7 +201,7 @@ export interface Plane {
  */
 export type PlaneReference = 'auto' | 'none' | (string & {});
 
-/** Where a symmetry reference's plane comes from: a fitted plane, a closed curve (which also parts the two sides), or a frame's mid-plane. */
+/** Where a symmetry reference's plane comes from: a fitted plane, an edge (a closed curve or open ones, by any one of them: `core/edgeRings.ts`), which also parts the two sides, or a frame's mid-plane. */
 export type SymmetrySource =
   | { kind: 'plane'; planeId: string }
   | { kind: 'curve'; curveId: string }
@@ -207,7 +209,7 @@ export type SymmetrySource =
 
 /**
  * A reference for measuring symmetry: a plane and the two sides A and B it parts. Side A is the side the plane's normal
- * points to (for a curve, the normal of the plane fitted to its points, turned toward `upHint`); `swap` exchanges A and B.
+ * points to (for an edge, the normal of the plane fitted to it, turned toward `upHint`); `swap` exchanges A and B.
  * Only the inputs are stored; the results are derived (compute/symmetry.ts).
  */
 export interface SymmetryRef {
@@ -344,23 +346,6 @@ export interface Landmark {
 }
 
 /**
- * Curve semilandmarks: `count` points at equal arc length along a curve,
- * between two fixed landmarks when given (their nearest points on the curve).
- * Only the inputs are stored; the points are derived and follow the curve.
- */
-export interface SemilandmarkSet {
-  id: string;
-  /** "SL1", "SL2", … */
-  label: string;
-  curveId: string;
-  count: number;
-  startLandmarkId: string | null;
-  endLandmarkId: string | null;
-  createdAt: string;
-  modifiedAt: string;
-}
-
-/**
  * Manual corrections to the volumetric configuration (compute/configuration.ts);
  * the configuration itself is derived. Keys are face codes; a join's key is two
  * face codes in face order joined by "|" (e.g. "front|right"). The faces follow
@@ -487,21 +472,28 @@ export interface GmGridItem {
 }
 
 /** The version of the configuration's own layout, kept in it. */
-export const GM_CONFIG_VERSION = 2;
+export const GM_CONFIG_VERSION = 3;
+
+/** An item of a list. Unticked it is left out of everything, and keeps its place in the list. */
+interface GmListed {
+  on: boolean;
+}
 
 /** A fixed landmark of a list: by its name on each specimen. */
-export interface GmLandmarkItem {
+export interface GmLandmarkItem extends GmListed {
   name: string;
 }
 
 /**
  * Curve semilandmarks of a list: the one curve of this type, `count` points at equal arc length, both ends among them. Open: between the points nearest
- * the landmarks `start` and `end`. Closed: from the point nearest `start`, the way that reaches `via` first, once round (`count` holds the start twice, as a single point).
+ * the landmarks `start` and `end`. Closed: from the point nearest `start` once round (`count` holds the start twice, as a single point), the way that has the region `leftRegion` on its left,
+ * seen from outside; without one ('', or on a specimen where it does not lie beside the curve) the way that reaches `via` first. On a flake an end may also be one of its own landmarks
+ * (`pop`, `platform_left`, `platform_right`).
  */
-export type GmCurveListItem = { curveType: string; count: number; start: string; end: string; closed?: false } | { curveType: string; count: number; closed: true; start: string; via: string };
+export type GmCurveListItem = GmListed & ({ curveType: string; count: number; start: string; end: string; closed?: false } | { curveType: string; count: number; closed: true; start: string; via: string; leftRegion: string });
 
 /** Surface semilandmarks of a list: `count` points on the one region of this type. */
-export interface GmPatchItem {
+export interface GmPatchItem extends GmListed {
   regionType: string;
   count: number;
 }
@@ -530,8 +522,8 @@ export interface GmTemplate {
 }
 
 /**
- * Which points a specimen has for geometric morphometrics. In a folder, the folder's own: every model has the same. A flake goes by its items, a core or a generic
- * specimen by the lists; a flake's surfaces by the grid or, as they do, by the patches and the template.
+ * Which points a specimen has for geometric morphometrics. In a folder, the folder's own: every model has the same. A flake goes by its items, with the landmarks and curves of the
+ * lists besides; its surfaces by the grid or by the patches and the template. A core or a generic specimen goes by the lists and the template, or by a grid in its frame.
  */
 export interface GmConfig {
   version: number;
@@ -543,6 +535,10 @@ export interface GmConfig {
   dorsal: GmGridItem;
   platform: GmGridItem;
   surfaceMethod: 'grid' | 'template';
+  /** A core's or a generic specimen's way: the lists and the template, or the grid in the specimen's frame, which needs no annotation (the lists stay, and do not count then). */
+  coreMethod: 'template' | 'grid';
+  /** That grid's rows and columns, on each of the two faces. */
+  coreGrid: { rows: number; cols: number };
   landmarks: GmLandmarkItem[];
   curves: GmCurveListItem[];
   patches: GmPatchItem[];
@@ -558,6 +554,8 @@ export const defaultGmConfig = (): GmConfig => ({
   dorsal: { on: true, rows: 15, cols: 10 },
   platform: { on: true, rows: 4, cols: 8 },
   surfaceMethod: 'grid',
+  coreMethod: 'template',
+  coreGrid: { rows: 16, cols: 16 },
   landmarks: [],
   curves: [],
   patches: [],
@@ -627,7 +625,6 @@ export interface ProjectState {
   sequences: Sequence[];
   /** In export order. */
   landmarks: Landmark[];
-  semilandmarks: SemilandmarkSet[];
   /** References for measuring symmetry (S1, S2, …); the bicone stands on one of them (`configuration.biconeRef`). */
   symmetry: SymmetryRef[];
   /** Manual corrections to the volumetric configuration (none by default). */
@@ -656,8 +653,6 @@ export interface ProjectState {
   nextSequenceNumber: number;
   /** Next number used for default landmark names (LM1, LM2, …). */
   nextLandmarkNumber: number;
-  /** Next number used for semilandmark set labels (SL1, SL2, …). */
-  nextSemilandmarkNumber: number;
   /** Next number used for symmetry reference labels (S1, S2, …). */
   nextSymmetryNumber: number;
   createdAt: string;

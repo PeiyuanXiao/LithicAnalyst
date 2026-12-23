@@ -4,17 +4,19 @@ import { EPA_METHODS, FLAKE_ANGLES, FLAKE_MEASURES, FLAKE_PROXIMAL_COLUMNS, type
 import { techAngleDeg } from '../compute/technologicalFrame';
 import { againstReference, referencePlane, type PlaneFit, type PlaneResult } from '../compute/planes';
 import { curveLength } from '../core/curveGeometry';
+import { profileFrame, type FrameSize, type ProfileRow } from '../compute/profile';
 import type { StartRegion, StationRegions } from '../compute/projectRegions';
 import type { RegionResult, RegionTotals } from '../compute/regions';
 import type { AgreementRow, SummaryRow } from '../compute/agreement';
 import { EDGE_ANGLE_METHODS } from '../compute/edgeAngle';
 import { RETOUCH_ANGLE_METHODS } from '../compute/retouchAngle';
 import { RETOUCH_SUMMARY, type RetouchIndices } from '../compute/retouchIndex';
-import { sinuosityAtPoints } from '../compute/sinuosity';
+import { sinuosityAtPoints, type PointSinuosity } from '../compute/sinuosity';
 import { symmetrySourceCode, type SymmetryValues } from '../compute/symmetry';
 import { edgeLabels, type WorkingEdgeRow } from '../compute/workingEdge';
-import { frameSource, type AutoMeasurements, type EdgeAngleCurve, type EdgeSinuosityCurve } from '../core/derived';
-import { CURVE_FIELDS, measuresEdgeAngle, SCAR_FIELDS } from '../core/fields';
+import { frameSource, sinuosityOf, type AutoMeasurements, type EdgeAngleCurve, type RingSinuosity } from '../core/derived';
+import { measuredRings, ringLabel } from '../core/edgeRings';
+import { CURVE_FIELDS, SCAR_FIELDS } from '../core/fields';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { frameAxes } from '../core/frame';
 import { vectorLength } from '../core/store';
@@ -128,18 +130,17 @@ export function edgeAnglesCsv(state: Readonly<ProjectState>, curves: readonly Ed
 }
 
 /**
- * One row per curve measured (the edge angles' curves): the waviness and roughness of its sharp part and the share of it that is sharp,
- * all in %; `length`: the curve's; `extent`: how far it extends, which the first two are shares of. The values are empty for a curve
- * that is not closed, or has no sharp part (then `sharp_pct` is 0).
+ * One row per edge measured (the edge angles of one of its curves are): a closed curve, or the open ones that are its pieces together
+ * (`curve_id`: `C1+C2`). The waviness and roughness of what was drawn of it and is sharp, and the share of all round it that is so, all
+ * in %; `length`: its curves'; `extent`: how far it extends, which the first two are shares of. The values are empty where open curves are
+ * too short or overlap, or no part of them is sharp (then `sharp_pct` is 0).
  */
-export function edgeSinuosityCsv(state: Readonly<ProjectState>, curves: readonly EdgeSinuosityCurve[], opts: CsvOptions): string {
-  const rows = state.curves
-    .filter((c) => measuresEdgeAngle(c, state.specimen.type))
-    .map((c) => {
-      const r = curves.find((x) => x.curveId === c.id);
-      return [csvCell(state.specimen.id), csvCell(c.label), csvCell(c.attributes.type), fmt(curveLength(c)), ...[r?.extent, r?.waviness, r?.roughness, r?.sharp].map((v) => cell(v ?? null)), csvCell(state.specimen.unit)].join(',');
-    });
-  return (opts.excelBom ? '\uFEFF' : '') + ['specimen_id,curve_id,curve_type,length,extent,waviness_pct,roughness_pct,sharp_pct,unit', ...rows].join('\n') + '\n';
+export function edgeSinuosityCsv(state: Readonly<ProjectState>, measured: readonly RingSinuosity[], opts: CsvOptions): string {
+  const rows = measuredRings(state).map((ring) => {
+    const r = sinuosityOf(ring, measured);
+    return [csvCell(state.specimen.id), csvCell(ringLabel(ring)), csvCell(ring.curves[0].attributes.type), String(ring.closed), fmt(ring.curves.reduce((s, c) => s + curveLength(c), 0)), ...[r?.extent, r?.waviness, r?.roughness, r?.sharp].map((v) => cell(v ?? null)), csvCell(state.specimen.unit)].join(',');
+  });
+  return (opts.excelBom ? '\uFEFF' : '') + ['specimen_id,curve_id,curve_type,closed,length,extent,waviness_pct,roughness_pct,sharp_pct,unit', ...rows].join('\n') + '\n';
 }
 
 /** A flake's exterior platform angle (`epa`) and bulb angle (`bulb`): one row per angle, distance (smallest first, as in edge_angles.csv) and method. */
@@ -205,17 +206,28 @@ export function invasivenessCsv(state: Readonly<ProjectState>, r: RetouchIndices
 const frameCell = (v: number): string => String(Math.round(v * 1e9) / 1e9 + 0);
 
 /** The columns of frames.csv after `specimen_id`. */
-export const FRAME_COLUMNS = ['source', ...(['x_axis', 'y_axis', 'z_axis', 'origin'] as const).flatMap((v) => ['x', 'y', 'z'].map((c) => `${v}_${c}`))];
+export const FRAME_COLUMNS = ['source', ...(['x_axis', 'y_axis', 'z_axis', 'origin'] as const).flatMap((v) => ['x', 'y', 'z'].map((c) => `${v}_${c}`)), 'length', 'width', 'thickness', 'unit', 'checked'];
 
 /**
  * The specimen frame, one row (also without one: its source and numbers empty): the unit axes and the origin in original
- * coordinates, so that specimen = R · (p − origin) with the axes X, Y, Z as the rows of R (core/frame.ts).
+ * coordinates, so that specimen = R · (p − origin) with the axes X, Y, Z as the rows of R (core/frame.ts); the model's size along it (`size`;
+ * empty: not known); and whether someone has looked at it and found it right (0 / 1).
  */
-export function framesCsv(state: Readonly<ProjectState>, opts: CsvOptions): string {
+export function framesCsv(state: Readonly<ProjectState>, size: FrameSize | null, opts: CsvOptions): string {
   const f = state.specimen.frame;
   const a = f ? frameAxes(f.matrix) : null;
-  const cells = f && a ? [csvCell(f.source), ...[a.x, a.y, a.z, a.origin].flat().map(frameCell)] : FRAME_COLUMNS.map(() => '');
+  const cells = f && a ? [csvCell(f.source), ...[a.x, a.y, a.z, a.origin].flat().map(frameCell), ...[size?.length, size?.width, size?.thickness].map((v) => cell(v ?? null)), csvCell(state.specimen.unit), f.checked ? '1' : '0'] : FRAME_COLUMNS.map(() => '');
   return (opts.excelBom ? '\ufeff' : '') + [['specimen_id', ...FRAME_COLUMNS].join(','), [csvCell(state.specimen.id), ...cells].join(',')].join('\n') + '\n';
+}
+
+/**
+ * The model's width and thickness along its length, one row a height (none: no frame to take them along): `position_pct` from the lower end;
+ * `y`, the lowest and highest X (`left`, `right`) and Z (`back`, `front`) in the frame's coordinates (compute/profile.ts).
+ */
+export function profileCsv(state: Readonly<ProjectState>, rows: readonly ProfileRow[] | null, opts: CsvOptions): string {
+  const frame = profileFrame(state)?.frame ?? '';
+  const lines = (rows ?? []).map((r) => [csvCell(state.specimen.id), frame, fmt(r.position_pct), fmt(r.y), cell(r.left), cell(r.right), cell(r.back), cell(r.front), csvCell(state.specimen.unit)].join(','));
+  return (opts.excelBom ? '\uFEFF' : '') + ['specimen_id,frame,position_pct,y,left,right,back,front,unit', ...lines].join('\n') + '\n';
 }
 
 /** The columns of working_edges.csv after `specimen_id`. */
@@ -283,9 +295,10 @@ export function flakesCsv(state: Readonly<ProjectState>, measures: Partial<Flake
  * to its first, and `length` (the whole curve) includes that closing segment.
  * `waviness`, `roughness`: what edge_sinuosity.csv has the means of, at this
  * point (coordinate unit), and `sharp` whether the edge is sharp there; empty for
- * a curve they are not worked out for.
+ * a curve they are not worked out for. Open curves that are pieces of one edge
+ * have them from all of it.
  */
-export function curveCsv(state: Readonly<ProjectState>, opts: CsvOptions, sinuosity: readonly EdgeSinuosityCurve[] = []): string {
+export function curveCsv(state: Readonly<ProjectState>, opts: CsvOptions, sinuosity: readonly RingSinuosity[] = []): string {
   const header = [
     'specimen_id',
     'curve_id',
@@ -303,13 +316,17 @@ export function curveCsv(state: Readonly<ProjectState>, opts: CsvOptions, sinuos
     ...CURVE_FIELDS.map((f) => f.key),
     'unit',
   ];
+  const winds = new Map<string, PointSinuosity[]>();
+  for (const ring of measuredRings(state)) {
+    const r = sinuosityOf(ring, sinuosity);
+    if (r) sinuosityAtPoints(ring, r)?.forEach((at, i) => winds.set(ring.curves[i].id, at));
+  }
   const rows: string[] = [];
   for (const c of state.curves) {
     const anchors = new Set(c.anchorIndex);
     const total = fmt(curveLength(c));
     const tail = [...CURVE_FIELDS.map((f) => csvCell(c.attributes[f.key])), csvCell(state.specimen.unit)].join(',');
-    const winding = sinuosity.find((r) => r.curveId === c.id);
-    const winds = winding && winding.extent !== null ? sinuosityAtPoints(c.points, winding.stretches) : null;
+    const wind = winds.get(c.id);
     let arc = 0;
     c.points.forEach((p, i) => {
       if (i > 0) arc += distance(c.points[i - 1], p);
@@ -323,7 +340,7 @@ export function curveCsv(state: Readonly<ProjectState>, opts: CsvOptions, sinuos
           fmt(p[2]),
           fmt(arc),
           anchors.has(i) ? 'true' : 'false',
-          ...(winds ? [fmt(winds[i].waviness), fmt(winds[i].roughness), String(winds[i].sharp)] : ['', '', '']),
+          ...(wind ? [fmt(wind[i].waviness), fmt(wind[i].roughness), String(wind[i].sharp)] : ['', '', '']),
           c.closed ? 'true' : 'false',
           total,
           tail,

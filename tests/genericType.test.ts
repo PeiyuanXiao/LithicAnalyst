@@ -20,7 +20,7 @@ const storeOf = (type: SpecimenInfo['type']): ProjectStore => {
   st.specimen = { ...st.specimen, type };
   return new ProjectStore(st);
 };
-const FRAME = (id: string): NonNullable<SpecimenInfo['frame']> => ({ matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], source: id });
+const FRAME = (id: string): NonNullable<SpecimenInfo['frame']> => ({ matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], source: id, checked: true });
 
 describe('the generic type of specimen', () => {
   it('is a type a file can say, and is kept', () => {

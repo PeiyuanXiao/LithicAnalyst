@@ -106,7 +106,7 @@ describe('batch outputs', () => {
     const jobs = new MeshJobs(async (steps) => runSync(steps));
     const sha = await jobs.hash(1, file);
     // two observers: one along the principal axes, one along a frame of their own
-    const frame = { matrix: frameFromView([0, 1, 1], [0, 0, 1], [0, 0, 0])!, source: 'view' };
+    const frame = { matrix: frameFromView([0, 1, 1], [0, 0, 1], [0, 0, 0])!, source: 'view', checked: true };
     const measured = await jobs.measure(1, [null, frame]);
     const project = (annotator: string, f: typeof frame | null, k: number, version = '1.0.0'): BatchProject => {
       const s = new ProjectStore(emptyProject());

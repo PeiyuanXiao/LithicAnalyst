@@ -10,7 +10,9 @@ const read = (name: string): string[] => readFileSync(new URL(`./${name}`, impor
 const points = (name: string): Vec3[] => read(name).slice(1).map((l) => l.split(',').map(Number) as Vec3);
 
 export const exampleEdge = (): Vec3[] => points('edge.csv');
-export const bluntEdge = (): Vec3[] => points('blunt-edge.csv');
+/** The same edge, and others along it or along its sharp part alone (blunt-open, blunt-open-2). */
+export const bluntLine = (name: string): Vec3[] => points(`${name}.csv`);
+export const bluntEdge = (): Vec3[] => bluntLine('blunt-edge');
 export function bluntMesh(): Mesh {
   const positions: number[] = [], index: number[] = [];
   for (const l of read('blunt.obj')) {

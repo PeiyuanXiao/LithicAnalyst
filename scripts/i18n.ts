@@ -55,7 +55,6 @@ const AREAS: Record<string, string> = {
   region: '区域 Regions',
   plane: '拟合平面 Planes',
   landmark: '地标 Landmarks',
-  semi: '曲线半地标 Curve semilandmarks',
   relation: '打破关系 Relations',
   sequence: '剥片序列 Sequences',
   harris: 'Harris 矩阵 Harris matrix',

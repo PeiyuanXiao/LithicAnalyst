@@ -1,6 +1,7 @@
 import { icc21 } from '../compute/agreement';
 import { biconeVolumes, coreConfiguration, type CoreConfiguration } from '../compute/bicone';
-import { alike, type SymmetryReason, type SymmetryValues } from '../compute/symmetry';
+import { SINUOSITY_PARAMETERS } from '../compute/sinuosity';
+import { alike, partingRings, SYMMETRY_PARAMETERS, symmetryRing, type SymmetryReason, type SymmetryValues } from '../compute/symmetry';
 import { storedBox, type ConfigBox } from '../compute/configuration';
 import { landmarkTable } from '../compute/landmarks';
 import type { PrincipalAxes } from '../compute/meshGeometry';
@@ -8,20 +9,23 @@ import { computePlane, type PlaneFit, type PlaneResult, type RegionFit } from '.
 import type { StartRegion, StationRegions } from '../compute/projectRegions';
 import type { RegionResult, RegionTotals } from '../compute/regions';
 import { BULB_LEVEL_MEASURES, flakeAngles, type FlakeAngles, type FlakeMeasures, type FlakeResult } from '../compute/flake';
+import type { AlongFrames, FrameSize, ProfileRow } from '../compute/profile';
 import type { ProjectResults, ResultsAsked } from '../compute/projectResults';
 import { allPcts, distanceAt, specimenSize } from '../compute/sampling';
 import { runSync, type Steps } from '../compute/steps';
 import type { RetouchIndices } from '../compute/retouchIndex';
 import { EDGE_RETOUCH_KEYS, type WorkingEdgesDerived, type WorkingEdgeRow } from '../compute/workingEdge';
-import { gmLandPairs, gmMissingInputs, type GmMissing } from '../compute/gm';
-import type { gmManifest } from '../compute/gmTemplate';
-import type { AutoMeasurements, EdgeAngleCurve, EdgeSinuosityCurve, FlakeDerived, GmDerived, MeshResults, RetouchAngleCurve } from '../core/derived';
-import { hasWorkingEdges, isUpperRegion, measuresEdgeAngle, regionsInUse } from '../core/fields';
+import { gmAnchorRows, gmMissingInputs, gmTotal, type GmMissing } from '../compute/gm';
+import { gmInUse, usesTemplate, type GmManifest } from '../compute/gmTemplate';
+import { sinuosityOf, type AutoMeasurements, type EdgeAngleCurve, type FlakeDerived, type GmDerived, type MeshResults, type RetouchAngleCurve, type RingSinuosity } from '../core/derived';
+import { measuredRings } from '../core/edgeRings';
+import { hasWorkingEdges, isUpperRegion, measuresEdgeAngle, regionsInUse, type SpecimenType } from '../core/fields';
 import { mmPerUnit } from '../core/format';
 import { measurementValue } from '../core/measurements';
-import { hasVector, type ProjectState, type Sampling, type Vec3 } from '../core/types';
-import { configurationCsv, csvCell, curveCsv, edgeAnglesCsv, edgeSinuosityCsv, flakeAnglesCsv, invasivenessCsv, retouchAnglesCsv, retouchRegionsCsv, retouchStationsCsv, flakesCsv, flakingSurfacesCsv, fmt, framesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv, type CsvOptions } from './csv';
-import { gmCurvesCsv, gmLandmarksCsv, gmLandPairsCsv, gmModelsCsv, gmOutlinesCsv, gmSmvectorCsv, gmSurfacesCsv, gmSurpCsv, landmarksCsv, landmarksTps } from './landmarks';
+import { hasVector, type GmConfig, type ProjectState, type Sampling, type Vec3 } from '../core/types';
+import { configurationCsv, csvCell, curveCsv, edgeAnglesCsv, edgeSinuosityCsv, flakeAnglesCsv, invasivenessCsv, retouchAnglesCsv, retouchRegionsCsv, retouchStationsCsv, flakesCsv, flakingSurfacesCsv, fmt, framesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, profileCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv, type CsvOptions } from './csv';
+import { gmDefinitions, gmLandmarksCsv, gmModelsCsv, landmarksCsv, landmarksFcsv, landmarksTps, type GmKinds } from './landmarks';
+import { fileStem } from './saveFile';
 
 /** One specimen of a batch: its project (or a fresh one), measured on its model. */
 export interface BatchSpecimen {
@@ -31,6 +35,9 @@ export interface BatchSpecimen {
   /** Its project file was written before its results were all out: none of them was taken from it, and all are measured for the export (`resultsToMeasure`). */
   unfinished?: boolean;
   auto: AutoMeasurements;
+  /** The model's size along the specimen frame, and its widths and thicknesses along its length (null: no frame; measured for the export, whatever the project file says). */
+  frameSize?: FrameSize | null;
+  profile?: readonly ProfileRow[] | null;
   /** Recomputed from the project's inputs. */
   planes: PlaneResult[];
   /** Recomputed from the project's inputs and the model's box (the bicone: and the stored volumes of its symmetry reference). */
@@ -53,7 +60,7 @@ export interface BatchSpecimen {
   /** The region on each side of their stations (null: the file does not say). */
   stationRegions?: readonly StationRegions[] | null;
   /** The curves' waviness and roughness. */
-  edgeSinuosity?: readonly EdgeSinuosityCurve[];
+  edgeSinuosity?: readonly RingSinuosity[];
   /** The retouch layers along them. */
   retouchAngles: readonly RetouchAngleCurve[];
   /** A flake's retouch indices (null: none). */
@@ -81,8 +88,9 @@ export interface BatchProject {
   appVersion: string;
 }
 
-/** What a batch row needs from the mesh for one project: the automatic measurements and the box along its frame, and the vertices' principal axes. */
+/** What a batch row needs from the mesh for one project: the automatic measurements and the box along its frame, and the vertices' principal axes; and its size and profile along its frames (absent: it has none, or the model could not be read again). */
 export interface ModelMeasures {
+  along?: AlongFrames | null;
   auto: AutoMeasurements;
   vertices: PrincipalAxes | null;
   box: ConfigBox | null;
@@ -96,7 +104,7 @@ function storedAxes(v: unknown): PrincipalAxes | null {
   return a && isVec(a.mean) && Array.isArray(a.axes) && a.axes.length === 3 && a.axes.every(isVec) && Array.isArray(a.variances) ? a : null;
 }
 
-const REASONS = ['no_source', 'not_closed', 'no_cut', 'curve_crosses'] as const satisfies readonly SymmetryReason[];
+const REASONS = ['no_source', 'not_closed', 'no_cut', 'curve_crosses', 'too_short', 'overlap'] as const satisfies readonly SymmetryReason[];
 
 /**
  * A reference's results as a project file stores them; one of stage 34 (before the three symmetries) has the sides' values only:
@@ -127,13 +135,25 @@ export function storedSymmetryValues(raw: unknown): SymmetryValues | null {
   return { ...v, volumeSymmetry: num(r.volumeSymmetry) ?? of(v.volumeA, v.volumeB), areaSymmetry: num(r.areaSymmetry) ?? of(v.areaA, v.areaB) };
 }
 
+/** What the symmetry references' results are stored with: their edges. */
+type WithReferences = Pick<ProjectState, 'symmetry' | 'curves' | 'specimen'>;
+
+/** The references' results a project file stores (null: none); of those on open curves none that were found by other rules than the present ones (they are measured again). */
+function storedReferences(derived: Record<string, unknown>, state: WithReferences): SymmetryValues[] | null {
+  const d = derived.symmetry as { parameters?: unknown; refs?: unknown } | null | undefined;
+  if (!Array.isArray(d?.refs)) return null;
+  const all = d.refs.flatMap((r) => storedSymmetryValues(r) ?? []);
+  if (JSON.stringify(d.parameters) === JSON.stringify(SYMMETRY_PARAMETERS)) return all;
+  return all.filter((v) => !partingRings({ ...state, symmetry: state.symmetry.filter((ref) => ref.id === v.id) }).length);
+}
+
 /**
  * The symmetry references' results as stored in a project file. A file of before stage 34 stored an upper / lower `split` instead:
  * its volumes stand for those of S1, the reference it became (parseProject).
  */
-export function storedSymmetry(derived: Record<string, unknown>, state: Pick<ProjectState, 'symmetry'>): SymmetryValues[] {
-  const d = derived.symmetry as { refs?: unknown } | null | undefined;
-  if (Array.isArray(d?.refs)) return d.refs.flatMap((r) => storedSymmetryValues(r) ?? []);
+export function storedSymmetry(derived: Record<string, unknown>, state: WithReferences): SymmetryValues[] {
+  const refs = storedReferences(derived, state);
+  if (refs) return refs;
   const s = derived.split as { upper?: unknown; lower?: unknown } | null | undefined;
   const ref = state.symmetry.length === 1 ? state.symmetry[0] : null;
   if (!ref || !s || typeof s.upper !== 'number' || typeof s.lower !== 'number' || !Number.isFinite(s.upper) || !Number.isFinite(s.lower)) return [];
@@ -154,6 +174,12 @@ function storedAuto(v: unknown): AutoMeasurements | null {
   return m && m.frame === undefined && [m.length, m.width, m.thickness, m.surfaceArea].every((x) => typeof x === 'number' && Number.isFinite(x)) ? { ...m, sizeS: specimenSize(m.volume) } : null;
 }
 
+/** The model's size along the specimen frame as stored in a project file, or null. */
+function storedSize(v: unknown): FrameSize | null {
+  const s = v as FrameSize | null | undefined;
+  return s && [s.length, s.width, s.thickness].every((x) => typeof x === 'number' && Number.isFinite(x)) ? { length: s.length, width: s.width, thickness: s.thickness } : null;
+}
+
 /** A flake's EPA and bulb angle as stored in a project file, or null. */
 const storedFlakeAngles = (derived: Record<string, unknown>): FlakeAngles | null => {
   const a = (derived.flake as FlakeDerived | null | undefined)?.angles;
@@ -166,10 +192,10 @@ const storedEdgeAngles = (derived: Record<string, unknown>): EdgeAngleCurve[] =>
   return Array.isArray(d?.curves) ? d.curves.map((c) => ({ ...c, slab_mm: d.parameters?.slab_mm as number })) : [];
 };
 
-/** Their waviness and roughness as stored (none stored: empty). */
-const storedEdgeSinuosity = (derived: Record<string, unknown>): EdgeSinuosityCurve[] => {
-  const d = derived.edgeSinuosity as { curves?: EdgeSinuosityCurve[] } | null | undefined;
-  return Array.isArray(d?.curves) ? d.curves : [];
+/** The edges' waviness and roughness as stored; none when they were measured by other rules than the present ones (they are measured again). */
+const storedEdgeSinuosity = (derived: Record<string, unknown>): RingSinuosity[] => {
+  const d = derived.edgeSinuosity as { parameters?: unknown; edges?: RingSinuosity[] } | null | undefined;
+  return Array.isArray(d?.edges) && JSON.stringify(d.parameters) === JSON.stringify(SINUOSITY_PARAMETERS) ? d.edges : [];
 };
 
 const storedStationRegions = (derived: Record<string, unknown>): StationRegions[] | null => (Array.isArray(derived.stationRegions) ? (derived.stationRegions as StationRegions[]) : null);
@@ -177,9 +203,9 @@ const storedStationRegions = (derived: Record<string, unknown>): StationRegions[
 /**
  * What a project file stored of its model's results, as `computeDerived` takes them: to write the project again without opening the
  * model (an import of the folder's IGES files changes only scars, which none of these depend on; what does is computed anew, but for the
- * regions the arrows start in: not known until the model is opened).
+ * regions the arrows start in: not known until the model is opened). `state`: the project's.
  */
-export function storedMeshResults(derived: Record<string, unknown>): MeshResults {
+export function storedMeshResults(derived: Record<string, unknown>, state: WithReferences): MeshResults {
   const d = derived as Record<string, unknown> & { regions?: unknown; flake?: { measures?: unknown; geometry?: unknown; angles?: unknown } | null; retouchAngles?: { curves?: unknown } | null; workingEdges?: { edges?: unknown } | null };
   const fits = new Map<string, RegionFit[]>();
   for (const p of Array.isArray(d.planes) ? (d.planes as PlaneResult[]) : []) {
@@ -189,9 +215,10 @@ export function storedMeshResults(derived: Record<string, unknown>): MeshResults
   return {
     unfinished: d.unfinished === true,
     measurements: storedAuto(d.measurements),
+    frameSize: storedSize(d.frameSize),
     vertices: storedAxes(d.vertices),
     regions: Array.isArray(d.regions) && d.regionTotals ? { results: d.regions as RegionResult[], totals: d.regionTotals as RegionTotals } : null,
-    symmetry: Array.isArray((d.symmetry as { refs?: unknown } | null | undefined)?.refs) ? (d.symmetry as { refs: unknown[] }).refs.flatMap((r) => storedSymmetryValues(r) ?? []) : null,
+    symmetry: storedReferences(d, state),
     box: storedBox(d.configuration),
     flake: d.flake?.measures && d.flake.geometry ? ({ measures: d.flake.measures, geometry: d.flake.geometry } as FlakeResult) : null,
     flakeAngles: storedFlakeAngles(d),
@@ -262,6 +289,8 @@ function specimenOf(file: string, project: BatchProject, measures: ModelMeasures
     state,
     unfinished: derived.unfinished === true,
     auto: measures.auto,
+    frameSize: measures.along?.size ?? null,
+    profile: measures.along?.profile ?? null,
     planes: state.planes.map((p) => computePlane(p, state, measures.vertices, storedRegionFits(derived.planes, p.id))),
     configuration: state.specimen.type === 'core' ? coreConfiguration(state, measures.box, biconeVolumes(state, symmetry)) : null,
     regions: (derived.regions as BatchSpecimen['regions']) ?? [],
@@ -309,8 +338,8 @@ const retouched = (st: Pick<ProjectState, 'regions'>): boolean => st.regions.som
  * its model for the export, as is every sweep, which no file stores. All of them where they were not all out when the file was written; and
  * the retouch indices where there is a retouch region but no station (a file may hold them as they were before the stations were out: 0);
  * and what goes by the regions where the file does not say how far they lie from the plane fitted to them, which of them the arrows
- * start in, or where their centroids are (one that does not has not the regions beside the stations either); and the waviness and roughness
- * of a closed curve that has none. Null: all of them stand.
+ * start in, or where their centroids are (one that does not has not the regions beside the stations either), or where a symmetry reference
+ * on open curves has no values; and the waviness and roughness of an edge that has none. Null: all of them stand.
  */
 export function resultsToMeasure(s: BatchSpecimen): ResultsAsked | null {
   const { sampling, specimen, curves, flake } = s.state;
@@ -329,8 +358,9 @@ export function resultsToMeasure(s: BatchSpecimen): ResultsAsked | null {
     regions:
       s.planes.some((p) => p.method === 'region' && p.valid && p.rms === null) ||
       (!s.startRegions && s.state.scars.some(hasVector) && regionsInUse(s.state).some((r) => isUpperRegion(r.type, specimen.type))) ||
-      s.regions.some((r) => r.area !== null && !r.centroid),
-    sinuosity: curves.some((c) => c.closed && measuresEdgeAngle(c, specimen.type) && !s.edgeSinuosity?.some((r) => r.curveId === c.id)),
+      s.regions.some((r) => r.area !== null && !r.centroid) ||
+      s.state.symmetry.some((ref) => symmetryRing(ref, s.state)?.closed === false && !s.symmetry.some((v) => v.id === ref.id)),
+    sinuosity: measuredRings(s.state).some((ring) => !sinuosityOf(ring, s.edgeSinuosity ?? [])),
   };
   return Object.values(asked).some(Boolean) ? asked : null;
 }
@@ -434,13 +464,24 @@ export interface Manifest {
   /** Models sharing a file name, whose IDs were made from their paths. */
   duplicateNames: Array<{ name: string; files: string[] }>;
   failures: BatchFailure[];
+  /** Specimens whose frame no one has checked yet (`specimen.frame.checked`), one entry per project file. */
+  framesToCheck?: Array<{ file: string; id: string; annotator: string }>;
   /** Specimens left out of the coordinates of geometric morphometrics, and why. */
   gmSkipped?: GmSkipped[];
   /** Specimens in them with some points written as NA, and why. */
   gmIncomplete?: GmSkipped[];
-  /** How the surface semilandmarks were made: by the grid or a template, which, by which seed, and the configuration's version. */
-  gm?: ReturnType<typeof gmManifest>;
+  /** Specimens in them whose closed curves are to be looked at. */
+  gmUncertain?: GmUncertain[];
+  /** How the points for geometric morphometrics were made: by grids, of how many rows and columns, or by a template, which and by which seed; and how many frames they go by wait to be checked. */
+  gm?: GmManifest;
   files: string[];
+}
+
+/** A specimen some of whose closed curves (their types) may run either way: only a landmark about half-way round says so. */
+export interface GmUncertain {
+  file: string;
+  id: string;
+  curves: string[];
 }
 
 /** A specimen left out of the coordinates of geometric morphometrics, or in them with what it lacks as NA: what it lacks (codes). */
@@ -450,53 +491,82 @@ export interface GmSkipped {
   missing: GmMissing[];
 }
 
+/** The folder of its own that the points for geometric morphometrics go into, within an export. */
+export const GM_FOLDER = 'gm/';
+
+/** By what a specimen's points are made: only those made the same way have the same points. */
+const gmWay = (type: SpecimenType, template: boolean): 'template' | 'grid' | 'frame' => (template ? 'template' : type === 'flake' ? 'grid' : 'frame');
+
 /**
- * The points of the specimens of a batch: the coordinates and, once, their sliding definition. All must have the same points, or their numbers would mean different
- * points; those with another number (the user's own landmarks) are skipped. By the grid only complete specimens are written, the rest listed; by a template every specimen
- * has the same rows, and what one lacks is written as NA and listed apart, unless it has nothing at all to give.
+ * What a folder's tables of the points will hold, as far as its annotations tell before any point is made: how many points, and of how many specimens (by the rules of `gmOutputs`).
+ * Null when no specimen is asked for points.
  */
-export function gmOutputs(all: readonly BatchSpecimen[], opts: CsvOptions): { files: Array<{ suffix: string; text: string }>; skipped: GmSkipped[]; incomplete: GmSkipped[] } {
+export function gmExpected(states: ReadonlyArray<Readonly<ProjectState>>, config: GmConfig): { points: number; specimens: number } | null {
+  let first: { way: string; points: number; ready: boolean } | null = null;
+  let specimens = 0;
+  for (const own of states) {
+    const { type } = own.specimen;
+    if (type !== 'flake' && !gmInUse(config, type)) continue;
+    const st = { ...own, gm: config }, template = usesTemplate(config, type);
+    const ready = template ? gmAnchorRows(st).rows.some((r) => !r.missing) : !gmMissingInputs(st).length;
+    const way = gmWay(type, template), points = gmTotal(config, type, st.landmarks.every((l) => l.code !== 'platform_end'));
+    if (!first || (ready && !first.ready)) first = { way, points, ready };
+    if (ready && first.way === way && first.points === points) specimens++;
+  }
+  return first && { points: first.points, specimens };
+}
+
+/**
+ * The points of the specimens of a batch: the coordinates and, once, their sliding definition. All must have the same points, made the same way, or their numbers would mean different
+ * points; those that differ are skipped. Of flakes by the grid only complete specimens are written, the rest listed; any other way every specimen
+ * has the same rows, and what one lacks is written as NA and listed apart, unless it has nothing at all to give. `written`: the specimens in the files.
+ */
+export function gmOutputs(all: readonly BatchSpecimen[], opts: CsvOptions, kinds: GmKinds = { tables: true, other: false }): { files: Array<{ suffix: string; text: string }>; skipped: GmSkipped[]; incomplete: GmSkipped[]; uncertain: GmUncertain[]; written: BatchSpecimen[] } {
   const plain = { excelBom: false };
   // one set of points per model: its first project file's
   const specimens = all.filter(isPrimary);
   const skipped: GmSkipped[] = [];
   const incomplete: GmSkipped[] = [];
   const kept: Array<BatchSpecimen & { gm: GmDerived }> = [];
+  const wayOf = (s: BatchSpecimen): string => gmWay(s.state.specimen.type, s.gm?.method === 'template');
   for (const s of specimens) {
     const skip = (list: GmSkipped[], missing: GmMissing[]) => list.push({ file: s.file, id: s.state.specimen.id, missing });
-    // one table: as many points in each, and by one way of making them (their columns differ)
-    const unlike = (g: GmDerived) => kept.length > 0 && (kept[0].gm.rows.length !== g.rows.length || (kept[0].gm.method === 'template') !== (g.method === 'template'));
-    if (s.gm?.method === 'template') {
-      if (s.gm.rows.every((r) => r.missing)) skip(skipped, s.gm.missing);
-      else if (unlike(s.gm)) skip(skipped, ['point_count']);
-      else {
-        kept.push(s as BatchSpecimen & { gm: GmDerived });
-        if (!s.gm.complete) skip(incomplete, s.gm.missing);
-      }
-      continue;
+    const flake = s.state.specimen.type === 'flake';
+    if (!s.gm) {
+      if (flake) skip(skipped, gmMissingInputs(s.state));
+    } else if (flake && s.gm.method !== 'template' ? !s.gm.complete : s.gm.rows.every((r) => r.missing)) skip(skipped, s.gm.missing);
+    // one table: as many points in each, and by one way of making them
+    else if (kept.length && (kept[0].gm.rows.length !== s.gm.rows.length || wayOf(kept[0]) !== wayOf(s))) skip(skipped, ['point_count']);
+    else {
+      kept.push(s as BatchSpecimen & { gm: GmDerived });
+      if (!s.gm.complete) skip(incomplete, s.gm.missing);
     }
-    if (s.state.specimen.type !== 'flake') continue;
-    if (!s.gm?.complete) skip(skipped, s.gm?.missing ?? gmMissingInputs(s.state));
-    else if (unlike(s.gm)) skip(skipped, ['point_count']);
-    else kept.push(s as BatchSpecimen & { gm: GmDerived });
   }
-  if (!kept.length) return { files: [], skipped, incomplete };
-  const first = kept[0].gm;
-  const files = [
-    { suffix: 'gm_landmarks.csv', text: mergeCsv(kept.map((s) => withAnnotator(gmLandmarksCsv(s.state, s.gm, plain), s.state.specimen.annotator)), opts.excelBom) },
-    { suffix: 'gm_landmarks.tps', text: kept.map((s) => landmarksTps(s.state, s.gm)).join('') },
-  ];
-  // by the grid the files stay those it always had; by a template Morpho's definitions as well
-  const morpho = first.method === 'template';
-  if (first.curves.length) files.push({ suffix: 'gm_curves.csv', text: gmCurvesCsv(first) });
-  if (first.curves.length && morpho) files.push({ suffix: 'gm_smvector.csv', text: gmSmvectorCsv(first) }, { suffix: 'gm_outlines.csv', text: gmOutlinesCsv(first) });
-  if (first.surfaces.length) files.push({ suffix: 'gm_surfaces.csv', text: gmSurfacesCsv(first) });
-  // a flake's points by the grid: left and right in pairs
-  if (!morpho && kept[0].state.specimen.type === 'flake' && gmLandPairs(first).length) files.push({ suffix: 'gm_land_pairs.csv', text: gmLandPairsCsv(first) });
-  if (first.surfaces.length && morpho) files.push({ suffix: 'gm_surp.csv', text: gmSurpCsv(first) });
-  if (morpho) files.push({ suffix: 'gm_models.csv', text: mergeCsv(kept.map((s) => withAnnotator(gmModelsCsv([{ id: s.state.specimen.id, file: s.file }]), s.state.specimen.annotator)), false) });
-  return { files, skipped, incomplete };
+  const uncertain = kept.flatMap((s): GmUncertain[] => (s.gm.uncertain?.length ? [{ file: s.file, id: s.state.specimen.id, curves: s.gm.uncertain }] : []));
+  const files: Array<{ suffix: string; text: string }> = [];
+  if (kept.length && kinds.tables) {
+    const first = kept[0].gm;
+    files.push({ suffix: 'gm_landmarks.csv', text: mergeCsv(kept.map((s) => withAnnotator(gmLandmarksCsv(s.state, s.gm, plain), s.state.specimen.annotator)), opts.excelBom) }, ...gmDefinitions(first, first.config));
+    if (first.method === 'template') files.push({ suffix: 'gm_models.csv', text: mergeCsv(kept.map((s) => withAnnotator(gmModelsCsv([{ id: s.state.specimen.id, file: s.file }]), s.state.specimen.annotator)), false) });
+  }
+  if (kept.length && kinds.other) {
+    files.push({ suffix: 'gm_landmarks.tps', text: kept.map((s) => landmarksTps(s.state, s.gm)).join('') });
+    // Slicer's markups hold one specimen's points: a file for each, named as its own export's
+    const stems = new Set<string>();
+    for (const s of kept) {
+      const stem = fileStem(s.state.specimen.id);
+      let own = stem;
+      for (let n = 2; stems.has(own.toLowerCase()); n++) own = `${stem}_${n}`;
+      stems.add(own.toLowerCase());
+      files.push({ suffix: `${own}_gm_landmarks.fcsv`, text: landmarksFcsv(s.gm) });
+    }
+  }
+  return { files, skipped, incomplete, uncertain, written: kept };
 }
+
+/** The specimens whose frame waits to be checked. */
+export const framesToCheck = (specimens: ReadonlyArray<{ file: string; state: Pick<ProjectState, 'specimen'> }>): NonNullable<Manifest['framesToCheck']> =>
+  specimens.filter((s) => s.state.specimen.frame?.checked === false).map((s) => ({ file: s.file, id: s.state.specimen.id, annotator: s.state.specimen.annotator }));
 
 export const manifestJson = (m: Manifest): string => JSON.stringify(m, null, 2) + '\n';
 
@@ -552,9 +622,10 @@ export function* batchOutputsSteps(specimens: readonly BatchSpecimen[], opts: Cs
   const out: BatchFile[] = [
     { suffix: 'measurements.csv', text: yield* merged((s) => measurementsCsv(s.state, s.auto, plain, s.regionTotals, s.file)) },
     // (every specimen, also one without a frame: its row says so)
-    { suffix: 'frames.csv', text: yield* merged((s) => framesCsv(s.state, plain)) },
+    { suffix: 'frames.csv', text: yield* merged((s) => framesCsv(s.state, s.frameSize ?? null, plain)) },
   ];
   const kinds: Array<[string, (s: BatchSpecimen) => string, (readonly BatchSpecimen[])?]> = [
+    ['profile.csv', (s) => profileCsv(s.state, s.profile ?? null, plain)],
     ['scar_vectors.csv', (s) => scarVectorCsv(s.state, plain, s.configuration, s.startRegions)],
     ['curves.csv', (s) => curveCsv(s.state, plain, s.edgeSinuosity)],
     ['manual_measurements.csv', (s) => manualMeasurementsCsv(s.state, plain)],
@@ -588,7 +659,7 @@ export function* batchOutputsSteps(specimens: readonly BatchSpecimen[], opts: Cs
     if (hasRows(surfaces)) out.push({ suffix: 'flaking_surfaces.csv', text: surfaces });
   }
   // the points once per model: its first project file's (observers differ in the agreement, not here)
-  const tps = specimens.filter((s) => isPrimary(s) && (s.state.landmarks.length || s.state.semilandmarks.length)).map((s) => landmarksTps(s.state, landmarkTable(s.state)));
+  const tps = specimens.filter((s) => isPrimary(s) && landmarkTable(s.state).rows.length > 0).map((s) => landmarksTps(s.state, landmarkTable(s.state)));
   if (tps.length) out.push({ suffix: 'landmarks.tps', text: tps.join('') });
   const icc = iccCsv(specimens);
   if (icc) out.push({ suffix: 'icc.csv', text: (opts.excelBom ? '﻿' : '') + icc });

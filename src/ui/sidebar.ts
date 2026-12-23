@@ -3,14 +3,11 @@ import {
   deleteTechnologicalAxis,
   setCurveEdgeAngle,
   setPlaneRegion,
-  setRegionRetouchLayer, otherRetouchSide, setRegionScar, setGmConfig,
+  setRegionRetouchLayer, otherRetouchSide, setRegionScar,
   setRegionNote, setLandmarkNote, setWorkingEdgeNote,
-  addSemilandmarkSet,
   deleteLandmark,
-  deleteSemilandmarkSet,
   renameLandmark,
   reorderLandmark,
-  updateSemilandmarkSet,
   addSequence,
   deleteRelation,
   deleteSequence,
@@ -57,7 +54,8 @@ import { measuredLine } from '../compute/measuredLine';
 import { onCoreEdge, planeChoices, referencePlane, type PlaneChoice } from '../compute/planes';
 import { BACK_RIDGE, BICONE_ROLES, CONFIG_MODELS, CONFIG_ROLES, CURVE_FIELDS, customValue, fieldLock, hasEdgeAngles, hasWorkingEdges, isCustomValue, isUpperRegion, regionsInUse, measuresEdgeAngle, offeredOptions, optionKey, PLATFORM_OUTLINE, POLARITIES, REGION_FIELDS, RETOUCH_LAYERS, UPPER_REGION_TYPES, SCAR_FIELDS, SPECIMEN_TYPES, takesWorkingEdges, type BiconeRole, type ConfigFace, type ConfigModel, type ConfigRole, type FieldDef, type Polarity, type SpecimenType } from '../core/fields';
 import { biconeRefOf, edgeCurves, isBicone, soleEdgeCurve, type BiconeResult } from '../compute/bicone';
-import type { SymmetryReason, SymmetryValues } from '../compute/symmetry';
+import { symmetryRing, type SymmetryReason, type SymmetryValues } from '../compute/symmetry';
+import { edgeRings, measuredRings, ringLabel, type EdgeRing } from '../core/edgeRings';
 import { EDGE_ANGLE_METHODS, type EdgeAngleMethod, type EdgeAngleResult } from '../compute/edgeAngle';
 import type { SinuosityItem } from '../compute/measureHint';
 import type { EdgeSinuosity } from '../compute/sinuosity';
@@ -67,8 +65,6 @@ import { FLAKE_ANGLE_SAMPLING, parsePct } from '../compute/sampling';
 import { edgeAxis, rangeOf, type EdgeRetouchKey } from '../compute/workingEdge';
 import { EPA_METHODS, FLAKE_ANGLES, meshSparseNearP, type EpaMethod, type FlakeAngleKind, type FlakeAngleReason, type FlakeMeasure } from '../compute/flake';
 import { VI_WIDTHS_MM } from '../compute/bulb';
-import { gmCounts, gmListTotal, gmMissingInputs, gmTotal, type GmAnchor } from '../compute/gm';
-import { FLAKE_TEMPLATE_PATCHES, gmConfigSummary, GM_TEMPLATE_PARAMETERS, usesTemplate } from '../compute/gmTemplate';
 import { landmarkName, platformSides, shownLandmarks } from '../compute/landmarks';
 import type { ConfigurationResult, FlakingSurface } from '../compute/configuration';
 import { SECTION_DIRECTIONS, SECTION_MIDDLE_PCT, SECTION_QUARTERS, type SectionDirection } from '../compute/sectionPlane';
@@ -76,7 +72,7 @@ import { fmtCount, fmtDuration, fmtNum, fmtPct, fmtQuantity, fmtSampling, fmtSha
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { vectorLength } from '../core/store';
 import { deleteWorkingEdge, updateWorkingEdge } from '../core/actions';
-import { ORIGINAL_FIT_DEFAULT_PCT, scarsToCheck, type AttributeValue, type Curve, type DefaultFrame, type Measurement, type Plane, type Scar, type SymmetryRef, type SymmetrySource, type Vec3, type GmConfig } from '../core/types';
+import { ORIGINAL_FIT_DEFAULT_PCT, scarsToCheck, type AttributeValue, type Curve, type DefaultFrame, type Measurement, type Plane, type Scar, type SymmetryRef, type SymmetrySource, type Vec3 } from '../core/types';
 import { readPref, writePref } from '../io/autosave';
 import { ARROW_COLORS, arrowColor, arrowColorModeOf, type ArrowColorMode } from '../render/arrowLayer';
 import { CURVE_COLORS, curveColor } from '../render/curveLayer';
@@ -96,17 +92,19 @@ import { addButton, checkbox, coordRow, iconButton, numRow, optionList, plusButt
 import { clear, h, icon, ICONS, revealInList } from './dom';
 import { EdgeAngleChart, type ChartSeries } from './edgeAngleChart';
 import { SamplingBlock, sharedMark, SizeText } from './samplingBlock';
+import { frameCheck } from './frameCheck';
+import { gmCard } from './gmCard';
 import { t, tl } from './i18n';
 import { lightBall } from './lightBall';
 import { reducedMotion } from './motion';
 import { tip, tips } from './tooltip';
-import { keepFocus } from './boxes';
+import { keepFocus, letGoAfterClick } from './boxes';
 
 
 /** The trash can, in the danger colour. */
 const deleteButton = (id: string, onClick: () => void) => iconButton(ICONS.trash, t('arrows.delete'), onClick, { id, danger: true });
 
-export type RefreshKind = 'hidden' | 'retouch' | 'station' | 'all' | 'flake' | 'edge' | 'sinuosity' | 'arrows' | 'curves' | 'measurements' | 'measure' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'configuration' | 'compare' | 'workspace' | 'symmetry' | 'figure' | 'selection' | 'specimen' | 'display' | 'mesh' | 'mode' | 'symmetryProgress' | 'figurePreview' | 'sectionDrag' | 'sampling' | 'edgeStation';
+export type RefreshKind = 'hidden' | 'retouch' | 'station' | 'all' | 'flake' | 'edge' | 'sinuosity' | 'arrows' | 'curves' | 'measurements' | 'measure' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'configuration' | 'compare' | 'workspace' | 'symmetry' | 'figure' | 'selection' | 'specimen' | 'display' | 'mesh' | 'mode' | 'frame' | 'symmetryProgress' | 'figurePreview' | 'sectionDrag' | 'sampling' | 'edgeStation';
 
 interface Section {
   el: HTMLElement;
@@ -155,9 +153,10 @@ function focusIn(box: HTMLElement, frames = 10): void {
   else if (frames) requestAnimationFrame(() => focusIn(box, frames - 1));
 }
 
-function section(id: string, title: string, badge?: HTMLElement): { el: HTMLDetailsElement; body: HTMLElement } {
+/** A card: open or closed as the user left it (`open`: at first). */
+function section(id: string, title: string, badge?: HTMLElement, open = true): { el: HTMLDetailsElement; body: HTMLElement } {
   const el = h('details', { class: 'panel', id: `sec-${id}` }) as HTMLDetailsElement;
-  el.open = readPref(`sec:${id}`, true);
+  el.open = readPref(`sec:${id}`, open);
   // only what the user opens or closes is remembered (not what follows the tools)
   el.addEventListener('toggle', () => {
     if (el.dataset.auto === String(el.open)) delete el.dataset.auto;
@@ -241,10 +240,18 @@ const biconeTag = (): HTMLElement => rowTag(t('symmetry.bicone'), t('symmetry.bi
 /** A scar without a direction: made by a region. */
 const noDirectionTag = (): HTMLElement => rowTag(t('arrows.noDirection'), t('arrows.noDirection.why'), 'tag-no-direction');
 
-function fieldText(f: FieldDef, v: AttributeValue | undefined): string {
+/** A field's value as the user reads it: the option's label, or their own text. */
+export function fieldText(f: FieldDef, v: AttributeValue | undefined): string {
   const opt = f.options?.find((o) => o.value === v);
   return opt ? tl(opt.label) : isCustomValue(f, v) ? v : MISSING;
 }
+
+/** What is to be looked at among a specimen's points: those the check flagged, and the closed curves that may run either way ('': nothing). */
+export const gmToCheck = (s: { flagged?: number; uncertain?: readonly string[] }): string =>
+  [
+    ...(s.flagged ? [t('gm.flagged', { n: s.flagged })] : []),
+    ...(s.uncertain?.length ? [`${t('gm.uncertain')}: ${s.uncertain.map((v) => fieldText(CURVE_FIELDS[0], v)).join(t('fill.listJoin'))}`] : []),
+  ].join(' · ');
 
 function listSummary(attributes: Record<string, AttributeValue>, fields: FieldDef[] = SCAR_FIELDS): string {
   const parts: string[] = [];
@@ -877,7 +884,6 @@ function displaySection(api: AppApi): Section {
   const harris = panelRow('harris-show', t('harris.title'), d.harris, (v) => api.setDisplay((x) => (x.harris = v), 'harris'));
   const profile = panelRow('profile-show', t('profile.title'), d.profile, (v) => api.setDisplay((x) => (x.profile = v), 'profile'));
   const coverage = panelRow('coverage-show', t('display.coverage'), d.coverage, (v) => api.setDisplay((x) => (x.coverage = v), 'coverage'));
-  const gmPoints = panelRow('gm-show', t('display.gmPoints'), d.gmPoints, (v) => api.setDisplay((x) => (x.gmPoints = v), 'gm'));
   const retouchRows = [
     panelRow('retouch-section-show', t('retouch.section'), d.retouchSection, (v) => api.setDisplay((x) => (x.retouchSection = v), 'retouch')),
     panelRow('retouch-plan-show', t('retouch.plan'), d.retouchPlan, (v) => api.setDisplay((x) => (x.retouchPlan = v), 'retouch')),
@@ -885,7 +891,7 @@ function displaySection(api: AppApi): Section {
     panelRow('retouch-edge-show', t('retouch.edge'), d.retouchEdge, (v) => api.setDisplay((x) => (x.retouchEdge = v), 'retouch')),
   ];
 
-  body.append(shading.el, curvGroup, heightGroup, symGroup, lightRow, colorMode.el, axes.el, config.el, harris.el, profile.el, coverage.el, gmPoints.el, ...retouchRows.map((r) => r.el), h('div', { class: 'check-row' }, labels, hidden, regions));
+  body.append(shading.el, curvGroup, heightGroup, symGroup, lightRow, colorMode.el, axes.el, config.el, harris.el, profile.el, coverage.el, ...retouchRows.map((r) => r.el), h('div', { class: 'check-row' }, labels, hidden, regions));
 
   const refresh = (kind: RefreshKind) => {
     // these panels belong to the annotate mode
@@ -906,8 +912,6 @@ function displaySection(api: AppApi): Section {
     profile.input.disabled = !api.profileReady();
     coverage.el.hidden = !edges;
     coverage.input.checked = api.display.coverage;
-    gmPoints.el.hidden = !flake || api.mode === 'retouch';
-    gmPoints.input.checked = api.display.gmPoints;
     // the retouch mode's own
     for (const r of retouchRows) r.el.hidden = api.mode !== 'retouch';
     // as they are: without retouch regions they do not open by themselves
@@ -1062,7 +1066,7 @@ interface MeasureCell {
  * its unit (no cell repeats it). Each cell is a measure of its own: the pointer on it or the focus shows how it was taken, a
  * click fixes that; its row's name and its column's head are lit with it. A cell null: no measure there (left blank).
  */
-function measureTable(id: string, corner: string, kind: Quantity, columns: string[], rows: Array<{ head: string | HTMLElement[]; kind?: Quantity; cells: Array<MeasureCell | null> }>): HTMLTableElement {
+function measureTable(id: string, corner: string, kind: Quantity, columns: Array<string | Array<string | HTMLElement>>, rows: Array<{ head: string | HTMLElement[]; kind?: Quantity; cells: Array<MeasureCell | null> }>): HTMLTableElement {
   const cell = (c: MeasureCell | null, rowKind: Quantity | undefined) => {
     if (!c) return h('td', { class: 'is-blank' });
     if (c.span) return h('td', { class: 'measure-why', id: c.id, colspan: c.span }, emptyLine(c.reason ?? ''));
@@ -1077,7 +1081,7 @@ function measureTable(id: string, corner: string, kind: Quantity, columns: strin
   return h(
     'table',
     { class: 'measure-table', id },
-    h('thead', {}, h('tr', {}, h('th', { scope: 'col', class: 'measure-corner' }, corner), ...columns.map((c) => h('th', { scope: 'col' }, c)))),
+    h('thead', {}, h('tr', {}, h('th', { scope: 'col', class: 'measure-corner' }, corner), ...columns.map((c) => h('th', { scope: 'col' }, ...[c].flat())))),
     h('tbody', {}, ...rows.map((r) => h('tr', {}, h('th', { scope: 'row', class: 'measure-row-head' }, ...[r.head].flat()), ...r.cells.map((c) => cell(c, r.kind))))),
   );
 }
@@ -1136,9 +1140,19 @@ function measureAutoSection(api: AppApi): Section {
       }
       const u = api.store.state.specimen.unit;
       const row = (id: string, term: string, kind: Quantity, v: number | null) => measureRow(term, kind, v, u, `auto-${id}`, `auto:${id}`);
-      // the largest dimension, the width across it, the thickness across both: whatever the orientation
+      // the largest dimension, the width across it, the thickness across both, whatever the orientation; and the box along the specimen
+      // frame, which goes with it: so its column says when no one has checked the frame yet
+      const frame = api.store.state.specimen.frame, along = api.frameSize();
+      const [morph, framed] = [t('flake.table.morph'), t('measure.table.frame')];
+      const sizes = (['length', 'width', 'thickness'] as const).map((k) => ({
+        head: t(`measure.${k}`),
+        cells: [
+          { id: `auto-${k}`, hint: `auto:${k}`, value: m[k], label: `${t(`measure.${k}`)} (${morph})` },
+          { id: `auto-frame-${k}`, hint: `frame:${k}`, value: along?.[k] ?? null, label: `${t(`measure.${k}`)} (${framed})`, reason: frame ? undefined : t('measure.noFrame') },
+        ],
+      }));
       box.append(
-        measureGroup(t('measure.group.size'), measureList(row('length', t('measure.length'), 'length', m.length), row('width', t('measure.width'), 'length', m.width), row('thickness', t('measure.thickness'), 'length', m.thickness))),
+        measureGroup(t('measure.group.size'), measureTable('auto-size-table', quantityUnit('length', u), 'length', [morph, frame?.checked === false ? [framed, h('span', { class: 'pill pill-warn', id: 'auto-frame-to-check' }, t('frame.toCheck'))] : framed], sizes)),
         measureGroup(
           t('measure.group.whole'),
           measureList(row('area', t('measure.area'), 'area', m.surfaceArea), m.volume === null ? textValueRow(t('measure.volume'), t('measure.notClosed'), 'auto-volume') : row('volume', t('measure.volume'), 'volume', m.volume)),
@@ -1460,9 +1474,13 @@ function edgeAngleSection(api: AppApi): Section {
   return { el, refresh };
 }
 
+/** An edge as the lists say it: "C1", or its open curves, "C1 + C2". */
+const ringText = (ring: EdgeRing): string => ringLabel(ring, ' + ');
+
 /**
- * The waviness and roughness of the closed edges among the curves whose angles are measured, and how much of each is sharp: a row for each
- * of these curves. One that has no such values says why in their place; when none has any, and all for one reason, a line does.
+ * The waviness and roughness of the edges among the curves whose angles are measured, and how much of each counts: a row for each closed
+ * curve, and one for the open ones that are pieces of the same edge. One that has no such values says why in their place; when none has
+ * any, and all for one reason, a line does.
  */
 function edgeSinuositySection(api: AppApi): Section {
   const { el, body } = section('edge-sinuosity', t('sec.edgeSinuosity'));
@@ -1470,24 +1488,24 @@ function edgeSinuositySection(api: AppApi): Section {
   body.append(box);
   watchHints(api, box);
   const flash = valueFlash(api, box);
-  const measured = () => api.store.state.curves.filter((c) => measuresEdgeAngle(c, api.store.state.specimen.type));
-  const rowOf = (c: Curve, r: EdgeSinuosity | null, why: string | undefined) => {
-    const cell = (what: SinuosityItem, more: Partial<MeasureCell> = {}): MeasureCell => ({ id: `sinuosity-${c.id}-${what}`, hint: `sinuosity:${c.id}|${what}`, value: r?.[what] ?? null, label: `${c.label} ${t(`sinuosity.${what}`)}`, ...(r ? {} : { text: '…' }), ...more });
+  const measured = () => measuredRings(api.store.state);
+  const rowOf = (ring: EdgeRing, r: EdgeSinuosity | null, why: string | undefined) => {
+    const cell = (what: SinuosityItem, more: Partial<MeasureCell> = {}): MeasureCell => ({ id: `sinuosity-${ring.id}-${what}`, hint: `sinuosity:${ring.id}|${what}`, value: r?.[what] ?? null, label: `${ringText(ring)} ${t(`sinuosity.${what}`)}`, ...(r ? {} : { text: '…' }), ...more });
     const sharp = cell('sharp', r ? { text: fmtShare(r.sharp) } : {});
-    // (open: nothing at all; no sharp part: 0% of it is)
+    // (no ring: nothing at all; no sharp part: 0% of it is)
     const cells = !why ? [cell('waviness'), cell('roughness'), sharp] : r?.sharp == null ? [cell('waviness', { reason: why, span: 3 })] : [cell('waviness', { reason: why, span: 2 }), sharp];
-    return { head: [h('span', { class: 'chip chip-line', style: `--chip:${curveColor(c)}` }), h('span', { class: 'mono' }, c.label)], cells };
+    return { head: [h('span', { class: 'chip chip-line', style: `--chip:${curveColor(ring.curves[0])}` }), h('span', { class: 'mono' }, ringText(ring))], cells };
   };
   const refresh = (kind: RefreshKind) => {
     if (!['all', 'mesh', 'curves', 'specimen', 'sinuosity'].includes(kind)) return;
     rebuildHints(api, box, () => {
-      const rows = measured().map((c) => {
-        const r = api.edgeSinuosity(c.id);
-        return { c, r, why: r?.empty ? t(`sinuosity.reason.${r.empty}`) : undefined };
+      const rows = measured().map((ring) => {
+        const r = api.edgeSinuosity(ring.id);
+        return { ring, r, why: r?.empty ? t(`sinuosity.reason.${r.empty}`) : undefined };
       });
       const one = oneReason(rows.map(({ r }) => r?.sharp ?? null), rows.map(({ why }) => why));
       if (one) box.append(emptyLine(one, 'edge-sinuosity-empty'));
-      else if (rows.length) box.append(measureTable('edge-sinuosity-table', t('sinuosity.unit'), 'percent', [t('sinuosity.waviness'), t('sinuosity.roughness'), t('sinuosity.sharp')], rows.map(({ c, r, why }) => rowOf(c, r, why))));
+      else if (rows.length) box.append(measureTable('edge-sinuosity-table', t('sinuosity.unit'), 'percent', [t('sinuosity.waviness'), t('sinuosity.roughness'), t('sinuosity.sharp')], rows.map(({ ring, r, why }) => rowOf(ring, r, why))));
     });
     flash();
   };
@@ -2001,8 +2019,10 @@ function frameSourceText(source: string): string {
 }
 
 function orientationSection(api: AppApi): Section {
-  const status = h('span', { class: 'pill', id: 'frame-status' });
-  const { el, body } = section('orientation', t('sec.orientation'), status);
+  const check = frameCheck(api, 'frame');
+  const none = h('span', { class: 'pill', id: 'frame-none' }, t('frame.none'));
+  const { el, body } = section('orientation', t('sec.orientation'), h('span', { class: 'panel-pills' }, none, check.pill));
+  const status = h('span', { class: 'frame-source', id: 'frame-status' });
   const btn = (id: string, label: string, onclick: () => void, kind = '') =>
     h('button', { type: 'button', class: `btn ${kind} btn-sm`.replace('  ', ' '), id, onclick }, label) as HTMLButtonElement;
   const fromView = btn('frame-from-view', t('frame.fromView'), () => api.setFrameFromView());
@@ -2041,7 +2061,6 @@ function orientationSection(api: AppApi): Section {
   const tiltBack = turnBtn('frame-tilt-back', ICONS.tiltBack, t('frame.tiltBack'), -90, 'x');
   const swivelLeft = turnBtn('frame-swivel-left', ICONS.swivelLeft, t('frame.swivelLeft'), -90, 'y');
   const swivelRight = turnBtn('frame-swivel-right', ICONS.swivelRight, t('frame.swivelRight'), 90, 'y');
-  const flip = iconBtn('frame-flip', ICONS.flip, t('frame.flip'), () => api.flipFrame());
   /** Fine turning: keep turning the frame the slider started from, then let the slider go back to 0. `sign`: which way is +. */
   const fineSlider = (id: string, label: string, axis: FrameAxis, sign: number) => {
     let base: number[] | null = null;
@@ -2072,30 +2091,43 @@ function orientationSection(api: AppApi): Section {
   const fineY = fineSlider('frame-fine-y', t('frame.fineY'), 'y', 1);
   const view = btn('frame-view', t('frame.view'), () => api.viewFrame());
   const clearBtn = btn('frame-clear', t('frame.clear'), () => api.clearFrame(), 'btn-danger-line');
-  // front view, vertical, turning: a label column and the controls
+  // where it comes from, which face and end are first; turning it by hand is folded away
   body.append(
     h(
       'div',
       { class: 'frame-rows' },
-      h('span', { class: 'ctl-label' }, t('frame.front')),
-      h('div', { class: 'btn-row' }, fromView, fromPlane.el, fromModel, fromNormals),
+      h('span', { class: 'ctl-label' }, t('frame.from')),
+      h('div', { class: 'frame-from' }, h('div', { class: 'btn-row' }, fromView, fromPlane.el, fromModel, fromNormals), status),
       h('span', { class: 'ctl-label' }, t('frame.axis')),
       h('div', { class: 'btn-row' }, vertical.el),
-      h('span', { class: 'ctl-label' }, t('frame.aboutZ')),
-      h('div', { class: 'frame-turn' }, ccw, cw, fine.el),
-      h('span', { class: 'ctl-label' }, t('frame.aboutX')),
-      h('div', { class: 'frame-turn' }, tiltBack, tiltForward, fineX.el),
-      h('span', { class: 'ctl-label' }, t('frame.aboutY')),
-      h('div', { class: 'frame-turn' }, swivelLeft, swivelRight, fineY.el),
+      ...check.rows,
     ),
-    h('div', { class: 'frame-foot' }, view, flip, clearBtn),
+    h(
+      'details',
+      { class: 'fold', id: 'frame-turning' },
+      h('summary', {}, t('frame.turning')),
+      h(
+        'div',
+        { class: 'frame-rows' },
+        h('span', { class: 'ctl-label' }, t('frame.aboutZ')),
+        h('div', { class: 'frame-turn' }, ccw, cw, fine.el),
+        h('span', { class: 'ctl-label' }, t('frame.aboutX')),
+        h('div', { class: 'frame-turn' }, tiltBack, tiltForward, fineX.el),
+        h('span', { class: 'ctl-label' }, t('frame.aboutY')),
+        h('div', { class: 'frame-turn' }, swivelLeft, swivelRight, fineY.el),
+      ),
+    ),
+    h('div', { class: 'frame-foot' }, check.confirm, view, clearBtn),
   );
+  letGoAfterClick(body);
   const refresh = (kind: RefreshKind) => {
-    if (!['all', 'mesh', 'specimen', 'planes', 'arrows'].includes(kind)) return;
+    if (!['all', 'mesh', 'specimen', 'planes', 'arrows', 'frame'].includes(kind)) return;
     const st = api.store.state;
     const f = st.specimen.frame;
-    status.textContent = f ? frameSourceText(f.source) : t('frame.none');
-    status.classList.toggle('pill-set', !!f);
+    check.refresh();
+    none.hidden = !!f;
+    status.hidden = !f;
+    status.textContent = f ? frameSourceText(f.source) : '';
     const planes = api.planeResults().filter((p) => p.valid);
     fromPlane.set(
       planes.map((p) => ({ id: p.label, label: p.label, color: planeColor(p.label), pick: () => api.setFrameFromPlane(p.id) })),
@@ -2107,7 +2139,7 @@ function orientationSection(api: AppApi): Section {
       !f ? t('frame.needFront') : arrows.length ? null : t('frame.noArrows'),
     );
     for (const b of [fromView, fromModel, fromNormals]) b.disabled = !api.hasMesh();
-    for (const b of [ccw, cw, tiltForward, tiltBack, swivelLeft, swivelRight, flip, view, clearBtn]) b.disabled = !f;
+    for (const b of [ccw, cw, tiltForward, tiltBack, swivelLeft, swivelRight, view, clearBtn]) b.disabled = !f;
     for (const s of [fine, fineX, fineY]) (s.el.querySelector('input') as HTMLInputElement).disabled = !f;
   };
   refresh('all');
@@ -2779,43 +2811,21 @@ function landmarksSection(api: AppApi): Section {
   const names = h('div', { class: 'checks-row', id: 'landmark-names' });
   const list = h('ol', { class: 'arrow-list', id: 'landmark-list', role: 'listbox', 'aria-label': t('sec.landmarks') });
   const inspector = h('div', { class: 'inspector', id: 'landmark-inspector' });
-  const addSet = plusButton(t('semi.add'), () => {
-    const st = api.store.state;
-    const sel = api.selection.id;
-    const curve = (sel && api.store.curve(sel)) || st.curves[0];
-    if (curve) api.selection.set(addSemilandmarkSet(api.store, curve.id).id);
-  }, 'semilandmark-add');
-  const setList = h('ol', { class: 'arrow-list num-list', id: 'semilandmark-list', role: 'listbox', 'aria-label': t('semi.title') });
-  const setInspector = h('div', { class: 'inspector', id: 'semilandmark-inspector' });
-  const setHidden = hiddenPill(api, 'semilandmark-list-hidden');
-  const setHead = h('div', { class: 'sub-head' }, h('span', { class: 'ctl-label sub-label' }, t('semi.title')), setHidden.el);
-  body.append(names, list, inspector, setHead, setList, addSet, setInspector);
+  body.append(names, list, inspector);
   const fixedHidden = titlePill(api, el, 'landmark-list-hidden');
-  setList.classList.add('has-eyes');
 
   let dragId: string | null = null;
   let builtFor: string | null = null;
   let nameInput: HTMLInputElement | null = null;
   let noteInput: HTMLInputElement | HTMLTextAreaElement | null = null;
-  let setBuiltFor: string | null = null;
-  let countInput: HTMLInputElement | null = null;
-
-  const select = (id: string, label: string, options: Array<[string, string]>, value: string, onChange: (v: string) => void) => {
-    const sel = h('select', { id, class: 'ctl-select' }, ...options.map(([v, l]) => h('option', { value: v }, l))) as HTMLSelectElement;
-    sel.value = value;
-    sel.addEventListener('change', () => onChange(sel.value));
-    return h('div', { class: 'ctl' }, h('label', { class: 'ctl-label', for: id }, label), sel);
-  };
 
   const refresh = (kind: RefreshKind) => {
-    if (!['all', 'landmarks', 'curves', 'selection', 'mesh', 'specimen', 'flake', 'hidden'].includes(kind)) return;
+    if (!['all', 'landmarks', 'selection', 'mesh', 'specimen', 'flake', 'hidden'].includes(kind)) return;
     const st = api.store.state;
     const sel = api.selection.id;
-    const table = api.landmarkTable();
     const fixed = shownLandmarks(st);
     setCount(badge, fixed.length);
     fixedHidden.set(fixed.map((l) => l.id));
-    setHidden.set(st.semilandmarks.map((q) => q.id));
     const sides = platformSides(st.flake.axis?.matrix, fixed);
     /** What the list calls a landmark: those of the flake's own by what they are. */
     const nameOf = (l: (typeof fixed)[number]) => (l.code === 'pop' ? t('landmark.pop') : l.code !== 'platform_end' ? l.name : landmarkName(l, sides) === 'platform_left' ? t('landmark.platformLeft') : landmarkName(l, sides) === 'platform_right' ? t('landmark.platformRight') : t('landmark.platformEnd'));
@@ -2909,274 +2919,17 @@ function landmarksSection(api: AppApi): Section {
       );
     }
 
-    // curve semilandmarks
-    addSet.disabled = !api.hasMesh() || st.curves.length === 0;
-    // semilandmarks need a curve
-    setHead.hidden = addSet.hidden = !st.curves.length && !st.semilandmarks.length;
-    clear(setList);
-    setList.hidden = st.semilandmarks.length === 0;
-    for (const q of st.semilandmarks) {
-      const res = table.sets.find((x) => x.id === q.id);
-      const curve = api.store.curve(q.curveId);
-      setList.append(
-        h(
-          'li',
-          { class: `arrow-row semilandmark-row${api.isHidden(q.id) ? ' is-hidden' : ''}`, role: 'option', 'aria-selected': String(q.id === sel), 'data-id': q.id, onclick: () => api.selection.set(q.id) },
-          h('span', { class: 'chip chip-dot', style: `--chip:${q.id === sel ? LANDMARK_COLORS.selected : LANDMARK_COLORS.semi}` }),
-          h('span', { class: 'arrow-id mono' }, q.label),
-          h('span', { class: 'arrow-meta' }, curve?.label ?? MISSING),
-          ...valueCells([res?.valid ? fmtCount(q.count) : MISSING, '']),
-          rowEye(api, q.id, q.label),
-        ),
-      );
-    }
-    const q = sel ? api.store.semilandmarkSet(sel) : undefined;
-    if (!q) {
-      clear(setInspector);
-      setBuiltFor = null;
-      countInput = null;
-      return;
-    }
-    if (setBuiltFor !== q.id || !countInput) {
-      clear(setInspector);
-      countInput = h('input', { id: 'semilandmark-count', class: 'ctl-text mono', type: 'number', min: 1, max: 500, step: 1 }) as HTMLInputElement;
-      const input = countInput;
-      input.addEventListener('input', () => {
-        const n = Number(input.value);
-        if (Number.isInteger(n) && n >= 1 && n <= 500) updateSemilandmarkSet(api.store, q.id, { count: n });
-      });
-      setInspector.append(h('div', { class: 'ctl' }, h('label', { class: 'ctl-label', for: 'semilandmark-count' }, t('semi.count')), input), h('div', { class: 'semi-body' }));
-      setBuiltFor = q.id;
-    }
-    softSet(countInput, String(q.count));
-    const holder = setInspector.querySelector('.semi-body') as HTMLElement;
-    clear(holder);
-    const lms: Array<[string, string]> = [['', t('semi.none')], ...fixed.map((x, i): [string, string] => [x.id, `${i + 1} · ${nameOf(x)}`])];
-    holder.append(
-      select('semilandmark-curve', t('semi.curve'), st.curves.map((c): [string, string] => [c.id, c.label]), q.curveId, (v) => updateSemilandmarkSet(api.store, q.id, { curveId: v })),
-      h(
-        'div',
-        { class: 'ctl-grid' },
-        select('semilandmark-start', t('semi.start'), lms, q.startLandmarkId ?? '', (v) => updateSemilandmarkSet(api.store, q.id, { startLandmarkId: v || null })),
-        select('semilandmark-end', t('semi.end'), lms, q.endLandmarkId ?? '', (v) => updateSemilandmarkSet(api.store, q.id, { endLandmarkId: v || null })),
-      ),
-      h('div', { class: 'btn-row' }, deleteButton('semilandmark-delete', () => deleteSemilandmarkSet(api.store, q.id))),
-    );
   };
   refresh('all');
   return { el, refresh };
 }
 
-/** Which points a specimen has for geometric morphometrics: what each item asks for, the total, and what the open specimen lacks. A flake by its items, a core or a generic specimen by lists of their own; surfaces by the grid or the template. */
+/** Which points a specimen has for geometric morphometrics (ui/gmCard.ts); closed until the user opens it. A core or a generic specimen has it too: its lists start empty. */
 function gmSection(api: AppApi): Section {
   const total = h('span', { class: 'badge mono', id: 'gm-total-badge' }, '0');
-  const { el, body } = section('gm', t('sec.gm'), total);
-  const incomplete = h('span', { class: 'pill pill-warn', id: 'gm-incomplete', hidden: true }, t('gm.incomplete'));
-  const toCheck = h('span', { class: 'pill pill-warn', id: 'gm-flagged', hidden: true });
-  const missing = h('ul', { class: 'gm-missing', id: 'gm-missing' });
-  const numberBox = (id: string, value: number, least: number, set: (n: number) => void) => {
-    const input = h('input', { id, class: 'ctl-text mono gm-number', type: 'number', min: least, max: 500, step: 1 }) as HTMLInputElement;
-    input.value = String(value);
-    input.addEventListener('change', () => {
-      const n = Number(input.value);
-      if (Number.isInteger(n) && n >= least && n <= 500) set(n);
-      else input.value = String(value);
-    });
-    return input;
-  };
-  const counts = h('dl', { class: 'num-grid', id: 'gm-summary' });
-  const items = h('div', { class: 'gm-items' });
-  const lists = h('div', { class: 'gm-items' });
-  const methodBox = h('div', {});
-  const templateBox = h('div', { class: 'gm-template' });
-  const show = checkbox('gm-show-surface', t('gm.showSurface'), api.display.gmSurface, (on) => api.setDisplay((d) => (d.gmSurface = on), 'gm'));
-  body.append(incomplete, toCheck, missing, methodBox, items, lists, templateBox, show, counts);
-  let builtFor = '';
-  const set = (change: Partial<GmConfig>) => setGmConfig(api.store, change);
-
-  /** A choice among what the folder holds, and what the row has now, even if nothing holds it any more. */
-  const pick = (id: string, label: string, values: readonly string[], value: string, text: (v: string) => string, onChange: (v: string) => void) => {
-    const options = [...new Set(['', ...values, value])];
-    const select = h('select', { id, class: 'ctl-select gm-pick', 'aria-label': label }, ...options.map((v) => h('option', { value: v }, v ? text(v) : t('gm.none')))) as HTMLSelectElement;
-    select.value = value;
-    select.addEventListener('change', () => onChange(select.value));
-    return select;
-  };
-  /** Up, down and away: the order of a list is the order of the export. */
-  const rowTools = <T,>(id: string, list: readonly T[], i: number, change: (next: T[]) => void) => {
-    const moved = (to: number) => {
-      const next = [...list];
-      const [x] = next.splice(i, 1);
-      next.splice(to, 0, x);
-      change(next);
-    };
-    return h(
-      'span',
-      { class: 'gm-row-tools' },
-      iconButton(ICONS.up, t('gm.up'), () => moved(i - 1), { id: `${id}-up`, disabled: i === 0 }),
-      iconButton(ICONS.down, t('gm.down'), () => moved(i + 1), { id: `${id}-down`, disabled: i === list.length - 1 }),
-      iconButton(ICONS.close, t('gm.remove'), () => change(list.filter((_, k) => k !== i)), { id: `${id}-remove` }),
-    );
-  };
-  const curveLabel = (v: string) => fieldText(CURVE_FIELDS[0], v);
-  const regionLabel = (v: string) => fieldText(REGION_FIELDS[0], v);
-  const buildPatches = (c: GmConfig, regions: readonly string[]) => {
-    lists.append(h('span', { class: 'ctl-label sub-label' }, t('gm.patches')));
-    c.patches.forEach((p, i) => {
-      const update = (change: Partial<GmConfig['patches'][number]>) => set({ patches: c.patches.map((x, k) => (k === i ? { ...x, ...change } : x)) });
-      const box = h('input', { id: `gm-patch-${i}-count`, class: 'ctl-text mono gm-number', type: 'number', min: GM_TEMPLATE_PARAMETERS.PATCH_MIN, max: GM_TEMPLATE_PARAMETERS.PATCH_MAX, step: 1, 'aria-label': t('gm.points') }) as HTMLInputElement;
-      box.value = String(p.count);
-      box.addEventListener('change', () => {
-        const n = Number(box.value);
-        if (Number.isInteger(n) && n >= GM_TEMPLATE_PARAMETERS.PATCH_MIN && n <= GM_TEMPLATE_PARAMETERS.PATCH_MAX) update({ count: n });
-        else box.value = String(p.count);
-      });
-      lists.append(h('div', { class: 'gm-row', id: `gm-patch-${i}` }, pick(`gm-patch-${i}-type`, t('gm.patches'), regions, p.regionType, regionLabel, (v) => update({ regionType: v })), box, rowTools(`gm-patch-${i}`, c.patches, i, (next) => set({ patches: next }))));
-    });
-    lists.append(plusButton(t('gm.add'), () => set({ patches: [...c.patches, { regionType: regions.find((v) => !c.patches.some((p) => p.regionType === v)) ?? '', count: GM_TEMPLATE_PARAMETERS.PATCH_DEFAULT }] }), 'gm-add-patch'));
-  };
-  const buildLists = (c: GmConfig, found: ReturnType<AppApi['gmCandidates']>) => {
-    lists.append(h('span', { class: 'ctl-label sub-label' }, t('gm.lists')));
-    c.landmarks.forEach((l, i) => {
-      lists.append(h('div', { class: 'gm-row', id: `gm-landmark-${i}` }, pick(`gm-landmark-${i}-name`, t('gm.lists'), found.landmarks, l.name, (v) => v, (v) => set({ landmarks: c.landmarks.map((x, k) => (k === i ? { name: v } : x)) })), rowTools(`gm-landmark-${i}`, c.landmarks, i, (next) => set({ landmarks: next }))));
-    });
-    lists.append(plusButton(t('gm.add'), () => set({ landmarks: [...c.landmarks, { name: found.landmarks.find((v) => !c.landmarks.some((l) => l.name === v)) ?? '' }] }), 'gm-add-landmark'));
-    lists.append(h('span', { class: 'ctl-label sub-label' }, t('gm.curves')));
-    c.curves.forEach((q, i) => {
-      const update = (next: GmConfig['curves'][number]) => set({ curves: c.curves.map((x, k) => (k === i ? next : x)) });
-      const box = numberBox(`gm-curve-${i}-count`, q.count, q.closed ? 3 : 2, (count) => update({ ...q, count }));
-      const closed = checkbox(`gm-curve-${i}-closed`, t('gm.closedCurve'), !!q.closed, (on) => update(on ? { curveType: q.curveType, count: Math.max(3, q.count), closed: true, start: q.start, via: q.closed ? q.via : q.end } : { curveType: q.curveType, count: q.count, start: q.start, end: q.closed ? q.via : q.end }));
-      const start = pick(`gm-curve-${i}-start`, t('gm.start'), found.landmarks, q.start, (v) => v, (v) => update({ ...q, start: v }));
-      const other = q.closed
-        ? pick(`gm-curve-${i}-via`, t('gm.via'), found.landmarks, q.via, (v) => v, (v) => update({ ...q, via: v }))
-        : pick(`gm-curve-${i}-end`, t('gm.end'), found.landmarks, q.end, (v) => v, (v) => update({ ...q, end: v }));
-      lists.append(
-        h(
-          'div',
-          { class: 'gm-curve', id: `gm-curve-${i}` },
-          h('div', { class: 'gm-row' }, pick(`gm-curve-${i}-type`, t('gm.curves'), found.curves, q.curveType, curveLabel, (v) => update({ ...q, curveType: v })), box, rowTools(`gm-curve-${i}`, c.curves, i, (next) => set({ curves: next }))),
-          h('div', { class: 'gm-row' }, closed, h('span', { class: 'gm-ends' }, h('span', { class: 'ctl-label' }, t('gm.start')), start, h('span', { class: 'ctl-label' }, t(q.closed ? 'gm.via' : 'gm.end')), other)),
-        ),
-      );
-    });
-    lists.append(plusButton(t('gm.add'), () => set({ curves: [...c.curves, { curveType: found.curves.find((v) => !c.curves.some((q) => q.curveType === v)) ?? '', count: 20, start: found.landmarks[0] ?? '', end: found.landmarks[1] ?? '' }] }), 'gm-add-curve'));
-    buildPatches(c, found.regions);
-  };
-  const build = (c: GmConfig) => {
-    clear(items);
-    clear(lists);
-    clear(methodBox);
-    const type = api.store.state.specimen.type;
-    const found = api.gmCandidates();
-    if (type !== 'flake') {
-      buildLists(c, found);
-      return;
-    }
-    const byTemplate = c.surfaceMethod === 'template';
-    methodBox.append(segmented('gm-method', t('gm.method'), [{ value: 'grid', label: t('gm.method.grid') }, { value: 'template', label: t('gm.method.template') }], c.surfaceMethod, (v) => {
-      const method = v as GmConfig['surfaceMethod'];
-      set(method === 'template' && !c.patches.length ? { surfaceMethod: method, patches: FLAKE_TEMPLATE_PATCHES() } : { surfaceMethod: method });
-    }).el);
-    const count = (id: string, n: number) => h('span', { class: 'mono gm-count', id: `gm-count-${id}` }, fmtCount(n));
-    const n = gmCounts(c);
-    const fixed = (key: GmAnchor, label: string) => checkbox(`gm-fixed-${key}`, label, c.fixed[key], (on) => set({ fixed: { ...c.fixed, [key]: on } }));
-    const curve = (key: 'edge' | 'platformOutline', label: string) => {
-      const item = c[key];
-      return h(
-        'div',
-        { class: 'gm-item' },
-        checkbox(`gm-${key}-on`, label, item.on, (on) => set({ [key]: { ...item, on } })),
-        h('span', { class: 'gm-sizes' }, numberBox(`gm-${key}-points`, item.points, 2, (points) => set({ [key]: { ...item, points } }))),
-        count(key, n[key]),
-      );
-    };
-    const grid = (key: 'ventral' | 'dorsal' | 'platform') => {
-      const item = c[key];
-      return h(
-        'div',
-        { class: 'gm-item' },
-        checkbox(`gm-${key}-on`, t(`gm.${key}`), item.on, (on) => set({ [key]: { ...item, on } })),
-        h(
-          'span',
-          { class: 'gm-sizes' },
-          numberBox(`gm-${key}-rows`, item.rows, 1, (rows) => set({ [key]: { ...item, rows } })),
-          '×',
-          numberBox(`gm-${key}-cols`, item.cols, 1, (cols) => set({ [key]: { ...item, cols } })),
-        ),
-        count(key, n[key]),
-      );
-    };
-    items.append(
-      h('span', { class: 'ctl-label sub-label' }, t('gm.fixed')),
-      h('div', { class: 'checks-row checks-wrap' }, fixed('pop', t('landmark.pop')), fixed('platform_left', t('landmark.platformLeft')), fixed('platform_right', t('landmark.platformRight'))),
-      h('span', { class: 'ctl-label sub-label' }, t('gm.curves')),
-      curve('edge', t('gm.edge')),
-      curve('platformOutline', t('gm.platformOutline')),
-      ...(byTemplate
-        ? []
-        : [
-            h('span', { class: 'ctl-label sub-label' }, `${t('gm.surfaces')} (${t('gm.rows')} × ${t('gm.cols')})`),
-            grid('ventral'),
-            grid('dorsal'),
-            grid('platform'),
-          ]),
-    );
-    if (byTemplate) buildPatches(c, [...new Set(['ventral', 'dorsal', 'platform', ...found.regions])]);
-  };
-  const refresh = (kind: RefreshKind) => {
-    if (!['all', 'landmarks', 'curves', 'regions', 'mesh', 'specimen', 'flake'].includes(kind)) return;
-    const st = api.store.state;
-    const c = st.gm;
-    const flake = st.specimen.type === 'flake';
-    const byTemplate = usesTemplate(c, st.specimen.type);
-    // (built anew only when the configuration or what it can choose from changes: a box being typed in stays)
-    const key = JSON.stringify([st.specimen.type, gmConfigSummary(c), flake && !byTemplate ? null : api.gmCandidates()]);
-    if (key !== builtFor) {
-      builtFor = key;
-      build(c);
-    }
-    const r = api.gmResult();
-    // the user's own landmarks and sets go along
-    const own = st.landmarks.filter((l) => !l.code).length + api.landmarkTable().rows.filter((x) => x.kind === 'curve').length;
-    const n = r && (r.complete || r.method === 'template') ? r.rows.length : flake ? gmTotal(c, st.landmarks.every((l) => l.code !== 'platform_end'), own) : gmListTotal(c);
-    setCount(total, n);
-    clear(counts);
-    counts.append(numRow(t('gm.total'), fmtCount(n), '', 'gm-total'));
-    tip(counts, t('gm.totalWhy'));
-    // what lacks: by name, where it goes with a thing of the specimen's
-    const named = r?.details ?? [];
-    const lacks = r ? r.missing : gmMissingInputs(st);
-    const notes = [...named.map((d) => ({ code: d.code as string, text: t(`gm.missing.${d.code}`, { name: d.name }) })), ...lacks.filter((m) => !named.some((d) => d.code === m)).map((m) => ({ code: m as string, text: t(`gm.missing.${m}`, { name: '' }) }))];
-    incomplete.hidden = lacks.length === 0;
-    clear(missing);
-    missing.hidden = lacks.length === 0;
-    for (const m of notes) missing.append(h('li', { 'data-code': m.code }, m.text));
-    const flagged = r?.flagged?.length ?? 0;
-    toCheck.hidden = !flagged;
-    toCheck.textContent = flagged ? t('gm.flagged', { n: flagged }) : '';
-    // the template: where it stands, and laying it
-    clear(templateBox);
-    templateBox.hidden = !byTemplate;
-    (show as HTMLElement).hidden = !byTemplate;
-    (show.querySelector('input') as HTMLInputElement).checked = api.display.gmSurface;
-    if (byTemplate) {
-      const info = api.gmTemplateInfo();
-      if (info) templateBox.append(h('div', { class: 'mono gm-template-name', id: 'gm-template-name' }, t('gm.template.of', { file: info.file, seed: info.seed })));
-      if (info?.changed) templateBox.append(h('span', { class: 'pill pill-warn', id: 'gm-template-changed' }, t('gm.template.changed')));
-      const busy = api.gmLayingNow() || !api.hasMesh() || !c.patches.length;
-      templateBox.append(
-        h(
-          'div',
-          { class: 'btn-row' },
-          info?.isThis
-            ? h('button', { type: 'button', class: 'btn btn-sm', id: 'gm-template-relay', disabled: busy, onclick: () => void api.layGmTemplate() }, t('gm.template.relay'))
-            : h('button', { type: 'button', class: 'btn btn-sm', id: 'gm-template-set', disabled: busy, onclick: () => void api.layGmTemplate() }, t('gm.template.set')),
-        ),
-      );
-    }
-  };
+  const { el, body } = section('gm', t('sec.gm'), total, false);
+  const refresh = gmCard(api, body, { count: (n) => setCount(total, n), curveName: (v) => fieldText(CURVE_FIELDS[0], v), regionName: (v) => fieldText(REGION_FIELDS[0], v) });
   refresh('all');
-  // a core or a generic specimen has it too: its lists start empty
   return { el, refresh, visible: () => true };
 }
 
@@ -3184,19 +2937,22 @@ function gmSection(api: AppApi): Section {
 
 const FRAME_AXES = ['x', 'y', 'z'] as const;
 
-/** A source as the list says it: "P1", "C3", "Technological X", "Specimen Y" (a plane or curve that is gone: "?"). */
+/** A source as the list says it: "P1", "C3", "C1 + C2", "Technological X", "Specimen Y" (a plane or curve that is gone: "?"). */
 function symmetrySourceText(api: AppApi, s: SymmetryRef): string {
   const src = s.source;
   if (src.kind === 'plane') return api.store.plane(src.planeId)?.label ?? '?';
-  if (src.kind === 'curve') return api.store.curve(src.curveId)?.label ?? '?';
+  if (src.kind === 'curve') {
+    const ring = symmetryRing(s, api.store.state);
+    return ring ? ringText(ring) : (api.store.curve(src.curveId)?.label ?? '?');
+  }
   return t(`symmetry.frame.${src.frame}`, { axis: src.axis.toUpperCase() });
 }
 
-/** The sources a reference can have, grouped: valid fitted planes, closed curves, the frames' mid-planes (those without their frame disabled). */
+/** The sources a reference can have, grouped: valid fitted planes, edges drawn as curves (a closed one, or open ones together), the frames' mid-planes (those without their frame disabled). */
 function symmetrySources(api: AppApi): Array<{ group: string; items: Array<{ value: string; label: string; source: SymmetrySource; disabled: boolean }> }> {
   const st = api.store.state;
   const planes = api.planeResults().filter((p) => p.valid).map((p) => ({ value: `plane:${p.id}`, label: p.label, source: { kind: 'plane', planeId: p.id } as SymmetrySource, disabled: false }));
-  const curves = st.curves.filter((c) => c.closed).map((c) => ({ value: `curve:${c.id}`, label: c.label, source: { kind: 'curve', curveId: c.id } as SymmetrySource, disabled: false }));
+  const curves = edgeRings(st).map((ring) => ({ value: `curve:${ring.id}`, label: ringText(ring), source: { kind: 'curve', curveId: ring.id } as SymmetrySource, disabled: false }));
   const frame = (f: 'technological' | 'specimen', axis: (typeof FRAME_AXES)[number], ok: boolean) => ({ value: `frame:${f}:${axis}`, label: t(`symmetry.frame.${f}`, { axis: axis.toUpperCase() }), source: { kind: 'frame', frame: f, axis } as SymmetrySource, disabled: !ok });
   const frames = [
     ...(st.specimen.type === 'flake' ? [frame('technological', 'x', !!st.flake.axis?.matrix)] : []),
@@ -3209,16 +2965,20 @@ function symmetrySources(api: AppApi): Array<{ group: string; items: Array<{ val
   ].filter((g) => g.items.length);
 }
 
-const sourceValue = (s: SymmetrySource): string => (s.kind === 'plane' ? `plane:${s.planeId}` : s.kind === 'curve' ? `curve:${s.curveId}` : `frame:${s.frame}:${s.axis}`);
+/** The value of a reference's source in that list. */
+function sourceValue(api: AppApi, ref: SymmetryRef): string {
+  const s = ref.source;
+  return s.kind === 'plane' ? `plane:${s.planeId}` : s.kind === 'curve' ? `curve:${symmetryRing(ref, api.store.state)?.id ?? s.curveId}` : `frame:${s.frame}:${s.axis}`;
+}
 
-/** Side A of a new reference: for a curve, the side with more scars; else toward the viewer (it does not count for a plane). */
+/** Side A of a new reference: for an edge, the side with more scars; else toward the viewer (it does not count for a plane). */
 const upHintOf = (api: AppApi, s: SymmetrySource): Vec3 => (s.kind === 'curve' ? api.symmetryUpHint(s.curveId) : api.towardViewer());
 
 /** The "RMS, 95%" row of a symmetry reference's details: open or not (for the session). */
 let symmetryMoreOpen = false;
 
 /**
- * The symmetry references: a plane each (a fitted plane, a closed curve's, a frame's mid-plane) and its sides A and B. First
+ * The symmetry references: a plane each (a fitted plane, an edge's, a frame's mid-plane) and its sides A and B. First
  * the three symmetries (volume, area, shape: 0–1), then the sides' volumes and areas and the mirror deviation. While a reference
  * is computed its values before stay, faded, and the progress shows over them.
  */
@@ -3345,8 +3105,8 @@ function symmetrySection(api: AppApi): Section {
       const mean = measureList(devRow(t('symmetry.deviation'), (v) => v.deviationMean, 'symmetry-dev-mean'));
       const more = h(
         'details',
-        { class: 'symmetry-more', id: 'symmetry-more', open: symmetryMoreOpen || undefined },
-        h('summary', { class: 'symmetry-more-head', id: 'symmetry-more-head' }, t('symmetry.more')),
+        { class: 'fold', id: 'symmetry-more', open: symmetryMoreOpen || undefined },
+        h('summary', { id: 'symmetry-more-head' }, t('symmetry.more')),
         measureList(devRow(t('symmetry.rms'), (v) => v.deviationRms, 'symmetry-dev-rms'), devRow(t('symmetry.p95'), (v) => v.deviationP95, 'symmetry-dev-p95')),
       ) as HTMLDetailsElement;
       more.addEventListener('toggle', () => (symmetryMoreOpen = more.open));
@@ -3390,7 +3150,7 @@ function symmetrySection(api: AppApi): Section {
     softSet(note!, s.note);
     const select = inspector.querySelector('#symmetry-source') as HTMLSelectElement;
     const groups = symmetrySources(api);
-    const current = sourceValue(s.source);
+    const current = sourceValue(api, s);
     clear(select);
     for (const g of groups) select.append(h('optgroup', { label: g.group }, ...g.items.map((it) => h('option', { value: it.value, disabled: it.disabled }, it.label))));
     // a source that is gone stays listed, so that it can be seen and changed
@@ -3641,6 +3401,7 @@ function workspaceSection(api: AppApi): Section {
   ) as HTMLSelectElement;
   const frameRow = h('div', { class: 'ctl' }, h('label', { class: 'ctl-label', for: 'workspace-default-frame' }, t('workspace.defaultFrame')), defaultFrame);
   body.append(newType.el, frameRow, name, h('div', { class: 'workspace-filters' }, filter, typeFilter), list, h('div', { class: 'workspace-nav' }, prev, next, nextNew, download), progress);
+  letGoAfterClick(body);
 
   let shown: number[] = [];
   let lastIndex = -2;
@@ -3661,8 +3422,9 @@ function workspaceSection(api: AppApi): Section {
           h('span', { class: 'ws-path mono' }, ws.meshes[i]),
           ws.types[i] ? h('span', { class: 'ws-type', 'data-type': ws.types[i] }, t(`specimen.type.${ws.types[i]}`)) : null,
           ws.completion[i] ? h('span', { class: 'ws-done mono', 'data-done': String(ws.completion[i]!.done === ws.completion[i]!.total) }, `${ws.completion[i]!.done}/${ws.completion[i]!.total}`) : null,
-          ws.gm[i] ? h('span', { class: 'ws-gm mono', 'data-done': String(ws.gm[i]!.done), title: ws.gm[i]!.flagged ? t('gm.flagged', { n: ws.gm[i]!.flagged }) : undefined }, `GM ${ws.gm[i]!.done ? '✓' : '○'}`) : null,
+          ws.gm[i] ? h('span', { class: 'ws-gm mono', 'data-done': String(ws.gm[i]!.done), title: gmToCheck(ws.gm[i]!) || undefined }, `GM ${ws.gm[i]!.done ? '✓' : '○'}`) : null,
           ws.template === ws.meshes[i] ? h('span', { class: 'ws-template' }, t('workspace.template')) : null,
+          ws.framesToCheck[i] ? h('span', { class: 'ws-frame check-dot', role: 'img', title: t('frame.toCheckWhy'), 'aria-label': t('frame.toCheckWhy') }) : null,
           ws.toAlign[i] ? h('span', { class: 'ws-align' }, t('workspace.toAlign')) : null,
         ),
       );
@@ -3768,13 +3530,12 @@ const AGREE_GROUPS: Array<[string, string[]]> = [
   ['curve', ['curve']],
   ['region', ['region', 'region_type']],
   ['landmark', ['landmark']],
-  ['semilandmark', ['semilandmark']],
   ['relation', ['relation']],
   ['measurement', ['measurement']],
 ];
 
 /** Item types whose rows compare pairs of drawn items: a click shows the most different pair. */
-const AGREE_PAIRS = new Set(['arrow', 'curve', 'landmark', 'semilandmark']);
+const AGREE_PAIRS = new Set(['arrow', 'curve', 'landmark']);
 
 /** A κ this close to 0 has its hover say the agreement rate too (very uneven categories keep κ near 0 however alike the ratings). */
 const KAPPA_NEAR_ZERO = 0.05;
@@ -3998,7 +3759,6 @@ function selectionTarget(api: AppApi): [string, string] | null {
   if (st.relation(id)) return ['relations', '#relation-inspector'];
   if (st.sequence(id)) return ['relations', '#sequence-inspector'];
   if (st.landmark(id)) return ['landmarks', '#landmark-inspector'];
-  if (st.semilandmarkSet(id)) return ['landmarks', '#semilandmark-inspector'];
   if (st.measurement(id)) return ['measure-manual', '#measure-list [aria-selected="true"]'];
   if (st.plane(id)) return ['planes', '#plane-inspector'];
   if (st.section(id)) return ['sections', '#section-inspector'];

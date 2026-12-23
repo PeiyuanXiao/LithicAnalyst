@@ -1,16 +1,19 @@
+import { ringLabel, ringOf, type EdgeRing } from '../core/edgeRings';
 import { frameAxes } from '../core/frame';
 import type { ProjectState, SymmetryRef, Vec3 } from '../core/types';
 import { dot, normalize, scale } from '../core/vec';
+import { EDGE_RING_PARAMETERS, ringPlane, ringStretches, type EdgeOnMesh, type RingFailure } from './edgeRing';
 import { buildEdgesSteps, fitPlane, type EdgeTable } from './meshGeometry';
 import type { PlaneResult } from './planes';
+import { polylineEdgesSteps } from './regions';
 import { weightedQuantile } from './robust';
 import { LOOP_FRAGMENT_SHARE, splitByLoopSteps, splitByPlaneSteps, type SplitParts, type SplitResult } from './split';
 import { YIELD_EVERY, type Steps } from './steps';
 import { triangleBvhSteps, type TriangleBvh } from './triangleBvh';
 
 /**
- * Symmetry about a plane the user chooses (a fitted plane, a closed curve, a frame's mid-plane): how alike the two sides are in
- * volume and in area, and how much of the specimen its mirror image covers (shape); and, as a supplement, how far the mirror
+ * Symmetry about a plane the user chooses (a fitted plane, an edge drawn as curves, a frame's mid-plane): how alike the two sides are
+ * in volume and in area, and how much of the specimen its mirror image covers (shape); and, as a supplement, how far the mirror
  * image of the surface lies from it.
  */
 
@@ -24,8 +27,10 @@ export const SYMMETRY_PARAMETERS = {
   DEVIATION_QUANTILE: 0.95,
   /** A side with less than this share of the surface is empty: the plane does not cut the mesh. */
   EMPTY_SIDE_SHARE: 1e-9,
-  /** A piece of the surface a closed curve goes round besides its two sides belongs to one of them when it is no larger a share of the surface; else the curve crosses itself. */
+  /** A piece of the surface an edge goes round besides its two sides belongs to one of them when it is no larger a share of the surface; else the edge crosses itself. */
   LOOP_FRAGMENT_SHARE,
+  /** How open curves make a ring. */
+  ...EDGE_RING_PARAMETERS,
   /** Inside or not: the crossings of a ray along each (none along an axis), odd = inside, the majority of the three. Unit vectors. */
   SYM_RAY_DIRECTIONS: [
     [0.826439, 0.441721, 0.349116],
@@ -34,8 +39,8 @@ export const SYMMETRY_PARAMETERS = {
   ],
 } as const;
 
-/** Why a value is empty: no plane from the source; the mesh is open (volume and shape); the plane leaves one side empty; the curve crosses itself, so that it has more sides than two. */
-export type SymmetryReason = 'no_source' | 'not_closed' | 'no_cut' | 'curve_crosses';
+/** Why a value is empty: no plane from the source; the mesh is open (volume and shape); the plane leaves one side empty; the curve crosses itself, so that it has more sides than two; open curves make no ring. */
+export type SymmetryReason = 'no_source' | 'not_closed' | 'no_cut' | 'curve_crosses' | RingFailure;
 
 export interface SymmetryPlane {
   point: Vec3;
@@ -304,7 +309,7 @@ export const mirrorPoint = (p: Vec3, plane: SymmetryPlane): Vec3 => {
 export interface SymmetryInput {
   /** The source's plane; its normal points to side A (before any swap). */
   plane: SymmetryPlane;
-  /** A closed curve's chain of mesh vertices: the sides are the pieces it parts. */
+  /** An edge's chain of mesh vertices: the sides are the pieces it parts. */
   chain: number[] | null;
   closed: boolean;
 }
@@ -325,7 +330,7 @@ export interface DeviationStats {
   p95: number;
 }
 
-/** ① The sides: along the curve, or by the plane. */
+/** ① The sides: along the edge, or by the plane. */
 export function* symmetrySidesSteps(m: SymmetryMesh, input: SymmetryInput, progress?: Progress): Steps<SymmetrySides> {
   const plane: SymmetryPlane = { point: [...input.plane.point] as Vec3, normal: normalize(input.plane.normal) };
   const nv = m.positions.length / 3, nt = m.index.length / 3;
@@ -433,8 +438,8 @@ export const alike = (a: number, b: number): number | null => {
   return hi > 0 ? Math.max(0, Math.min(a, b)) / hi : null;
 };
 
-/** A reference without a plane: every value empty. */
-export const noSourceValues = (ref: Pick<SymmetryRef, 'id'>): SymmetryValues => ({
+/** A reference without a plane: every value empty, for the one reason. */
+export const noSourceValues = (ref: Pick<SymmetryRef, 'id'>, why: SymmetryReason = 'no_source'): SymmetryValues => ({
   id: ref.id,
   plane: null,
   volumeSymmetry: null,
@@ -447,7 +452,7 @@ export const noSourceValues = (ref: Pick<SymmetryRef, 'id'>): SymmetryValues => 
   deviationMean: null,
   deviationRms: null,
   deviationP95: null,
-  reasons: { volume: 'no_source', area: 'no_source', shape: 'no_source', deviation: 'no_source' },
+  reasons: { volume: why, area: why, shape: why, deviation: why },
 });
 
 /**
@@ -477,41 +482,87 @@ export function symmetryValues(ref: Pick<SymmetryRef, 'id' | 'swap'>, c: Symmetr
   };
 }
 
-/** The source's plane (original coordinates), and the curve whose chain parts the sides; null when the source gives none. */
+/** What of an edge is found on the model: the ring open curves make, or why they make none; undefined: not found out yet. */
+export type EdgeFinder = (ring: EdgeRing) => EdgeOnMesh | RingFailure | null | undefined;
+
+/** An edge the sides part along: a closed curve (`on` null), or open ones and the ring they make on the model. */
+export interface PartingEdge {
+  ring: EdgeRing;
+  on: EdgeOnMesh | null;
+}
+
+/** The edge a reference goes by when its source is a curve: the one that curve is a piece of (null: of none, or another source). */
+export function symmetryRing(ref: Pick<SymmetryRef, 'source'>, state: Pick<ProjectState, 'curves' | 'specimen'>): EdgeRing | null {
+  return ref.source.kind === 'curve' ? ringOf(state, ref.source.curveId) : null;
+}
+
+/** The edges of open curves that references go by: the rings they make have to be found on the model. */
+export const partingRings = (state: Pick<ProjectState, 'symmetry' | 'curves' | 'specimen'>): EdgeRing[] => state.symmetry.flatMap((ref) => symmetryRing(ref, state) ?? []).filter((r) => !r.closed);
+
+/**
+ * The source's plane (original coordinates), and the edge that parts the sides (null: the plane itself does); why it gives none; or null
+ * while what it goes by is not known yet: the surface centroid (a specimen frame's mid-plane), the ring that open curves make.
+ */
 export function symmetrySource(
   ref: Pick<SymmetryRef, 'source' | 'upHint'>,
   state: Pick<ProjectState, 'curves' | 'specimen' | 'flake'>,
   planes: readonly PlaneResult[],
-  /** The surface centroid (original coordinates), for the specimen frame's mid-planes. */
+  /** The surface centroid (original coordinates). */
   centroid: Vec3 | null,
-): { plane: SymmetryPlane; curveId: string | null } | null {
+  onMesh: EdgeFinder,
+): { plane: SymmetryPlane; edge: PartingEdge | null } | SymmetryReason | null {
   const src = ref.source;
   if (src.kind === 'plane') {
     const r = planes.find((p) => p.id === src.planeId);
-    return r?.valid && r.center && r.normal ? { plane: { point: [...r.center] as Vec3, normal: normalize(r.normal) }, curveId: null } : null;
+    return r?.valid && r.center && r.normal ? { plane: { point: [...r.center] as Vec3, normal: normalize(r.normal) }, edge: null } : 'no_source';
   }
   if (src.kind === 'curve') {
-    const c = state.curves.find((x) => x.id === src.curveId);
-    const fit = c?.closed ? fitPlane(c.points) : null;
-    if (!c || !fit) return null;
-    let normal = normalize(fit.normal);
-    if (dot(normal, ref.upHint) < 0) normal = scale(normal, -1);
-    return { plane: { point: [...fit.centroid] as Vec3, normal }, curveId: c.id };
+    const ring = symmetryRing(ref, state);
+    if (!ring) return 'no_source';
+    const on = ring.closed ? null : onMesh(ring);
+    if (on === undefined) return null;
+    if (typeof on === 'string') return on;
+    const fit = on ? ringPlane(on.places) : fitPlane(ring.curves[0].points);
+    if (!fit) return 'no_source';
+    const normal = normalize(fit.normal);
+    return { plane: { point: [...('point' in fit ? fit.point : fit.centroid)] as Vec3, normal: dot(normal, ref.upHint) < 0 ? scale(normal, -1) : normal }, edge: { ring, on } };
   }
   const matrix = src.frame === 'technological' ? (state.specimen.type === 'flake' ? (state.flake.axis?.matrix ?? null) : null) : (state.specimen.frame?.matrix ?? null);
-  if (!matrix) return null;
+  if (!matrix) return 'no_source';
   const axes = frameAxes(matrix);
   const point = src.frame === 'technological' ? axes.origin : centroid;
-  return point ? { plane: { point: [...point] as Vec3, normal: normalize(axes[src.axis]) }, curveId: null } : null;
+  return point && { plane: { point: [...point] as Vec3, normal: normalize(axes[src.axis]) }, edge: null };
 }
 
-/** Whether the source's plane goes through the surface centroid (a specimen frame's mid-plane): it waits for the model's moments. */
-export const needsCentroid = (ref: Pick<SymmetryRef, 'source'>): boolean => ref.source.kind === 'frame' && ref.source.frame === 'specimen';
+/** The line the two sides part along: a chain of mesh vertices, two for each edge of the mesh it runs on; and of each of these edges whether it lies where no curve was drawn (null: all of it was). */
+export interface PartingLine {
+  chain: number[];
+  filled: Uint8Array | null;
+}
 
-/** The source as a short code for symmetry.csv: the plane's or curve's label, or `technological_x`, `specimen_y`, …; and its kind. */
-export function symmetrySourceCode(ref: Pick<SymmetryRef, 'source'>, state: Pick<ProjectState, 'planes' | 'curves'>): { kind: string; id: string } {
+/** The line along an edge: along its curves as they were drawn and, between open ones, over the ring's places there, each at its nearest vertex. */
+export function* partingLineSteps({ ring, on }: PartingEdge, nearestVertex: (p: Vec3) => number, edges: EdgeTable, path: (from: number, to: number) => ArrayLike<number> | null): Steps<PartingLine> {
+  if (!on) return { chain: yield* polylineEdgesSteps(ring.curves[0].points, true, nearestVertex, edges, path), filled: null };
+  const all = ringStretches(ring, on);
+  const chain: number[] = [], filled: number[] = [];
+  for (let i = 0; i < all.length; i++) {
+    const { points, gap } = all[i], next = all[(i + 1) % all.length].points[0];
+    const runs = [points, [points[points.length - 1], ...gap, next]];
+    for (let k = 0; k < 2; k++) {
+      const run = yield* polylineEdgesSteps(runs[k], false, nearestVertex, edges, path);
+      for (let j = 0; j < run.length; j += 2) {
+        chain.push(run[j], run[j + 1]);
+        filled.push(k);
+      }
+    }
+  }
+  return { chain, filled: Uint8Array.from(filled) };
+}
+
+/** The source as a short code for symmetry.csv: the plane's label, the edge's (`C1`, `C1+C2`), or `technological_x`, `specimen_y`, …; and its kind. */
+export function symmetrySourceCode(ref: Pick<SymmetryRef, 'source'>, state: Pick<ProjectState, 'planes' | 'curves' | 'specimen'>): { kind: string; id: string } {
   const s = ref.source;
   if (s.kind === 'plane') return { kind: 'plane', id: state.planes.find((p) => p.id === s.planeId)?.label ?? '' };
-  if (s.kind === 'curve') return { kind: 'curve', id: state.curves.find((c) => c.id === s.curveId)?.label ?? '' };
+  if (s.kind === 'curve') return { kind: 'curve', id: ringLabel(symmetryRing(ref, state) ?? { curves: state.curves.filter((c) => c.id === s.curveId) }) };
   return { kind: 'frame', id: `${s.frame}_${s.axis}` };
 }

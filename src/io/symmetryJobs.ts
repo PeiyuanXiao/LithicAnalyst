@@ -29,7 +29,7 @@ export type SymmetryStage = 'prepare' | SymmetryPhase;
 export interface SymmetryJob {
   key: string;
   plane: SymmetryPlane;
-  /** A closed curve's chain of mesh vertices (only with the sides). */
+  /** An edge's chain of mesh vertices (only with the sides). */
   chain: number[] | null;
   closed: boolean;
   phases: SymmetryPhase[];

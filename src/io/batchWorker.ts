@@ -14,6 +14,7 @@ scope.onmessage = async (e) => {
   try {
     let value: unknown = null;
     if (m.type === 'hash') value = await jobs.hash(m.id, m.file);
+    else if (m.type === 'along') value = await jobs.along(m.id, m.asked);
     else if (m.type === 'measure') value = await jobs.measure(m.id, m.frames);
     else if (m.type === 'drop') jobs.drop(m.id);
     else if (m.type === 'gm') value = await jobs.gm(m.file, m.state, m.templateAvailable);

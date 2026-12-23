@@ -5,7 +5,7 @@ import { frameMatrix } from '../src/core/frame';
 import { bicone, flakeT1, mapped, rigid, T1 } from '../tests/meshes';
 import type { Vec3 } from './fixtures/meshes';
 import { inFolder } from './projectFiles';
-import { curveClick, exportAvailable, expect, folderPaths, folderText, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, state, test, toScreen } from './helpers';
+import { curveClick, exportHere, expect, folderPaths, folderText, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, state, test, toScreen, unfold } from './helpers';
 
 const SHOTS = 'test-results/24';
 const gm = (page: Page) => page.evaluate(() => window.lithicanalyst.gm());
@@ -13,15 +13,9 @@ const template = (page: Page) => page.evaluate(() => window.lithicanalyst.gmTemp
 const drawn = (page: Page) => page.evaluate(() => window.lithicanalyst.gmDrawn());
 const meshName = (page: Page) => page.evaluate(() => window.lithicanalyst.state().mesh?.fileName ?? null);
 const missingCodes = (page: Page) => page.locator('#gm-missing li').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.code));
-/** Whether the export dialog lists a file at all. */
-async function offered(page: Page, key: string): Promise<boolean> {
-  await page.locator('#btn-export').click();
-  await expect(page.locator('.export-list')).toBeVisible();
-  const n = await page.locator(`.export-list input[data-key="${key}"]`).count();
-  await page.keyboard.press('Escape');
-  await expect(page.locator('.modal')).toHaveCount(0);
-  return n > 0;
-}
+/** The files of the open specimen's points, as the one item of the export dialog writes them. */
+const written = async (page: Page, id: string) => Object.keys(await exportHere(page, 'gm')).filter((n) => n.startsWith('gm/')).map((n) => n.replace(`gm/${id}_gm_`, '').replace('.csv', ''));
+const BY_GRID = ['curves', 'land_pairs', 'landmarks', 'surfaces'], BY_TEMPLATE = ['curves', 'landmarks', 'models', 'outlines', 'smvector', 'surfaces', 'surp'];
 const shape = (points: Vec3[], closed: boolean) => ({ anchors: points, points, anchorIndex: points.map((_, i) => i), closed });
 
 const SEGMENTS = 48;
@@ -70,6 +64,7 @@ function flake(name: string, f: (p: Vec3) => Vec3): Record<string, Buffer> {
 /** The lists filled in through the panel: two landmarks, the closed curve, two patches. */
 async function fillLists(page: Page): Promise<void> {
   await openSection(page, 'gm');
+  await unfold(page, 'gm-more');
   await page.locator('#gm-add-landmark').click();
   await expect(page.locator('#gm-landmark-0-name')).toHaveValue('east');
   await page.locator('#gm-add-landmark').click();
@@ -100,6 +95,7 @@ test('a folder of generic specimens: the lists, a template, its points on the ot
   // nothing asked for yet: no points, no pill
   await openSection(page, 'gm');
   await expect(page.locator('#status-gm')).toHaveCount(0);
+  await unfold(page, 'gm-more');
   await expect(page.locator('#gm-template-set')).toBeDisabled();
   expect(await gm(page)).toBeNull();
 
@@ -176,14 +172,17 @@ test('a folder of generic specimens: the lists, a template, its points on the ot
   // a summary from here: the third, never opened, in the worker
   await page.locator('#btn-export').click();
   await page.locator('#export-scope-folder').click();
+  await expect(page.locator('#export-rows-folder-gm')).toHaveText(`${ROWS} points · 3 specimens`);
+  await expect(page.locator('#export-folder-gm-other')).not.toBeChecked();
+  await page.locator('#export-folder-gm-other').check();
   await page.locator('.modal [data-choice="export"]').click();
   const find = async (name: string) => (await folderPaths(page)).find((p) => new RegExp(`^LithicAnalyst/exports/[^/]+/${name.replace('.', '\\.')}$`).test(p)) ?? null;
   await expect.poll(() => find('manifest.json'), { timeout: 60_000 }).not.toBeNull();
   const text = async (name: string) => (await folderText(page, (await find(name))!))!;
-  const lines = (await text('gm_landmarks.csv')).replace(/^\uFEFF/, '').trim().split(/\r?\n/);
+  const lines = (await text('gm/gm_landmarks.csv')).replace(/^\uFEFF/, '').trim().split(/\r?\n/);
   // (the summary's annotator after the specimen, 34d)
-  expect(lines[0]).toBe('specimen_id,annotator,index,name,kind,set_id,x,y,z,set_index,flagged');
-  const rows = parseCsv(await text('gm_landmarks.csv'));
+  expect(lines[0]).toBe('specimen_id,annotator,index,name,kind,set_id,x,y,z,set_index,flagged,row,col');
+  const rows = parseCsv(await text('gm/gm_landmarks.csv'));
   expect(rows.length).toBe(3 * ROWS);
   const of = (id: string) => rows.filter((r) => r.specimen_id === id);
   for (const id of ['a', 'b', 'c']) {
@@ -198,16 +197,18 @@ test('a folder of generic specimens: the lists, a template, its points on the ot
   const marked = of('c').filter((r) => r.flagged === '1');
   expect(marked.length).toBeGreaterThan(10);
   expect(marked.every((r) => r.name === 'up')).toBe(true);
-  expect(parseCsv(await text('gm_curves.csv')).every((r) => of('a')[Number(r.slide) - 1].kind === 'curve')).toBe(true);
-  expect(parseCsv(await text('gm_smvector.csv')).map((r) => r.index)).toEqual(parseCsv(await text('gm_curves.csv')).map((r) => r.slide));
-  expect((await text('gm_outlines.csv')).split(/\r?\n/)[0]).toBe('outline,index');
-  const surp = parseCsv(await text('gm_surp.csv'));
+  expect(parseCsv(await text('gm/gm_curves.csv')).every((r) => of('a')[Number(r.slide) - 1].kind === 'curve')).toBe(true);
+  expect(parseCsv(await text('gm/gm_smvector.csv')).map((r) => r.index)).toEqual(parseCsv(await text('gm/gm_curves.csv')).map((r) => r.slide));
+  expect((await text('gm/gm_outlines.csv')).split(/\r?\n/)[0]).toBe('outline,index');
+  const surp = parseCsv(await text('gm/gm_surp.csv'));
   expect(surp.length).toBe(70);
   expect(surp.every((r) => of('a')[Number(r.index) - 1].kind === 'surface')).toBe(true);
-  expect(parseCsv(await text('gm_models.csv'))).toEqual([{ specimen_id: 'a', annotator: '', model: 'a.ply' }, { specimen_id: 'b', annotator: '', model: 'b.ply' }, { specimen_id: 'c', annotator: '', model: 'c.ply' }]);
-  expect((await text('gm_landmarks.tps')).match(/LM3=/g)!.length).toBe(3);
+  expect(parseCsv(await text('gm/gm_models.csv'))).toEqual([{ specimen_id: 'a', annotator: '', model: 'a.ply' }, { specimen_id: 'b', annotator: '', model: 'b.ply' }, { specimen_id: 'c', annotator: '', model: 'c.ply' }]);
+  expect((await text('gm/gm_landmarks.tps')).match(/LM3=/g)!.length).toBe(3);
+  for (const id of ['a', 'b', 'c']) expect(await find(`gm/${id}_gm_landmarks.fcsv`)).not.toBeNull();
   const manifest = JSON.parse(await text('manifest.json'));
-  expect(manifest.gm).toEqual({ surfaceMethod: 'template', configVersion: 2, template: 'a.ply', seed: 2 });
+  expect(manifest.gm).toEqual({ method: 'template', configVersion: 3, grids: null, template: 'a.ply', seed: 2, framesToCheck: null });
+  expect(manifest.files).toContain('gm/gm_landmarks.csv');
   expect(manifest.gmSkipped ?? []).toEqual([]);
   expect(manifest.gmIncomplete ?? []).toEqual([]);
   // the points themselves are in the configuration, not in every manifest
@@ -252,9 +253,9 @@ test('a flake by a template: the same rows as ever by the grid, and back; the fi
   await expect.poll(async () => (await gm(page))?.complete ?? false).toBe(true);
   const grid = (await gm(page))!;
   expect(grid.method).toBe('grid');
+  await unfold(page, 'gm-more');
   await expect(page.locator('#gm-method-grid')).toHaveAttribute('aria-checked', 'true');
-  expect(await exportAvailable(page, 'gm-csv')).toBe(true);
-  expect(await offered(page, 'gm-smvector')).toBe(false);
+  expect(await written(page, 'a')).toEqual(BY_GRID);
 
   await page.locator('#gm-method-template').click();
   await expect(page.locator('#gm-patch-0-count')).toHaveValue('150');
@@ -284,15 +285,15 @@ test('a flake by a template: the same rows as ever by the grid, and back; the fi
   await expect.poll(() => drawn(page)).toEqual({ shown: true, points: 332, flagged: 0 });
   await page.screenshot({ path: `${SHOTS}/flake-template.png` });
   const header = async () => (await page.evaluate(() => window.lithicanalyst.exportGmText('csv'))).split(/\r?\n/)[0];
-  expect(await header()).toBe('specimen_id,index,name,kind,set_id,x,y,z,set_index,flagged');
-  expect(await offered(page, 'gm-smvector')).toBe(true);
+  expect(await header()).toBe('specimen_id,index,name,kind,set_id,x,y,z,set_index,flagged,row,col');
+  expect(await written(page, 'b')).toEqual(BY_TEMPLATE);
 
   // back to the grid, it is as it was
   await page.locator('#gm-method-grid').click();
   await expect.poll(async () => (await gm(page))?.method).toBe('grid');
   await expect(page.locator('#gm-ventral-rows')).toBeVisible();
-  expect(await header()).toBe('specimen_id,index,name,kind,set_id,x,y,z');
-  expect(await offered(page, 'gm-smvector')).toBe(false);
+  expect(await header()).toBe('specimen_id,index,name,kind,set_id,x,y,z,row,col');
+  expect(await written(page, 'b')).toEqual(BY_GRID);
   await expect(page.locator('#gm-show-surface')).toBeHidden();
   // what was laid is kept for going back
   expect((await template(page))?.file).toBe('a.ply');
@@ -327,7 +328,7 @@ test('a folder from before the template: an old configuration in its file and ol
   await page.locator('.modal [data-choice="export"]').click();
   const manifestPath = async () => (await folderPaths(page)).find((p) => /^LithicAnalyst\/exports\/[^/]+\/manifest\.json$/.test(p)) ?? null;
   await expect.poll(manifestPath, { timeout: 60_000 }).not.toBeNull();
-  expect(JSON.parse((await folderText(page, (await manifestPath())!))!).gm).toEqual({ surfaceMethod: 'grid', configVersion: 2, template: null, seed: null });
+  expect(JSON.parse((await folderText(page, (await manifestPath())!))!).gm).toEqual({ method: 'grid', configVersion: 3, grids: { ventral: { rows: 15, cols: 10 }, dorsal: { rows: 15, cols: 10 }, platform: { rows: 7, cols: 10 } }, template: null, seed: null, framesToCheck: null });
 });
 
 test('the template gone from the folder: nothing is passed on and it says why; changed: it says so and lays nothing by itself', async ({ page }) => {

@@ -30,13 +30,13 @@ export const GM_TEMPLATE_PARAMETERS = {
 
 /** What a flake's template lists at first: as many points as the grids have by default. */
 export const FLAKE_TEMPLATE_PATCHES = (): GmConfig['patches'] => [
-  { regionType: 'ventral', count: 150 },
-  { regionType: 'dorsal', count: 150 },
-  { regionType: 'platform', count: 32 },
+  { on: true, regionType: 'ventral', count: 150 },
+  { on: true, regionType: 'dorsal', count: 150 },
+  { on: true, regionType: 'platform', count: 32 },
 ];
 
 /** A small seeded random generator (mulberry32): the same seed, the same points, wherever it runs. */
-function seeded(seed: number): () => number {
+export function seeded(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -177,16 +177,31 @@ export const anchorsHashOf = (anchors: readonly Vec3[]): string => hashText(JSON
 
 export const regionsHashOf = (st: GmInputs): string => hashText(JSON.stringify([st.curves.map((c) => [c.points, c.closed, c.attributes.type, c.retouchSide]), st.regions.map((r) => [r.seed, r.type, r.auto, r.curveId]), st.flake.axis?.end]));
 
-/** Whether a specimen of this type is asked for any points: a core's or a generic one's by the lists, a flake's by anything but the untouched default. */
-export function gmInUse(c: GmConfig, type: SpecimenType): boolean {
-  if (type !== 'flake') return c.landmarks.length + c.curves.length + c.patches.length > 0;
-  if (c.surfaceMethod === 'template') return true;
-  const d = defaultGmConfig();
-  return JSON.stringify([c.fixed, c.edge, c.platformOutline, c.ventral, c.dorsal, c.platform]) !== JSON.stringify([d.fixed, d.edge, d.platformOutline, d.ventral, d.dorsal, d.platform]);
+/** A configuration as a stored result holds it. One of an earlier version may lack fields; it never counts as the same (`sameGmConfig`). */
+export type StoredGmConfig = Omit<GmConfig, 'template'> & { template: { sha256: string; seed: number } | null };
+
+/** What a configuration asks of a specimen of this type: all its points follow from besides its annotations and its model. Unticked items of the lists are not in it. */
+function askedOf(c: StoredGmConfig, type: SpecimenType): unknown[] {
+  if (type !== 'flake' && c.coreMethod === 'grid') return ['grid', c.coreGrid.rows, c.coreGrid.cols];
+  const on = <T extends { on: boolean }>(list: readonly T[]): T[] => list.filter((x) => x.on);
+  const lists = [on(c.landmarks).map((l) => l.name), on(c.curves).map((q) => [q.curveType, q.count, ...(q.closed ? ['closed', q.start, q.via, q.leftRegion] : ['open', q.start, q.end])])];
+  const template = [on(c.patches).map((p) => [p.regionType, p.count]), c.template ? [c.template.sha256, c.template.seed] : null];
+  if (type !== 'flake') return ['template', ...lists, ...template];
+  const items = [c.fixed.pop, c.fixed.platform_left, c.fixed.platform_right, ...[c.edge, c.platformOutline].map((x) => [x.on, x.points])];
+  return c.surfaceMethod === 'template' ? ['template', ...items, ...lists, ...template] : ['grid', ...items, ...[c.ventral, c.dorsal, c.platform].map((g) => [g.on, g.rows, g.cols]), ...lists];
 }
 
-/** The surface semilandmarks go by the template: always on a core or a generic specimen, on a flake when it is asked for. */
-export const usesTemplate = (c: GmConfig, type: SpecimenType): boolean => type !== 'flake' || c.surfaceMethod === 'template';
+/** Whether two copies of a configuration ask a specimen of this type for the same points, by the same laying (however their fields happen to be written, and whatever else they hold). */
+export const sameGmConfig = (a: StoredGmConfig, b: StoredGmConfig, type: SpecimenType): boolean => a.version === b.version && JSON.stringify(askedOf(a, type)) === JSON.stringify(askedOf(b, type));
+
+/** Whether a specimen of this type is asked for any points: a flake for anything but the untouched default, another by the grid or by something in the lists. */
+export function gmInUse(c: GmConfig, type: SpecimenType): boolean {
+  if (type === 'flake') return !sameGmConfig(c, defaultGmConfig(), type);
+  return c.coreMethod === 'grid' || [...c.landmarks, ...c.curves, ...c.patches].some((x) => x.on);
+}
+
+/** The points go by the lists and a template: a core's or a generic specimen's unless it goes by the grid, a flake's surfaces when it is asked for. */
+export const usesTemplate = (c: Pick<GmConfig, 'coreMethod' | 'surfaceMethod'>, type: SpecimenType): boolean => (type === 'flake' ? c.surfaceMethod === 'template' : c.coreMethod !== 'grid');
 
 /** The configuration as results and manifests keep it: the points laid live in the configuration itself, here how many, from where and by which seed. */
 export function gmConfigSummary(c: GmConfig): Omit<GmConfig, 'template'> & { template: { file: string; sha256: string; seed: number; anchorsHash: string; regionsHash: string; points: number } | null } {
@@ -194,29 +209,61 @@ export function gmConfigSummary(c: GmConfig): Omit<GmConfig, 'template'> & { tem
   return { ...c, template: t ? { file: t.file, sha256: t.sha256, seed: t.seed, anchorsHash: t.anchorsHash, regionsHash: t.regionsHash, points: t.patches.reduce((s, p) => s + p.points.length, 0) } : null };
 }
 
-/** A configuration as a stored result holds it: one saved before the lists has the grid's fields alone. */
-export type StoredGmConfig = Pick<GmConfig, 'fixed' | 'edge' | 'platformOutline' | 'ventral' | 'dorsal' | 'platform'> & Partial<Pick<GmConfig, 'surfaceMethod' | 'landmarks' | 'curves' | 'patches'>> & { template?: { sha256: string; seed: number } | null };
-
-/** Whether two copies of a configuration ask for the same points, by the same laying (whichever way their fields happen to be written, and whenever). */
-export function sameGmConfig(a: StoredGmConfig, b: StoredGmConfig): boolean {
-  const grid = (g: GmConfig['ventral']) => [g.on, g.rows, g.cols];
-  const mark = (c: StoredGmConfig) => JSON.stringify([c.surfaceMethod ?? 'grid', c.fixed.pop, c.fixed.platform_left, c.fixed.platform_right, c.edge.on, c.edge.points, c.platformOutline.on, c.platformOutline.points, grid(c.ventral), grid(c.dorsal), grid(c.platform), (c.landmarks ?? []).map((l) => l.name), (c.curves ?? []).map((q) => [q.curveType, q.count, !!q.closed, q.start, q.closed ? q.via : q.end]), (c.patches ?? []).map((p) => [p.regionType, p.count]), c.template?.sha256 ?? null, c.template?.seed ?? null]);
-  return mark(a) === mark(b);
+/** How a specimen's points stand, as the status and the folder's list say it. */
+export interface GmStanding {
+  /** Whole, and with nothing to look at. */
+  done: boolean;
+  /** How many points the check put on the list. */
+  flagged: number;
+  /** The types of the closed curves that may run either way. */
+  uncertain: readonly string[];
 }
 
-/** How a specimen's points stand, as the status and the folder's list say it: done when whole and with nothing to check. */
-export const gmStanding = (r: { complete: boolean; flagged?: readonly number[] } | null | undefined): { done: boolean; flagged: number } => ({ done: !!r?.complete && !r.flagged?.length, flagged: r?.flagged?.length ?? 0 });
+export function gmStanding(r: { complete: boolean; flagged?: readonly number[]; uncertain?: readonly string[] } | null | undefined): GmStanding {
+  const flagged = r?.flagged?.length ?? 0, uncertain = r?.uncertain ?? [];
+  return { done: !!r?.complete && !flagged && !uncertain.length, flagged, uncertain };
+}
 
-/** What an export's manifest says of how the surface semilandmarks were made (`byTemplate`: of its specimens; a core's or a generic one's always are). */
-export const gmManifest = (c: GmConfig, byTemplate: boolean): { surfaceMethod: GmConfig['surfaceMethod']; configVersion: number; template: string | null; seed: number | null } => ({ surfaceMethod: byTemplate ? 'template' : 'grid', configVersion: c.version, template: c.template?.file ?? null, seed: c.template?.seed ?? null });
+/** What an export's manifest says of how the points were made. */
+export interface GmManifest {
+  /** By grids or by a template; null: no points are asked for. */
+  method: 'grid' | 'template' | null;
+  configVersion: number;
+  /** The rows and columns of each grid, by the face it lies on (the `set_id` of its points); null by a template. */
+  grids: Record<string, { rows: number; cols: number }> | null;
+  /** The template's file and the seed its points were laid by; null by grids. */
+  template: string | null;
+  seed: number | null;
+  /** The specimens whose frame no one has checked, how many; null where the points do not go by it. */
+  framesToCheck: number | null;
+}
+
+/** The manifest's entry for the points of these specimens, all of one type. */
+export function gmManifest(c: GmConfig, type: SpecimenType, specimens: ReadonlyArray<Pick<ProjectState, 'specimen'>>): GmManifest {
+  const flake = type === 'flake';
+  const method = !flake && !gmInUse(c, type) ? null : usesTemplate(c, type) ? 'template' : 'grid';
+  const faces: Array<[string, { rows: number; cols: number }]> = flake ? (['ventral', 'dorsal', 'platform'] as const).filter((k) => c[k].on).map((k) => [k, c[k]]) : [['front', c.coreGrid], ['back', c.coreGrid]];
+  const from = method === 'template' ? c.template : null;
+  return {
+    method,
+    configVersion: c.version,
+    grids: method === 'grid' ? Object.fromEntries(faces.map(([k, g]) => [k, { rows: g.rows, cols: g.cols }])) : null,
+    template: from?.file ?? null,
+    seed: from?.seed ?? null,
+    framesToCheck: method === 'grid' && !flake ? specimens.filter((s) => s.specimen.frame?.checked === false).length : null,
+  };
+}
 
 /**
- * What a specimen's points are the result of (the template's points and anchors, the specimen's anchors and regions, its mesh, the version of the configuration):
+ * What a specimen's points are the result of (what the configuration asks for, the template's points and anchors, the specimen's anchors and regions, its frame, its mesh, the version of the configuration):
  * while this is the same, the points stored with the project can stand for them.
  */
-export function gmCacheKey(st: Pick<ProjectState, 'gm' | 'curves' | 'regions' | 'flake' | 'landmarks' | 'semilandmarks' | 'mesh' | 'specimen'>): string {
-  const c = st.gm;
-  return hashText(JSON.stringify([c.version, c.fixed, c.edge, c.platformOutline, c.landmarks, c.curves, c.patches, c.surfaceMethod, st.specimen.type, templateMark(c.template), st.mesh?.sha256 ?? '', regionsHashOf(st), st.flake.axis?.matrix, st.flake.axis?.start, st.landmarks.map((l) => [l.id, l.code, l.name, l.point]), st.semilandmarks]));
+export function gmCacheKey(st: Pick<ProjectState, 'gm' | 'curves' | 'regions' | 'flake' | 'landmarks' | 'mesh' | 'specimen'>): string {
+  const c = st.gm, { type } = st.specimen;
+  const asked = [c.version, type, askedOf(c, type), st.mesh?.sha256 ?? ''];
+  // (by the grid in the frame no annotation counts)
+  if (type !== 'flake' && c.coreMethod === 'grid') return hashText(JSON.stringify([...asked, st.specimen.frame?.matrix ?? null]));
+  return hashText(JSON.stringify([...asked, templateMark(c.template), regionsHashOf(st), st.flake.axis?.matrix, st.flake.axis?.start, st.landmarks.map((l) => [l.id, l.code, l.name, l.point])]));
 }
 
 const templateMark = (t: GmTemplate | null): string => (t ? hashText(JSON.stringify([t.sha256, t.anchors, t.patches.map((p) => [p.regionType, p.points.map((q) => q.point)])])) : '');

@@ -112,6 +112,23 @@ export function bicone(r: number, up: number, down: number, segments: number, ri
   return { positions: new Float32Array(pos), index: new Uint32Array(idx), rim };
 }
 
+/**
+ * A handaxe made by a program, sharp all round: two faces that meet in an edge (`rim`: its points, vertices of the mesh) which winds up and
+ * down by waves, 2 to 30 of them round it, of a size and place that `random` says. (Its vertices lie about as far apart along the edge as
+ * across it, as a scan's do, for whether an edge is sharp is told by those beside it; and less than 2° of the way round.)
+ */
+export function handaxe(random: () => number, around = 400, inward = 60): Mesh & { rim: Vec3[] } {
+  const base = bicone(1, 0.35, 0.3, around, inward);
+  const waves = [2, 3, 4, 5, 6, 7, 9, 12, 15, 21, 30].map((k) => ({ k, a: (1.6 * random()) / Math.sqrt(k), from: 2 * Math.PI * random() }));
+  const [long, wide] = [55 + 15 * random(), 34 + 8 * random()];
+  const mesh = mapped(base, ([x, y, z]) => {
+    const t = Math.atan2(y, x), r = Math.hypot(x, y);
+    return [long * (x + 0.08 * r * r * Math.cos(2 * t)), wide * y * (1 - 0.25 * x), 40 * z + r ** 3 * waves.reduce((s, w) => s + w.a * Math.sin(w.k * t + w.from), 0)];
+  });
+  const at = (v: number): Vec3 => [mesh.positions[3 * v], mesh.positions[3 * v + 1], mesh.positions[3 * v + 2]];
+  return { ...mesh, rim: Array.from({ length: around }, (_, j) => at(base.rim + j)) };
+}
+
 /** A rotation by `deg` about `axis` and a translation applied to points. */
 export function rigid(axis: Vec3, deg: number, t: Vec3): (p: Vec3) => Vec3 {
   const l = Math.hypot(...axis);
@@ -835,4 +852,46 @@ export function discoid(up: number, down: number, depth = 0, bulb = 0, steps = D
 export function movedDiscoid(c: Discoid, f: (p: Vec3) => Vec3): Discoid {
   const scar = (k: DiscoidScar): DiscoidScar => ({ side: k.side, outline: k.outline.map(f), ridge: k.ridge.map(f), seed: f(k.seed), start: f(k.start), end: f(k.end) });
   return { ...mapped({ positions: c.positions, index: c.index }, f), rim: c.rim.map(f), scars: c.scars.map(scar) };
+}
+
+/**
+ * A piece of two faces that meet in a sharp edge along its `outline` (by the angle φ, from the middle): over the surface z = bend(y) the
+ * one toward +z rises by `up`, the other falls by `down`, both by the share t of the way out (0 at the edge, t = 1).
+ */
+export function twoFaced(outline: (phi: number) => [number, number], up: (t: number) => number, down: (t: number) => number, bend: (y: number) => number = () => 0, rings = 60, segs = 240): Mesh {
+  // one lathe: from the middle of the upper face out to the edge, and back under it to the last ring round the middle of the lower
+  return welded(lathe([0, 0, bend(0) + up(0)], (s, phi) => {
+    const k = Math.round(s * (2 * rings - 1)), t = k <= rings ? k / rings : (2 * rings - k) / rings;
+    const [x, y] = outline(phi);
+    return [t * x, t * y, bend(t * y) + (k <= rings ? up(t) : -down(t))];
+  }, [0, 0, bend(0) - down(0)], 0, 2 * Math.PI, 2 * rings - 1, segs));
+}
+
+/** A handaxe, 110 × 70 mm, its narrower end up (+Y); its faces `front` (+Z) and `back` (−Z) are domes that high. */
+export const domedHandaxe = (front: number, back: number): Mesh =>
+  twoFaced((phi) => [35 * Math.cos(phi) * (1 - 0.35 * Math.sin(phi)), 55 * Math.sin(phi)], (t) => front * (1 - t * t), (t) => back * (1 - t * t));
+
+/** A curved blade, 90 × 24 mm, bent along its length: its back (+Z) ridged and 6 mm high, its inner face flat across. */
+export const curvedBlade = (): Mesh =>
+  twoFaced((phi) => {
+    const r = (Math.abs(Math.cos(phi)) ** 4 + Math.abs(Math.sin(phi)) ** 4) ** -0.25;
+    return [12 * r * Math.cos(phi), 45 * r * Math.sin(phi)];
+  }, (t) => 6 * (1 - t), () => 0, (y) => -(y * y) / 260);
+
+/** A surface roughened along its normals: normal deviations of `up` mm on what faces +z, of `down` mm on the rest. */
+export function roughened(m: Mesh, up: number, down: number, random: () => number): Mesh {
+  const n = new Float64Array(m.positions.length);
+  for (let i = 0; i < m.index.length; i += 3) {
+    const [a, b, c] = [m.index[i], m.index[i + 1], m.index[i + 2]].map((v) => 3 * v);
+    const u = [0, 1, 2].map((k) => m.positions[b + k] - m.positions[a + k]), v = [0, 1, 2].map((k) => m.positions[c + k] - m.positions[a + k]);
+    const w = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    for (const p of [a, b, c]) for (let k = 0; k < 3; k++) n[p + k] += w[k];
+  }
+  const positions = m.positions.slice();
+  for (let p = 0; p < positions.length; p += 3) {
+    const l = Math.hypot(n[p], n[p + 1], n[p + 2]);
+    const d = (n[p + 2] > 0 ? up : down) * Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
+    if (l > 0) for (let k = 0; k < 3; k++) positions[p + k] += (d * n[p + k]) / l;
+  }
+  return { positions, index: m.index };
 }

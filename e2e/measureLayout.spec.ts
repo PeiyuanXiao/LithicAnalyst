@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { boxPly } from './fixtures/meshes';
-import { addDistances, expect, exportFile, loadMesh, nextFrames, openApp, openSection, parseCsv, state, test } from './helpers';
+import { addDistances, expect, exportFile, loadMesh, nextFrames, openApp, openSection, parseCsv, settled, state, test } from './helpers';
 import { annotatedDome, retouch } from './retouchSetup';
 import { openT8 } from './t8Setup';
 
@@ -24,6 +24,7 @@ test('a flake\'s measures: four groups, tables of method by distance, BSA at its
   await addDistances(page, 'edge', [5, 10, 15]);
   await addDistances(page, 'bulb', [5, 10]);
   await page.locator('#app-mode-measure').click();
+  await settled(page);
   await expect(page.locator('#flake-measures .measure-group-title')).toHaveText(['Dimensions', 'Platform', 'Proximal angles (°)', 'Bulb']);
   // a group's title in the interface's type, a table's heads monospaced and small, without letter spacing
   const title = page.locator('#flake-measures .measure-group-title').first();
@@ -204,7 +205,7 @@ test('a tool without a technological axis: empty groups in one line each; the re
   for (const col of ['retouched_length', 'retouch_perimeter', 'retouch_perimeter_dorsal', 'retouch_perimeter_ventral', 'removed_volume', 'erp', 'erp_filled_share', 'giur', 'giur_stations', 'edge_curvature', 'edge_curvature_chord', 'edge_curvature_depth']) expect(Object.keys(edges[0]), col).toContain(col);
 });
 
-test('a core\'s length, width and thickness: the longest measure and the widths across it, whatever the frame; no frame column', async ({ page }) => {
+test('a core\'s length, width and thickness: the longest measure and the widths across it whatever the frame, and beside them those along the frame', async ({ page }) => {
   await openApp(page, 'core');
   await loadMesh(page, boxPly());
   await page.locator('#app-mode-measure').click();
@@ -214,9 +215,10 @@ test('a core\'s length, width and thickness: the longest measure and the widths 
   await expect(page.locator('#auto-length')).toHaveText('45.826');
   await expect(page.locator('#auto-width')).toHaveText('39.036');
   await expect(page.locator('#auto-thickness')).toHaveText('17.889');
+  await expect(page.locator('#auto-size-table thead th')).toHaveText(['mm', 'Morphological', 'Frame']);
   const before = await page.evaluate(() => window.lithicanalyst.autoMeasurements());
   // drawn as a flake's morphological ones: only the current line labelled
-  await page.locator('#measure-auto .num-row[data-hint="auto:width"]').click();
+  await page.locator('#auto-width').click();
   const h = await hint(page);
   expect(h.prims.filter((p) => p.kind === 'line').map((p) => [p.part, p.role])).toEqual([['length', 'other'], ['thickness', 'other'], ['width', 'current']]);
   expect(h.drawn!.labels).toBe(1);
@@ -233,6 +235,9 @@ test('a core\'s length, width and thickness: the longest measure and the widths 
   await page.locator('#app-mode-measure').click();
   expect(await page.evaluate(() => window.lithicanalyst.autoMeasurements())).toEqual(before);
   await expect(page.locator('#auto-length')).toHaveText('45.826');
+  // seen from a corner of the box: across, up and through it
+  const spans = [[1, -1, 0], [-1, -1, 2], [1, 1, 1]].map((d) => (40 * Math.abs(d[0]) + 20 * Math.abs(d[1]) + 10 * Math.abs(d[2])) / Math.hypot(...d));
+  for (const [i, what] of (['width', 'length', 'thickness'] as const).entries()) expect(Number(await page.locator(`#auto-frame-${what}`).textContent())).toBeCloseTo(spans[i], 2);
   // the frame's buttons have a border
   await page.locator('#app-mode-present').click();
   for (const id of ['#frame-view', '#frame-clear']) {

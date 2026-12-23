@@ -58,7 +58,7 @@ describe('automatic measurements', () => {
     // as the project stores them: without a frame, and with one tilted 45° about Z (that turns the box of the volumetric
     // configuration, not the dimensions)
     const c = Math.SQRT1_2;
-    const tilted = { matrix: [c, -c, 0, 0, c, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], source: 'test' };
+    const tilted = { matrix: [c, -c, 0, 0, c, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], source: 'test', checked: true };
     const stored = (frame: typeof tilted | null) => {
       const s = new ProjectStore(emptyProject());
       updateSpecimen(s, { id: 'box', frame });

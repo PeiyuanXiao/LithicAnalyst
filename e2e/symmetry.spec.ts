@@ -68,7 +68,7 @@ test('the symmetry card: three symmetries from a fitted plane, a closed curve an
   await addPlane(page, 'all-vertices');
   const plane = (await state(page)).planes[0].id;
   await page.locator('#symmetry-add').click();
-  await expect(page.locator('#symmetry-add-menu .menu-group')).toHaveText(['Fitted planes', 'Closed curves', 'Mid-planes of the frames']);
+  await expect(page.locator('#symmetry-add-menu .menu-group')).toHaveText(['Fitted planes', 'Curves', 'Mid-planes of the frames']);
   await expect(page.locator('#symmetry-add-menu .menu-item')).toHaveText(['P1', 'C1', 'Specimen X', 'Specimen Y', 'Specimen Z']);
   // (the plane through all the vertices: across the shortest axis, a plane of symmetry too)
   await page.locator(`#symmetry-add-plane-${plane}`).click();

@@ -1,6 +1,6 @@
 import { CommandHistory } from './commands';
 import { nowIso } from './ids';
-import { defaultGmConfig, defaultSampling, type GmConfig, type ImportRecord, type ConfigCorrections, type Curve, type FlakeData, type Landmark, type Measurement, type MeshInfo, type Plane, type PlaneReference, type ProjectState, type Region, type Relation, type Scar, type ScarVector, type Section, type SemilandmarkSet, type Sequence, type SpecimenInfo, type Sampling, type SymmetryRef, type WorkingEdge } from './types';
+import { defaultGmConfig, defaultSampling, type GmConfig, type ImportRecord, type ConfigCorrections, type Curve, type FlakeData, type Landmark, type Measurement, type MeshInfo, type Plane, type PlaneReference, type ProjectState, type Region, type Relation, type Scar, type ScarVector, type Section, type Sequence, type SpecimenInfo, type Sampling, type SymmetryRef, type WorkingEdge } from './types';
 import { distance } from './vec';
 
 export type ChangeKind = 'imports' | 'gm' | 'sampling' | 'flake' | 'scars' | 'curves' | 'workingEdges' | 'measurements' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'symmetry' | 'configuration' | 'specimen' | 'reset';
@@ -26,7 +26,6 @@ export function emptyProject(): ProjectState {
     relations: [],
     sequences: [],
     landmarks: [],
-    semilandmarks: [],
     symmetry: [],
     configuration: { roles: {}, joins: {}, surfaceType: {}, axis: {}, polarity: null, model: 'box', biconeRef: null, bicone: { roles: {} } },
     flake: { axis: null, otherFrame: null },
@@ -42,7 +41,6 @@ export function emptyProject(): ProjectState {
     nextRegionNumber: 1,
     nextSequenceNumber: 1,
     nextLandmarkNumber: 1,
-    nextSemilandmarkNumber: 1,
     nextSymmetryNumber: 1,
     createdAt: t,
     modifiedAt: t,
@@ -54,11 +52,10 @@ export type SymmetryData = Pick<ProjectState, 'symmetry' | 'nextSymmetryNumber'>
 
 export const symmetryData = (s: Readonly<ProjectState>): SymmetryData => structuredClone({ symmetry: s.symmetry, nextSymmetryNumber: s.nextSymmetryNumber });
 
-/** Landmarks, semilandmark sets and their label counters: changed together by SetLandmarksCommand. */
-export type LandmarkData = Pick<ProjectState, 'landmarks' | 'semilandmarks' | 'nextLandmarkNumber' | 'nextSemilandmarkNumber'>;
+/** The landmarks and their label counter: changed together by SetLandmarksCommand. */
+export type LandmarkData = Pick<ProjectState, 'landmarks' | 'nextLandmarkNumber'>;
 
-export const landmarkData = (s: Readonly<ProjectState>): LandmarkData =>
-  structuredClone({ landmarks: s.landmarks, semilandmarks: s.semilandmarks, nextLandmarkNumber: s.nextLandmarkNumber, nextSemilandmarkNumber: s.nextSemilandmarkNumber });
+export const landmarkData = (s: Readonly<ProjectState>): LandmarkData => structuredClone({ landmarks: s.landmarks, nextLandmarkNumber: s.nextLandmarkNumber });
 
 export const vectorLength = (v: ScarVector): number => distance(v.start, v.end);
 
@@ -133,10 +130,6 @@ export class ProjectStore {
 
   landmark(id: string): Landmark | undefined {
     return this._state.landmarks.find((l) => l.id === id);
-  }
-
-  semilandmarkSet(id: string): SemilandmarkSet | undefined {
-    return this._state.semilandmarks.find((l) => l.id === id);
   }
 
   /** Replace the whole project (new mesh, loaded project file). Clears history. */

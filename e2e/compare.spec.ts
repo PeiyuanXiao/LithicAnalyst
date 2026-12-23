@@ -78,6 +78,8 @@ test('compares the open project with other observers\' files of the same model',
   const rows = (await agreement(page))!.rows;
   expect(rows.filter((r) => r.itemType === 'measurement')).toEqual([]);
   expect(rows.some((r) => r.itemType === 'plane')).toBe(false);
+  // every kind of object once, and no semilandmarks of their own: a curve is compared as a curve (34m.3)
+  expect([...new Set(rows.map((r) => r.itemType))].sort()).toEqual(['arrow', 'curve', 'landmark', 'region', 'region_type', 'scar_attribute']);
   await expect(page.locator('#agreement-table tbody tr[data-item="arrow"][data-metric="angle_deg"]')).toHaveCount(1);
 
   const long = await exportFile(page, 'agreement');

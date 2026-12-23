@@ -1,22 +1,34 @@
 import type { Page } from '@playwright/test';
-import { addCurve, addRegion } from '../src/core/actions';
+import { readFileSync } from 'node:fs';
+import { autoMeasurements, surfaceMeasures } from '../src/compute/measure';
+import { addCurve, addRegion, addSymmetry, setCurveAttribute, setCurveEdgeAngle } from '../src/core/actions';
+import { curveLength } from '../src/core/curveGeometry';
+import { parseProjectFile, serializeProject } from '../src/core/schema';
 import type { ProjectStore } from '../src/core/store';
-import { bicone, mapped } from '../tests/meshes';
-import { bluntEdge, bluntMesh } from '../tests/sinuosity/files';
+import { bicone, mapped, type Mesh } from '../tests/meshes';
+import { bluntEdge, bluntLine, bluntMesh } from '../tests/sinuosity/files';
 import { T4, toBinaryPly, type MeshFile, type Vec3 } from './fixtures/meshes';
-import { addDistances, closeDraftToward, curveClick, expect, exportAvailable, exported, exportFile, exportFolder, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, parseCsv, setUnit, settled, state, test, toScreen } from './helpers';
+import { addDistances, closeDraftToward, curveClick, displayPanel, expect, exportAvailable, exported, exportFile, exportFolder, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, parseCsv, setUnit, settled, state, test, toScreen } from './helpers';
 import { inFolder } from './projectFiles';
 
-/** Stage 34p: how a closed edge winds, its waviness and its roughness. */
+/** Stage 34p: how an edge winds, its waviness and its roughness; and an edge drawn open, its blunt part left out, which its symmetry goes by too. */
 
 const SHOTS = 'test-results/34p';
 /** The bicone of the edge angles in smaller triangles: some of its vertices lie beside its edge, not only on it. */
-const biconePly = (): MeshFile => ({ name: 't4.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(bicone(T4.radius, T4.upper, T4.lower, 160, 36)) });
+const biconePly = (): MeshFile => ({ name: 't4.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly(bicone(T4.radius, T4.upper, T4.lower, 200, 36)) });
 
 const card = (page: Page) => page.locator('#sec-edge-sinuosity');
 const values = (page: Page, id: string) => page.evaluate((c) => window.lithicanalyst.edgeSinuosity(c), id);
 const cell = (page: Page, id: string, what: 'waviness' | 'roughness' | 'sharp') => page.locator(`#sinuosity-${id}-${what}`);
 const shown = (page: Page) => page.evaluate(() => window.lithicanalyst.measureHint().key);
+/** The lines, points and faces drawn for a measure: their part, its colour and how strong it is. */
+const drawnLooks = async (page: Page) => (await page.evaluate(() => window.lithicanalyst.measureHint().looks))!.map((l) => `${l.part} ${l.role} ${l.opacity}${l.label ? ' value' : ''}`);
+/** The symmetry references' values, once they are all there. */
+async function symmetries(page: Page, n: number) {
+  const now = () => page.evaluate(() => window.lithicanalyst.symmetry());
+  await expect.poll(async () => { const s = await now(); return !s.busy && s.values.length === n; }, { timeout: 60_000 }).toBe(true);
+  return (await now()).values;
+}
 
 /** Points clicked round the bicone from above, at these angles, `share` of the way out to its edge (0.97 snaps onto it): closed, or ended with Enter. */
 async function draw(page: Page, share: number, degrees: readonly number[], closed = true): Promise<string> {
@@ -101,18 +113,41 @@ test('a core: a closed edge has three numbers, without a distance and without a 
   expect(pageErrors).toEqual([]);
 });
 
-test('a flake: an edge that is not closed says so; with a closed one beside it, in its row', async ({ page, pageErrors }) => {
+test('a flake: a piece of its edge too short to go round it says so; with another one they are one edge; a closed curve beside them has a row of its own', async ({ page, pageErrors }) => {
   await openApp(page, 'flake');
   await loadMesh(page, biconePly());
-  const open = await draw(page, 0.97, [0, 60, 120], false);
+  const open = await draw(page, 0.97, [0, 35, 70], false);
   await page.keyboard.press('2');
   await expect.poll(async () => (await state(page)).curves[0].attributes.type).toBe('edge');
   await page.locator('#app-mode-measure').click();
-  await expect(page.locator('#edge-sinuosity-empty')).toHaveText(/^—\s*The curve is not closed$/);
+  await expect(page.locator('#edge-sinuosity-empty')).toHaveText(/^—\s*Too short to go round the edge$/);
   await expect(page.locator('#edge-sinuosity-table')).toHaveCount(0);
   const [row] = parseCsv((await exportFile(page, 'edge-sinuosity')).text);
-  expect(row).toMatchObject({ curve_id: 'C1', curve_type: 'edge', extent: '', waviness_pct: '', roughness_pct: '', sharp_pct: '' });
-  expect(Number(row.length)).toBeGreaterThan(60);
+  expect(row).toMatchObject({ curve_id: 'C1', curve_type: 'edge', closed: 'false', extent: '', waviness_pct: '', roughness_pct: '', sharp_pct: '' });
+  expect(Number(row.length)).toBeGreaterThan(30);
+
+  // another piece of it, further on: the values of both together, in one row; over the first one: none again
+  await page.locator('#app-mode-annotate').click();
+  const other = await draw(page, 0.97, [170, 220, 270], false);
+  await page.keyboard.press('2');
+  await page.locator('#app-mode-measure').click();
+  await expect(page.locator('#edge-sinuosity-table tbody tr')).toHaveCount(1);
+  await expect(page.locator('#edge-sinuosity-table tbody th')).toHaveText('C1 + C2');
+  await expect.poll(() => values(page, open)).not.toBeNull();
+  const both = (await values(page, open))!;
+  expect(await values(page, other)).toEqual(both);
+  // (70° and 100° of the way round were drawn)
+  expect(Math.abs(both.sharp! - (100 * 170) / 360)).toBeLessThan(3);
+  await expect(cell(page, open, 'sharp')).toHaveText(`${both.sharp!.toFixed(0)}%`);
+  const [joined, ...rest] = parseCsv((await exportFile(page, 'edge-sinuosity')).text);
+  expect(rest).toEqual([]);
+  expect(joined).toMatchObject({ curve_id: 'C1+C2', curve_type: 'edge', closed: 'false' });
+  expect(Number(joined.length)).toBeCloseTo((await state(page)).curves.reduce((s, c) => s + curveLength(c), 0), 3);
+  await page.locator('#app-mode-annotate').click();
+  await draw(page, 0.97, [40, 90, 130], false);
+  await page.keyboard.press('2');
+  await page.locator('#app-mode-measure').click();
+  await expect(page.locator('#edge-sinuosity-empty')).toHaveText(/^—\s*The curves overlap$/);
 
   await page.locator('#app-mode-annotate').click();
   const ring = await draw(page, 0.6, [0, 90, 180, 270]);
@@ -120,7 +155,7 @@ test('a flake: an edge that is not closed says so; with a closed one beside it, 
   await page.locator(`#edge-measure-${ring}`).check();
   await expect(page.locator('#edge-sinuosity-empty')).toHaveCount(0);
   await expect(page.locator('#edge-sinuosity-table tbody tr')).toHaveCount(2);
-  await expect(cell(page, open, 'waviness')).toHaveText(/^—\s*The curve is not closed$/);
+  await expect(cell(page, open, 'waviness')).toHaveText(/^—\s*The curves overlap$/);
   await expect(cell(page, open, 'sharp')).toHaveCount(0);
   await expect.poll(() => values(page, ring)).not.toBeNull();
   const r = (await values(page, ring))!;
@@ -138,7 +173,6 @@ test('pointing at a number draws the two lines it is measured between, and the b
   await expect(cell(page, id, 'roughness')).toHaveText('0.28');
   await expect(cell(page, id, 'sharp')).toHaveText('89%');
   await page.evaluate(() => window.lithicanalyst.view([0.3, -0.5, 1], [0, 1, 0]));
-  const looks = async () => (await page.evaluate(() => window.lithicanalyst.measureHint().looks))!.map((l) => `${l.part} ${l.role} ${l.opacity}${l.label ? ' value' : ''}`);
   const away = async () => {
     await page.mouse.move(300, 400);
     await expect.poll(() => shown(page)).toBeNull();
@@ -156,7 +190,7 @@ test('pointing at a number draws the two lines it is measured between, and the b
     for (const [what, value, parts] of cases) {
       await cell(page, id, what).hover();
       await expect.poll(() => shown(page)).toBe(`sinuosity:${id}|${what}`);
-      expect(await looks()).toEqual(parts);
+      expect(await drawnLooks(page)).toEqual(parts);
       await expect(page.locator('.hint-label')).toHaveText(value);
       await nextFrames(page, 3);
       await page.screenshot({ path: `${SHOTS}/hint-${what}-${theme}.png` });
@@ -190,14 +224,14 @@ test('the exports: a file of its own, more columns for the curves, the stations 
   const names = ['edge_sinuosity.csv', 'curves.csv', 'edge_angles.csv', 'regions.csv'] as const;
   await exportPiece(page, 'annotate', ['curves', 'regions'], ['axe_curves.csv', 'axe_regions.csv']);
   const own = await exportPiece(page, 'measure', ['edge-sinuosity', 'edge-angles'], ['axe_edge_sinuosity.csv', 'axe_edge_angles.csv']);
-  expect((await own('axe_edge_sinuosity.csv')).split('\n')[0]).toBe('specimen_id,curve_id,curve_type,length,extent,waviness_pct,roughness_pct,sharp_pct,unit');
+  expect((await own('axe_edge_sinuosity.csv')).split('\n')[0]).toBe('specimen_id,curve_id,curve_type,closed,length,extent,waviness_pct,roughness_pct,sharp_pct,unit');
   const one = Object.fromEntries(await Promise.all(names.map(async (n) => [n, parseCsv(await own(`axe_${n}`))]))) as Record<(typeof names)[number], Array<Record<string, string>>>;
   const near = (got: string, want: number, by: number) => expect(Math.abs(Number(got) - want), `${got}, not ${want}`).toBeLessThan(by);
   const [row] = one['edge_sinuosity.csv'];
-  expect(row).toMatchObject({ specimen_id: 'axe', curve_id: 'C1', curve_type: 'core_edge', unit: 'mm' });
+  expect(row).toMatchObject({ specimen_id: 'axe', curve_id: 'C1', curve_type: 'core_edge', closed: 'true', unit: 'mm' });
   near(row.extent, 161.872, 0.01);
-  near(row.waviness_pct, 0.92714, 1e-3);
-  near(row.roughness_pct, 0.27953, 1e-3);
+  near(row.waviness_pct, 0.92941, 1e-3);
+  near(row.roughness_pct, 0.27827, 1e-3);
   near(row.sharp_pct, 88.9, 0.2);
   const points = one['curves.csv'];
   expect(points).toHaveLength(bluntEdge().length);
@@ -220,26 +254,193 @@ test('the exports: a file of its own, more columns for the curves, the stations 
   }
   const other = parseCsv(await file('edge_sinuosity.csv')).find((r) => r.specimen_id === 'half')!;
   near(other.extent, 161.872 / 2, 0.01);
-  near(other.waviness_pct, 0.92714, 1e-3);
-  near(other.roughness_pct, 0.27953, 1e-3);
+  near(other.waviness_pct, 0.92941, 1e-3);
+  near(other.roughness_pct, 0.27827, 1e-3);
   expect([other.sharp_pct, other.unit]).toEqual([row.sharp_pct, '']);
   const places = parseCsv(await file('regions.csv')).filter((r) => r.specimen_id === 'half');
   // (the curve comes from a file, its points not at vertices: a point as near to one triangle as to the next may be put on either, so a border can run round a triangle more)
   for (const k of ['centroid_x', 'centroid_y', 'centroid_z']) near(places[0][k], Number(top[k]) / 2, 0.01);
   const { parameters } = JSON.parse(await file('manifest.json'));
-  expect(parameters.edgeSinuosity).toEqual({ SINUOSITY_POINTS: 1000, SINUOSITY_SMOOTH_POINTS: 11, LOW_HARMONICS: 4, HIGH_HARMONICS: 8, ALL_HARMONICS: 100, SHARP_LEAN: 0.35, SHARP_REACH: 0.02 });
+  expect(parameters.edgeSinuosity).toEqual({ SINUOSITY_POINTS: 1000, SINUOSITY_SMOOTH_POINTS: 11, LOW_HARMONICS: 4, HIGH_HARMONICS: 8, ALL_HARMONICS: 100, SHARP_LEAN: 0.35, SHARP_REACH: 0.02, RING_STEP_DEG: 2, RING_MIN_TURN_DEG: 90, BLUNT_RIM: 0.9, BLUNT_REACH: 0.1 });
   expect(parameters.stationRegion).toEqual({ STATION_SIDE_EDGES: 2, STATION_SIDE_SIZE_PCT: 1 });
   expect(pageErrors).toEqual([]);
 });
 
-test('the card fits, in both languages and both themes: numbers, an edge that is open, one with no sharp part', async ({ page, pageErrors }) => {
+/** The files of a model whose project was saved by a version of before the open edges: with its results (its surface: 123), and of its open curves none. */
+function ofBefore(files: Record<string, Buffer>, name: string, mesh: Mesh): Record<string, Buffer> {
+  const path = `LithicAnalyst/projects/${name}.lithicanalyst.json`;
+  const st = parseProjectFile(JSON.parse(files[path].toString()));
+  const base = surfaceMeasures(mesh.positions, mesh.index), { auto } = autoMeasurements(mesh.positions, base);
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+  const file = JSON.parse(JSON.stringify(serializeProject(st, version, { measurements: { ...auto, surfaceArea: 123 }, vertices: base.vertices })));
+  file.derived.edgeSinuosity = { parameters: { SINUOSITY_POINTS: 1000 }, curves: st.curves.map((c) => ({ curveId: c.id, extent: null, waviness: null, roughness: null, sharp: null, empty: 'not_closed', stretches: [] })) };
+  const none = { volume: 'no_source', area: 'no_source', shape: 'no_source', deviation: 'no_source' };
+  file.derived.symmetry = { parameters: {}, refs: st.symmetry.map((r) => ({ id: r.id, plane: null, reasons: none })) };
+  return { ...files, [path]: Buffer.from(JSON.stringify(file)) };
+}
+
+test('a core: an edge drawn open has its values and parts a symmetry reference\'s sides, and what was filled in is drawn faintly', async ({ page, pageErrors }) => {
+  await openApp(page, 'core');
+  await loadMesh(page, biconePly());
+  const id = await draw(page, 0.97, [0, 60, 120, 180, 240], false);
+  await page.keyboard.press('2');
+  await expect.poll(async () => (await state(page)).curves[0].attributes.type).toBe('core_edge');
+  await page.locator('#app-mode-measure').click();
+  await expect.poll(() => values(page, id)).not.toBeNull();
+  const r = (await values(page, id))!;
+  expect(Math.abs(r.sharp! - (100 * 240) / 360)).toBeLessThan(3);
+  await expect(cell(page, id, 'waviness')).toHaveText(r.waviness!.toFixed(2));
+  await expect(cell(page, id, 'roughness')).toHaveText(r.roughness!.toFixed(2));
+
+  // offered as it is, and its two sides are the two cones (the upper one 8 high, the lower one 5)
+  await page.locator('#symmetry-add').click();
+  await expect(page.locator('#symmetry-add-menu .menu-group')).toHaveText(['Curves', 'Mid-planes of the frames']);
+  await page.locator(`#symmetry-add-curve-${id}`).click();
+  const [v] = await symmetries(page, 1);
+  expect(Math.abs(v.volumeSymmetry! - T4.lower / T4.upper)).toBeLessThan(0.02);
+  expect(v.areaSymmetry!).toBeGreaterThan(0.95);
+  expect(v.shapeSymmetry!).toBeGreaterThan(0.6);
+  for (const what of ['volume', 'area', 'shape'] as const) await expect(page.locator(`#symmetry-${what}`)).toHaveText(v[`${what}Symmetry`]!.toFixed(3));
+
+  await cell(page, id, 'waviness').hover();
+  await expect.poll(() => shown(page)).toBe(`sinuosity:${id}|waviness`);
+  expect(await drawnLooks(page)).toEqual(['low-blunt second 0.35', 'low second 1', 'high-blunt current 0.35', 'high current 1 value']);
+  await page.locator('#symmetry-volume-cell').hover();
+  await expect.poll(() => shown(page)).toMatch(/^symmetry:.*\|volume$/);
+  expect(await drawnLooks(page)).toEqual(expect.arrayContaining(['symmetry-curve-filled current 0.35', 'symmetry-curve current 1']));
+
+  // carried on by hand until less is left out: both go by the longer line
+  await page.locator('#app-mode-annotate').click();
+  const more = await draw(page, 0.97, [255, 290, 330], false);
+  await page.keyboard.press('2');
+  await page.locator('#app-mode-measure').click();
+  await expect(page.locator('#edge-sinuosity-table tbody th')).toHaveText('C1 + C2');
+  await expect.poll(async () => Math.abs((await values(page, more))!.sharp! - (100 * 315) / 360)).toBeLessThan(3);
+  await expect(page.locator('#symmetry-list li .arrow-meta')).toHaveText(['C1 + C2']);
+  const [longer] = await symmetries(page, 1);
+  expect(Math.abs(longer.volumeSymmetry! - T4.lower / T4.upper)).toBeLessThan(0.02);
+  // the first piece deleted: the reference goes on with the other, which alone is too short
+  await page.locator('#app-mode-annotate').click();
+  await page.locator('#curve-list li').first().click();
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await state(page)).curves.length).toBe(1);
+  await page.locator('#app-mode-measure').click();
+  await expect(page.locator('#symmetry-list li .arrow-meta')).toHaveText(['C2']);
+  await expect(page.locator('#edge-sinuosity-empty')).toHaveText(/Too short to go round the edge$/);
+  await page.locator('#symmetry-list li').first().click();
+  await expect(page.locator('#sec-symmetry')).toContainText('Too short to go round the edge');
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('#symmetry-list li .arrow-meta')).toHaveText(['C1 + C2']);
+  expect(await symmetries(page, 1)).toEqual([longer]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('an edge in two pieces, its blunt part left out: one row and one reference; the folder\'s summary has the page\'s values, and new ones for a piece whose file has those of before', async ({ page, pageErrors }) => {
+  test.setTimeout(120_000);
+  const line = bluntLine('blunt-open'), n = line.length;
+  let ids: string[] = [];
+  // the second runs against the first; the reference is on the second
+  const annotate = (k: number) => (s: ProjectStore) => {
+    const at = (p: Vec3): Vec3 => [k * p[0], k * p[1], k * p[2]];
+    ids = [given(s, line.slice(0, Math.floor(0.5 * n)).map(at), false), given(s, line.slice(Math.floor(0.6 * n)).reverse().map(at), false)];
+    addSymmetry(s, { kind: 'curve', curveId: ids[1] }, [0, 0, 1]);
+  };
+  const half = mapped(bluntMesh(), (p) => p.map((x) => x / 2) as Vec3);
+  const other = ofBefore(inFolder('half.ply', half, annotate(0.5)), 'half.ply', half);
+  // (the model opened has such a file as well)
+  await mockFolder(page, 'axes', { ...ofBefore(inFolder('axe.ply', bluntMesh(), annotate(1)), 'axe.ply', bluntMesh()), ...other });
+  await openApp(page, 'core');
+  await openMockFolder(page);
+  await expect.poll(async () => (await state(page)).mesh?.fileName ?? null).toBe('axe.ply');
+  await page.locator('#app-mode-measure').click();
+  await settled(page);
+  const [one, two] = ids;
+
+  await expect(page.locator('#edge-sinuosity-table tbody th')).toHaveText(['C1 + C2']);
+  await expect(cell(page, one, 'waviness')).toHaveText('0.88');
+  await expect(cell(page, one, 'roughness')).toHaveText('0.29');
+  await expect(cell(page, one, 'sharp')).toHaveText('80%');
+  expect(await values(page, two)).toEqual(await values(page, one));
+  await expect(page.locator('#symmetry-list li .arrow-meta')).toHaveText(['C1 + C2']);
+  await page.locator('#symmetry-add').click();
+  await expect(page.locator('#symmetry-add-menu .menu-item')).toHaveText(['C1 + C2', 'Specimen X', 'Specimen Y', 'Specimen Z']);
+  await page.keyboard.press('Escape');
+  await page.locator('#symmetry-list li').first().click();
+  await expect(page.locator('#symmetry-source')).toHaveValue(`curve:${one}`);
+  const [v] = await symmetries(page, 1);
+  expect(v.volumeSymmetry!).toBeGreaterThan(0.6);
+
+  // pointed at, and coloured by the reference: the whole line, where it was filled in faint
+  await page.evaluate(() => window.lithicanalyst.view([0.3, -0.5, 1], [0, 1, 0]));
+  await cell(page, one, 'waviness').hover();
+  await expect.poll(() => shown(page)).toBe(`sinuosity:${one}|waviness`);
+  await nextFrames(page, 3);
+  await page.screenshot({ path: `${SHOTS}/open-waviness.png` });
+  for (const what of ['volume', 'shape'] as const) {
+    await page.locator(`#symmetry-${what}-cell`).hover();
+    await expect.poll(() => shown(page)).toMatch(new RegExp(`^symmetry:.*\\|${what}$`));
+    expect(await drawnLooks(page)).toEqual(expect.arrayContaining(['symmetry-curve-filled current 0.35', 'symmetry-curve current 1']));
+    await nextFrames(page, 3);
+    await page.screenshot({ path: `${SHOTS}/open-symmetry-${what}.png` });
+  }
+  await page.mouse.move(300, 400);
+  const line_ = async () => (await page.evaluate(() => window.lithicanalyst.symmetryShading())).line.map((l) => `${l.part} ${l.opacity}`);
+  expect(await line_()).toEqual([]);
+  await displayPanel(page);
+  await page.locator('#shading-symmetry').click();
+  await expect.poll(() => page.evaluate(() => window.lithicanalyst.symmetryShading().colored), { timeout: 60_000 }).toBe(true);
+  await expect.poll(line_).toEqual(['symmetry-curve-filled 0.35', 'symmetry-curve 1']);
+  await page.keyboard.press('Escape');
+  await nextFrames(page, 3);
+  await page.screenshot({ path: `${SHOTS}/open-shading.png` });
+  await page.locator('#symmetry-list li .row-eye').first().uncheck();
+  await expect.poll(line_).toEqual([]);
+  await page.locator('#symmetry-list li .row-eye').first().check();
+  await expect.poll(line_).toHaveLength(2);
+
+  // the piece's own files and the folder's
+  await exportPiece(page, 'annotate', ['curves'], ['axe_curves.csv']);
+  const own = await exportPiece(page, 'measure', ['edge-sinuosity', 'symmetry'], ['axe_edge_sinuosity.csv', 'axe_symmetry.csv']);
+  const file = await exportFolder(page);
+  const rows: Record<string, Array<Record<string, string>>> = {};
+  for (const name of ['edge_sinuosity.csv', 'symmetry.csv', 'curves.csv']) {
+    rows[name] = parseCsv(await file(name)).map(({ annotator, ...r }) => (expect(annotator).toBe(''), r));
+    expect(rows[name].filter((r) => r.specimen_id === 'axe'), name).toEqual(parseCsv(await own(`axe_${name}`)));
+  }
+  const near = (got: string, want: string | number, by: number) => expect(Math.abs(Number(got) - Number(want)), `${got}, not ${want}`).toBeLessThan(by);
+  const [winds, windsHalf] = rows['edge_sinuosity.csv'];
+  expect(winds).toMatchObject({ specimen_id: 'axe', curve_id: 'C1+C2', curve_type: 'core_edge', closed: 'false', sharp_pct: '79.8' });
+  near(winds.waviness_pct, 0.881875, 1e-3);
+  near(winds.roughness_pct, 0.29492, 1e-3);
+  expect(windsHalf).toMatchObject({ specimen_id: 'half', curve_id: 'C1+C2' });
+  for (const k of ['waviness_pct', 'roughness_pct', 'sharp_pct']) near(windsHalf[k], winds[k], 0.2);
+  near(windsHalf.extent, Number(winds.extent) / 2, 0.01);
+  const [sides, sidesHalf] = rows['symmetry.csv'];
+  expect([sides.source, sides.source_id, sidesHalf.source_id]).toEqual(['curve', 'C1+C2', 'C1+C2']);
+  near(sides.volume_symmetry, v.volumeSymmetry!, 1e-5);
+  for (const k of ['volume_symmetry', 'area_symmetry', 'shape_symmetry']) near(sidesHalf[k], sides[k], 0.01);
+  // both curves have their points' values
+  expect(rows['curves.csv'].every((r) => Number(r.waviness) >= 0 && r.waviness !== '' && /^(true|false)$/.test(r.sharp))).toBe(true);
+  // (what else its file has stands)
+  expect(parseCsv(await file('measurements.csv')).filter((r) => r.specimen_id === 'half').map((r) => r.surface_area ?? r.value)).toContain('123');
+  expect(pageErrors).toEqual([]);
+});
+
+test('the card fits, in both languages and both themes: numbers, an edge too short to go round, one with no sharp part, one in many pieces', async ({ page, pageErrors }) => {
   const ids: string[] = [];
   await openHandaxe(page, (s) => {
-    ids.push(given(s, bluntEdge()), given(s, bluntEdge().slice(0, 60), false));
+    ids.push(given(s, bluntEdge()), given(s, bluntEdge().slice(0, 40), false));
     // round its waist, square to its length: the surface stands up along all of it
     ids.push(given(s, Array.from({ length: 120 }, (_, i): Vec3 => [50 * Math.cos((Math.PI * i) / 60), 5, 24 * Math.sin((Math.PI * i) / 60) + 2])));
+    // six pieces of an edge of another type
+    const pieces = Array.from({ length: 6 }, (_, k) => given(s, bluntLine('blunt-open').slice(34 * k, 34 * k + 25), false));
+    for (const id of pieces) {
+      setCurveAttribute(s, id, 'type', 'rim');
+      setCurveEdgeAngle(s, id, true);
+    }
+    ids.push(pieces[0]);
   });
-  const reasons = { en: ['The curve is not closed', 'No sharp part'], zh: ['曲线未闭合', '没有锋利的部分'] };
+  const reasons = { en: ['Too short to go round the edge', 'No sharp part'], zh: ['曲线太短，补不成一圈', '没有锋利的部分'] };
   const titles = { en: 'Edge sinuosity', zh: '刃缘起伏' };
   for (const lang of ['en', 'zh'] as const) {
     if (lang === 'zh') {
@@ -251,6 +452,8 @@ test('the card fits, in both languages and both themes: numbers, an edge that is
     await expect(cell(page, ids[1], 'waviness')).toContainText(reasons[lang][0]);
     await expect(cell(page, ids[2], 'waviness')).toContainText(reasons[lang][1]);
     await expect(cell(page, ids[2], 'sharp')).toHaveText('0%');
+    await expect(card(page).locator('tbody th').last()).toHaveText('C4 + C5 + C6 + C7 + C8 + C9');
+    await expect(cell(page, ids[3], 'waviness')).toHaveText(/^\d\.\d\d$/);
     for (const theme of ['light', 'dark'] as const) {
       if ((await page.evaluate(() => window.lithicanalyst.theme())) !== theme) await page.locator('#btn-theme').click();
       await expect.poll(() => page.evaluate(() => window.lithicanalyst.theme())).toBe(theme);
@@ -267,7 +470,10 @@ test('the card fits, in both languages and both themes: numbers, an edge that is
       expect(out, `${lang} ${theme}`).toEqual([]);
       // a reason takes one line, as the numbers do
       const heights = await card(page).locator('tbody tr').evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().height)));
+      const many = heights.pop()!;
       expect(Math.max(...heights) - Math.min(...heights), `${lang} ${theme}: ${heights}`).toBeLessThanOrEqual(1);
+      // (six pieces take a second line, none is left out)
+      expect(many).toBeLessThanOrEqual(2 * heights[0]);
       expect(await page.locator('#sidebar').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
       await card(page).screenshot({ path: `${SHOTS}/card-${lang}-${theme}.png` });
     }

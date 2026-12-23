@@ -1,12 +1,13 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { GM_OUTLINE_SETS, gmCounts, gmMissingInputs, gmPoints, gmTotal, type GmResult } from '../src/compute/gm';
-import { addCurve, addLandmark, addSemilandmarkSet, placePlatformEnd, setCurveAttribute, setGmConfig, setSpecimenType, setTechnologicalAxis } from '../src/core/actions';
+import { addCurve, addLandmark, placePlatformEnd, setCurveAttribute, setGmConfig, setSpecimenType, setTechnologicalAxis, updateSpecimen } from '../src/core/actions';
 import { frameAxes, frameMatrix } from '../src/core/frame';
 import { parseGmConfig, parseProjectFile, serializeProject } from '../src/core/schema';
 import { emptyProject, ProjectStore } from '../src/core/store';
 import { defaultGmConfig, type GmConfig, type Vec3 } from '../src/core/types';
-import { gmOutputs, type BatchSpecimen } from '../src/io/batch';
-import { gmCurvesCsv, gmSurfacesCsv, landmarksCsv, landmarksTps } from '../src/io/landmarks';
+import { gmExpected, gmOutputs, type BatchSpecimen } from '../src/io/batch';
+import { gmCurvesCsv, gmFiles, gmLandmarksCsv, gmLandPairsCsv, gmSurfacesCsv, landmarksTps } from '../src/io/landmarks';
 import { ellipsoid, flakeT1, mapped, rigid, T1, type Mesh } from './meshes';
 
 const id3 = (p: Vec3): Vec3 => p;
@@ -83,8 +84,8 @@ describe('the points of a flake', () => {
     const c = defaultGmConfig();
     expect(gmCounts(c)).toEqual({ fixed: 3, edge: 50, platformOutline: 30, ventral: 150, dorsal: 150, platform: 32 });
     // 3 fixed, 48 + 3 × 8 between the ends, the grids
-    expect(gmTotal(c)).toBe(3 + 48 + 24 + 150 + 150 + 32);
-    expect(r.rows.length).toBe(gmTotal(c));
+    expect(gmTotal(c, 'flake')).toBe(3 + 48 + 24 + 150 + 150 + 32);
+    expect(r.rows.length).toBe(gmTotal(c, 'flake'));
     expect(r.rows.map((x) => x.index)).toEqual(r.rows.map((_, i) => i + 1));
     expect(ofSet(r, 'edge').length).toBe(48);
     for (const set of GM_OUTLINE_SETS) expect(ofSet(r, set).length).toBe(8);
@@ -108,7 +109,7 @@ describe('the points of a flake', () => {
     const change: Partial<GmConfig> = { edge: { on: true, points: 20 }, platformOutline: { on: false, points: 10 }, ventral: { on: true, rows: 3, cols: 4 }, dorsal: { on: false, rows: 15, cols: 10 }, platform: { on: true, rows: 2, cols: 2 } };
     const r = run(change);
     expect(r.complete).toBe(true);
-    expect(r.rows.length).toBe(gmTotal({ ...c, ...change }));
+    expect(r.rows.length).toBe(gmTotal({ ...c, ...change }, 'flake'));
     expect(r.rows.length).toBe(3 + 18 + 12 + 4);
     expect(ofSet(r, 'ventral').length).toBe(12);
     expect(ofSet(r, 'dorsal').length).toBe(0);
@@ -124,7 +125,7 @@ describe('the points of a flake', () => {
     expect(r.rows.filter((x) => x.kind === 'fixed').map((x) => x.name)).toEqual(['platform_left']);
     expect(r.rows.filter((x) => x.name === 'platform_right').length).toBe(1);
     expect(r.rows.filter((x) => x.name === 'pop').length).toBe(1);
-    expect(r.rows.length).toBe(gmTotal({ ...c, ...change }));
+    expect(r.rows.length).toBe(gmTotal({ ...c, ...change }, 'flake'));
     // only the curve that does not end on them
     const noCurves = run({ fixed: { pop: false, platform_left: false, platform_right: false }, edge: { on: false, points: 50 }, platformOutline: { on: false, points: 10 } });
     expect(noCurves.rows.filter((x) => ['pop', 'platform_left', 'platform_right'].includes(x.name))).toEqual([]);
@@ -189,7 +190,7 @@ describe('the edge', () => {
     // clockwise: on the left side first
     expect(inFrame(s, edge[2].point)[0]).toBeLessThan(0);
     expect(inFrame(s, edge[45].point)[0]).toBeGreaterThan(0);
-    expect(r.rows.length).toBe(gmTotal(s.state.gm, true));
+    expect(r.rows.length).toBe(gmTotal(s.state.gm, 'flake', true));
   });
 });
 
@@ -252,20 +253,110 @@ describe('the sliding definition', () => {
     expect(gmSurfacesCsv(r).trim().split('\n')).toEqual(['index', '4', '5', '6']);
   });
 
-  it('the user\'s own landmarks and sets go along, with their numbers made good', () => {
+});
+
+describe('the default configuration: the files of before', () => {
+  // (as the code before stage 34m made them)
+  const before = (name: string) => readFileSync(new URL(`./gm/flake-default-${name}.csv`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+  it('to the byte; the coordinates with two columns more at the end, the row and the column of a grid\'s point', () => {
+    const { s, run } = t1Scene(rigid([1, 2, 3], 37, [5, -4, 100]));
+    updateSpecimen(s, { id: 'T1' });
+    const r = run();
+    expect(r.rows).toHaveLength(407);
+    expect(gmCurvesCsv(r)).toBe(before('curves'));
+    expect(gmSurfacesCsv(r)).toBe(before('surfaces'));
+    expect(gmLandPairsCsv(r, s.state.gm)).toBe(before('pairs'));
+    const lines = gmLandmarksCsv(s.state, r, { excelBom: false }).split('\n');
+    expect(lines[0]).toBe('specimen_id,index,name,kind,set_id,x,y,z,row,col');
+    expect(lines.map((l) => l.replace(/,[^,]*,[^,]*$/, '')).join('\n')).toBe(before('landmarks'));
+    // on the three grids, and nowhere else
+    for (const l of lines.slice(1, -1)) {
+      const [, , name, kind] = l.split(','), [row, col] = l.split(',').slice(-2);
+      const at = /^(?:ventral|dorsal|platform)_(\d+)_(\d+)$/.exec(name);
+      expect([row, col]).toEqual(kind === 'surface' ? [at![1], at![2]] : ['', '']);
+    }
+  });
+
+  it('a landmark or a curve the user made is no point of it unless the configuration lists it', () => {
+    const plain = t1Scene().run();
     const { s, run } = t1Scene();
-    const mine = addLandmark(s, [0, 30, 0], 'mine');
-    const c = addCurve(s, shape([[0, 20, 0], [0, 25, 0], [0, 40, 0]], false));
-    const q = addSemilandmarkSet(s, c.id);
-    expect(mine.name).toBe('mine');
-    const r = run({ edge: { on: false, points: 5 }, platformOutline: { on: false, points: 3 }, ventral: { on: false, rows: 1, cols: 1 }, dorsal: { on: false, rows: 1, cols: 1 }, platform: { on: false, rows: 1, cols: 1 } });
-    expect(r.rows.slice(0, 4).map((x) => x.name)).toEqual(['pop', 'platform_left', 'platform_right', 'mine']);
-    const set = r.rows.filter((x) => x.setId === q.label);
-    expect(set.length).toBe(q.count);
-    expect(r.curves.length).toBeGreaterThan(0);
-    for (const row of r.curves) for (const k of row) expect(r.rows[k - 1]).toBeDefined();
-    // the sets stay in the exports of the landmarks as they were: this is a table of its own
-    expect(s.state.landmarks.some((l) => l.name === 'mine')).toBe(true);
+    addLandmark(s, [0, 30, 0], 'mine');
+    setCurveAttribute(s, addCurve(s, shape([[0, 20, 0], [0, 25, 0], [0, 40, 0]], false)).id, 'type', 'ridge');
+    expect(run()).toEqual(plain);
+  });
+});
+
+describe('landmarks and curves a flake has besides', () => {
+  const lm = (name: string, on = true) => ({ on, name });
+  /** The default without its surfaces, on T1 with a ridge along the ventral face between two landmarks, and a third landmark. */
+  const bare: Partial<GmConfig> = { edge: { on: true, points: 5 }, platformOutline: { on: true, points: 3 }, ventral: { on: true, rows: 1, cols: 2 }, dorsal: { on: false, rows: 1, cols: 1 }, platform: { on: false, rows: 1, cols: 1 } };
+  const scene = () => {
+    const x = t1Scene();
+    addLandmark(x.s, [0, 20, 0], 'low');
+    addLandmark(x.s, [0, 40, 0], 'high');
+    addLandmark(x.s, [5, 30, 0], 'mine');
+    setCurveAttribute(x.s, addCurve(x.s, shape([[0, 45, 0], [0, 30, 0], [0, 15, 0]], false)).id, 'type', 'ridge');
+    return x;
+  };
+  const names = (r: GmResult) => r.rows.map((x) => x.name);
+
+  it('the landmarks after the flake\'s own, the curves after its curves and before the surfaces; both ends of a curve count and are single points', () => {
+    const { s, run } = scene();
+    const lists: Partial<GmConfig> = { landmarks: [lm('mine'), lm('low')], curves: [{ on: true, curveType: 'ridge', count: 5, start: 'low', end: 'high' }] };
+    const r = run({ ...bare, ...lists });
+    expect(r.complete).toBe(true);
+    expect(names(r)).toEqual([
+      'pop', 'platform_left', 'platform_right', 'mine', 'low',
+      'edge_2', 'edge_3', 'edge_4',
+      'platform_left_pop_2', 'platform_pop_right_2', 'platform_right_left_2',
+      // (its start is the landmark written already; its end was not)
+      'ridge_2', 'ridge_3', 'ridge_4', 'ridge_5',
+      'ventral_1_1', 'ventral_1_2',
+    ]);
+    expect(r.rows.length).toBe(gmTotal(s.state.gm, 'flake'));
+    expect(r.rows[4].kind).toBe('fixed');
+    // evenly from the one landmark to the other, though it was drawn the other way
+    expect(ofSet(r, 'ridge').map((x) => Math.round(x.point[1] * 1e6) / 1e6)).toEqual([25, 30, 35, 40]);
+    // it slides between them, its ends do not
+    expect(r.curves.slice(-3)).toEqual([[5, 12, 13], [12, 13, 14], [13, 14, 15]]);
+    expect(r.surfaces).toEqual([16, 17]);
+    // the pairs left and right are those of the flake's own points
+    const pairs = gmLandPairsCsv(r, s.state.gm).trim().split('\n').slice(1);
+    expect(pairs).toEqual(['2,3', '6,8', '9,10', '16,17']);
+  });
+
+  it('a curve may end on the flake\'s own landmarks', () => {
+    const { run } = scene();
+    const r = run({ ...bare, fixed: { pop: true, platform_left: false, platform_right: false }, edge: { on: false, points: 5 }, platformOutline: { on: false, points: 3 }, ventral: { on: false, rows: 1, cols: 1 }, curves: [{ on: true, curveType: 'ridge', count: 3, start: 'pop', end: 'high' }, { on: true, curveType: 'ridge', count: 3, start: 'platform_left', end: 'low' }] });
+    expect(r.complete).toBe(true);
+    // (one type twice: its numbers go on)
+    expect(names(r)).toEqual(['pop', 'ridge_2', 'ridge_3', 'platform_left', 'ridge_5', 'ridge_6']);
+    expect(r.curves).toEqual([[1, 2, 3], [4, 5, 6]]);
+  });
+
+  it('what the lists name and the flake has not is told by its name; an item not ticked is not looked for', () => {
+    const { s, run } = scene();
+    const gone: Partial<GmConfig> = { landmarks: [lm('nowhere')], curves: [{ on: true, curveType: 'step', count: 4, start: 'low', end: 'high' }] };
+    const r = run({ ...bare, ...gone });
+    expect(r.missing).toEqual(['landmark_missing', 'curve_missing']);
+    expect(r.details).toEqual([{ code: 'landmark_missing', name: 'nowhere' }, { code: 'curve_missing', name: 'step' }]);
+    expect(gmMissingInputs(s.state)).toEqual(['landmark_missing', 'curve_missing']);
+    const off = run({ landmarks: [lm('nowhere', false)], curves: [{ on: false, curveType: 'step', count: 4, start: 'low', end: 'high' }] });
+    expect(off.complete).toBe(true);
+    expect(gmMissingInputs(s.state)).toEqual([]);
+    expect(names(off)).toEqual(names(run({ landmarks: [], curves: [] })));
+    expect(gmTotal(s.state.gm, 'flake')).toBe(off.rows.length);
+  });
+
+  it('by a template too: the same rows in the same order before its surfaces', () => {
+    const { run } = scene();
+    const r = run({ ...bare, surfaceMethod: 'template', landmarks: [lm('mine')], curves: [{ on: true, curveType: 'ridge', count: 4, start: 'low', end: 'high' }] });
+    expect(r.rows.map((x) => [x.name, x.setIndex])).toEqual([
+      ['pop', undefined], ['platform_left', undefined], ['platform_right', undefined], ['mine', undefined],
+      ['edge', 1], ['edge', 2], ['edge', 3], ['platform_left_pop', 1], ['platform_pop_right', 1], ['platform_right_left', 1],
+      ['ridge', 1], ['ridge', 2], ['ridge', 3], ['ridge', 4],
+    ]);
   });
 });
 
@@ -434,6 +525,19 @@ describe('the configuration in the project', () => {
     expect(s.state.gm.edge.points).toBe(50);
     delete file.gm;
     expect(parseProjectFile(file).gm).toEqual(defaultGmConfig());
+    // lists of before an item could be unticked, and cores had a choice
+    const old = parseGmConfig({ version: 2, landmarks: [{ name: 'a' }], curves: [{ curveType: 'x', count: 9, start: 'a', end: 'b' }, { curveType: 'y', count: 9, closed: true, start: 'a', via: 'b' }], patches: [{ regionType: 'r', count: 50 }] });
+    expect(old).toEqual({
+      ...defaultGmConfig(),
+      landmarks: [{ on: true, name: 'a' }],
+      curves: [{ on: true, curveType: 'x', count: 9, start: 'a', end: 'b' }, { on: true, curveType: 'y', count: 9, closed: true, start: 'a', via: 'b', leftRegion: '' }],
+      patches: [{ on: true, regionType: 'r', count: 50 }],
+    });
+    expect([old.coreMethod, old.coreGrid]).toEqual(['template', { rows: 16, cols: 16 }]);
+    setGmConfig(s, { coreMethod: 'grid', coreGrid: { rows: 25, cols: 4 }, patches: [{ on: false, regionType: 'r', count: 50 }] });
+    const again = parseProjectFile(JSON.parse(JSON.stringify(serializeProject(s.state, '0.2.0')))).gm;
+    expect(again).toEqual(s.state.gm);
+    expect(parseGmConfig({ coreMethod: 'other', coreGrid: { rows: 3, cols: 51 } })).toEqual(defaultGmConfig());
     const odd = parseGmConfig({ edge: { on: 'x', points: 1 }, ventral: { on: false, rows: 2.5, cols: 9999 }, fixed: { pop: false } });
     expect(odd.edge).toEqual({ on: true, points: 50 });
     expect(odd.ventral).toEqual({ on: false, rows: 15, cols: 10 });
@@ -450,11 +554,11 @@ describe('the configuration in the project', () => {
 });
 
 describe('the exports', () => {
-  it('as the landmarks are: kinds and sets in the table, every point in the TPS', () => {
+  it('kinds and sets in the table, every point in the TPS', () => {
     const { s, run } = t1Scene();
     const r = run({ edge: { on: true, points: 4 }, platformOutline: { on: false, points: 3 }, ventral: { on: true, rows: 1, cols: 1 }, dorsal: { on: false, rows: 1, cols: 1 }, platform: { on: false, rows: 1, cols: 1 } });
-    const rows = landmarksCsv(s.state, r, { excelBom: false }).trim().split('\n');
-    expect(rows[0]).toBe('specimen_id,index,name,kind,set_id,x,y,z,note');
+    const rows = gmLandmarksCsv(s.state, r, { excelBom: false }).trim().split('\n');
+    expect(rows[0]).toBe('specimen_id,index,name,kind,set_id,x,y,z,row,col');
     expect(rows.length - 1).toBe(r.rows.length);
     expect(rows[1].startsWith(',1,pop,fixed,,')).toBe(true);
     expect(rows[4].split(',').slice(1, 5)).toEqual(['4', 'edge_2', 'curve', 'edge']);
@@ -478,17 +582,37 @@ describe('the exports', () => {
       x.run(small);
       return x;
     };
+    // (a landmark that is not in the configuration changes nothing)
     const extra = scene();
     addLandmark(extra.s, [0, 30, 0], 'mine');
+    // points stored from before the edge had five
+    const fewer = scene();
+    fewer.run({ edge: { on: true, points: 4 } });
     const out = gmOutputs(
-      [spec('a', scene()), spec('b', t1Scene(id3, { ends: false })), spec('core', null), spec('c', scene()), spec('d', extra)],
+      [spec('a', scene()), spec('b', t1Scene(id3, { ends: false })), spec('core', null), spec('c', extra), spec('d', fewer)],
       { excelBom: false },
     );
-    expect(out.files.map((f) => f.suffix)).toEqual(['gm_landmarks.csv', 'gm_landmarks.tps', 'gm_curves.csv', 'gm_surfaces.csv', 'gm_land_pairs.csv']);
+    expect(out.files.map((f) => f.suffix)).toEqual(['gm_landmarks.csv', 'gm_curves.csv', 'gm_surfaces.csv', 'gm_land_pairs.csv']);
     expect(out.skipped).toEqual([{ file: 'b.ply', id: 'b', missing: ['platform_ends'] }, { file: 'd.ply', id: 'd', missing: ['point_count'] }]);
     const csv = out.files[0].text.trim().split('\n');
     expect(new Set(csv.slice(1).map((l) => l.split(',')[0]))).toEqual(new Set(['a', 'c']));
-    expect(out.files[1].text.match(/LM3=/g)!.length).toBe(2);
+    // the other formats, when asked for: one TPS of them all, and Slicer's markups for each (told apart when two have one ID)
+    const both = [spec('a', scene()), spec('b', t1Scene(id3, { ends: false })), spec('c', extra), { ...spec('a', scene()), file: 'more/a.ply' }];
+    const other = gmOutputs(both, { excelBom: false }, { tables: false, other: true });
+    expect(other.files.map((f) => f.suffix)).toEqual(['gm_landmarks.tps', 'a_gm_landmarks.fcsv', 'c_gm_landmarks.fcsv', 'a_2_gm_landmarks.fcsv']);
+    expect(other.files[0].text.match(/LM3=/g)!.length).toBe(3);
+    expect(other.files[1].text.trim().split('\n')).toHaveLength(3 + csv.slice(1).length / 2);
+    expect(other.skipped.map((s) => s.id)).toEqual(['b']);
+    // one specimen's own: the same kinds, and nothing twice
+    const own = spec('a', scene());
+    const kinds = (tables: boolean, more: boolean) => gmFiles(own.state, own.gm!, 'a.ply', { excelBom: false }, { tables, other: more }).map((f) => f.suffix);
+    expect(kinds(true, false)).toEqual(out.files.map((f) => f.suffix));
+    expect(kinds(true, true)).toEqual([...kinds(true, false), 'gm_landmarks.tps', 'gm_landmarks.fcsv']);
+    // before any point is made: as many as there will be, of the flakes that have all they need
+    const cfg = own.state.gm;
+    expect(gmExpected(both.map((s) => s.state), cfg)).toEqual({ points: own.gm!.rows.length, specimens: 3 });
+    expect(gmExpected([both[1].state], cfg)?.specimens).toBe(0);
+    expect(gmExpected([emptyProject()], cfg)).toBeNull();
     // nothing complete: no files
     expect(gmOutputs([spec('b', t1Scene(id3, { ends: false }))], { excelBom: false }).files).toEqual([]);
   });

@@ -447,7 +447,8 @@ test('a folder shares the distances: in its own file, for every model; one shape
   const files = page.locator('#export-folder-files');
   await expect(files).toContainText('Edge angles CSV');
   await expect(files).toContainText('EPA and bulb angle CSV');
-  await expect(files.locator('input')).toHaveCount(0);
+  // no distance is chosen here: the only boxes are for the points for geometric morphometrics
+  expect(await files.locator('input').evaluateAll((l) => l.map((e) => [e.id, (e as HTMLInputElement).checked]))).toEqual([['export-folder-gm', true], ['export-folder-gm-other', false]]);
   const counted = page.locator('#export-rows-folder-edge-angles');
   await expect(counted).toHaveText(/^[\d,]+ rows$/);
   const said = Number((await counted.textContent())!.replace(/\D/g, ''));

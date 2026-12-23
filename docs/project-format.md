@@ -34,8 +34,7 @@ ignore needs a new `formatVersion` and a migration in `src/core/schema.ts`.
 | `annotations.regions` | array | surface regions as seeds (`{ id, label, seed, type, scarId }`) |
 | `annotations.relations` | array | stratigraphic relations between scars (`{ id, a, b, kind }`), see below |
 | `annotations.sequences` | array | removal sequences, earliest first (`{ id, label, scarIds, ordered }`), see below |
-| `annotations.landmarks` | array | fixed landmarks in export order (`{ id, name, point, code? }`) |
-| `annotations.semilandmarks` | array | curve semilandmark sets (`{ id, label, curveId, count, startLandmarkId, endLandmarkId }`), see below |
+| `annotations.landmarks` | array | named landmarks in export order (`{ id, name, point, code? }`) |
 | `annotations.sections` | array | display sections (`{ id, label, point, normal, across, keep, fill, inFigure }`); no measurements. `label` is `X{n}` when made and can be changed by the user (any text; figures write it) |
 | `planeReference` | string | the plane the exported angles of the others are taken against: a plane's `id`, `none` or `auto`, see "Fitted plane"; files without it: `auto` |
 | `symmetry` | array | the references for measuring symmetry (`{ id, label, note, source, upHint, swap, createdAt, modifiedAt }`), see "Symmetry"; files without it: none, or the `split` of a file of before stage 34 as S1 |
@@ -55,7 +54,6 @@ ignore needs a new `formatVersion` and a migration in `src/core/schema.ts`.
 | `nextRegionNumber` | integer | next region label (`R{n}`) |
 | `nextSequenceNumber` | integer | next sequence label (`Q{n}`) |
 | `nextLandmarkNumber` | integer | next default landmark name (`LM{n}`) |
-| `nextSemilandmarkNumber` | integer | next semilandmark set label (`SL{n}`) |
 | `nextSymmetryNumber` | integer | next symmetry reference label (`S{n}`); files without it: one more than the largest `S{n}` among the references |
 
 Readers should ignore keys they do not know. Future annotation layers will be added next to
@@ -99,7 +97,7 @@ unless the user reversed them all before confirming. Undoing the import removes 
   "annotator": "PX",
   "unit": "mm",
   "notes": "",
-  "frame": { "matrix": [1, 0, 0, -12.5, 0, 1, 0, 3.2, 0, 0, 1, -8.1, 0, 0, 0, 1], "source": "view" },
+  "frame": { "matrix": [1, 0, 0, -12.5, 0, 1, 0, 3.2, 0, 0, 1, -8.1, 0, 0, 0, 1], "source": "view", "checked": true },
   "type": "core"
 }
 ```
@@ -107,25 +105,37 @@ unless the user reversed them all before confirming. Undoing the import removes 
 * `annotator` is the observer. One project file = one annotator's annotation of one mesh.
 * `unit` (`mm`, `cm`, `m`, `in`, or `""` for not stated) is a declaration only; coordinates
   are never scaled.
-* `frame` is the specimen coordinate system used for display, figures and the box of a core's
-  volumetric configuration, or `null` when none is set (length, width and thickness do not use it). `matrix` is a row-major 4×4 matrix (16 numbers) that
+* `frame` is the specimen coordinate system used for display, figures, the box of a core's
+  volumetric configuration and the sizes along it (`frames.csv`, `profile.csv`), or `null` when none is set (the length, width and thickness of
+  `derived.measurements`, the morphological ones, do not use it). `matrix` is a row-major 4×4 matrix (16 numbers) that
   maps original coordinates to specimen coordinates: +Z points toward the viewer of the main
   face, +Y is up on the page, +X is to the right; the origin is the centre of the mesh's
   bounding box, unless said otherwise below. `source` records how it was set: `view`, or `plane:P1`, or `technological_axis` (a
   flake's technological frame, see "Flakes"), or `model` (the model file's own x, y, z as X, Y, Z), or `normals`
   (from the surface normals: Z the normal tensor's axis of the largest eigenvalue, Y of the smallest, X = Y × Z; +Y toward
-  the end away from the centroid, +Z toward the side with the larger area; see `docs/architecture.md`, "Specimen frame"), or `vertices` (from the
-  plane fitted to all the vertices, as `all_vertices` under "Fitted plane": Z its normal, toward the side with the larger area, a tie included, as for
+  the end away from the centroid, +Z toward the more convex face; see `docs/architecture.md`, "Specimen frame"), or `vertices` (from the
+  plane fitted to all the vertices, as `all_vertices` under "Fitted plane": Z its normal, toward the more convex face, a tie included, as for
   `normals`; the origin the vertices' mean; X their first principal axis, along the plane; only a folder's default frame sets it), followed by `; vertical:S3` when
   an arrow set the vertical (pointing up, origin at the bottom) or `; turned` when the frame was turned by hand
   so that the source alone no longer gives the matrix: any turn of `technological_axis`, `model`, `normals` or `vertices`,
   and a turn about X or Y (or a flip) of any frame. A file with a source not understood keeps its matrix.
-* `frame.normals` (only with a frame from `normals`, also once turned): `centroid`, which centroid gave +Y: `volume`, or `surface`
-  (area-weighted) when the mesh is not closed and encloses no volume; `parameters` (`NORMAL_FRAME`): `AREA_TIE` 0.001 (the two
-  sides' areas differ by less than this share of the whole: the sign of Z is a tie), `CENTROID_TIE` 0.001 (the centroid lies nearer
-  the middle than this share of the length along Y: the sign of Y is a tie), `EDGE_ON` 0.001 (a triangle whose normal has a smaller
-  component along Z counts for neither side), `COMPONENT` 0.000001 (in a tie the axis's first component larger than this is made
-  positive). Frames of before stage 34h have no `normals` and stay as they are; their signs were by the surface's skewness.
+* `frame.checked`: whether someone has looked at the frame and found the right face and the right end first. `false` for a frame made by a computation
+  (`normals`, `vertices`, `model`, also as a folder's default frame) until it is confirmed; `true` for one set by hand (the view, a plane, an arrow for the
+  vertical) and for a flake's technological frame. Turning a frame leaves it as it is. A file without it is read as `false` when `source` begins with `normals`, `vertices` or
+  `model`, else as `true`. It came without a new format version.
+* `frame.normals` (with a frame from `normals` or `vertices`, also once turned): `centroid`, which centroid gave +Y: `volume`, or `surface`
+  (area-weighted) when the mesh is not closed and encloses no volume; `parameters` (`NORMAL_FRAME`): `CONVEXITY_CELL` 0.05 (the side of the cells the faces are
+  smoothed in, as a share of S), `OPEN_SIZE` 0.8 (this times the cube root of the product of the box's sides stands for S when the mesh is not closed),
+  `CONVEXITY_TIE` 0.001 (the two faces' convexity differs by less than this: the sign of Z is a tie), `CENTROID_TIE` 0.001 (the centroid lies nearer
+  the middle than this share of the length along Y: the sign of Y is a tie), `CONVEXITY_SMALL` 0.03 and `CENTROID_SMALL` 0.01 (below these the difference is shown as
+  small, to be checked), `EDGE_ON` 0.001 (a triangle whose normal has a smaller
+  component along Z counts for neither face), `COMPONENT` 0.000001 (in a tie the axis's first component larger than this is made
+  positive). Frames of before stage 34h have no `normals`; their signs were by the surface's skewness. Those of before stage 34m have `AREA_TIE` in place of
+  the `CONVEXITY_…` ones and `OPEN_SIZE`: +Z was toward the side with the larger area. Frames in a file stay as they are.
+* **What the front and the top go by** is worked out from the mesh along the frame as it is now, shown in the app and not stored. The **convexity difference**: each face (the triangles
+  whose normals point to that side) is smoothed to its mean height, weighted by the area seen from the front, in square cells in the XY plane; A₁ and A₂ are the areas of the two smoothed faces, toward +Z and −Z, over the
+  cells both have, and the difference is (A₁ − A₂) ÷ (A₁ + A₂). Above 0 the face toward +Z is the more convex. A rough face, by cortex or by the scan's noise, has more
+  surface without being more convex; smoothed first, it no longer comes out in front for that. The **centroid below the middle**: how far the centroid lies below the middle of the length, in % of the length.
 * `defaultFrameApplied`: `true` once the folder's default frame (`LithicAnalyst/default-frame.json`, see "Folders") was given to this
   specimen; left out otherwise. It is never given again, also after the frame was cleared or changed.
 * `type`: `core`, `flake` or `generic`; files without it are read as `core`. It decides which tools, panels
@@ -155,6 +165,7 @@ and the compare mode are not stored, so they do not count.
     "surfaceArea": 4410.25, "volume": 19873.6, "sizeS": 27.086,
     "closed": true
   },
+  "frameSize": { "length": 60.118, "width": 40.02, "thickness": 14.871 },
   "manualMeasurements": [
     { "id": "…", "label": "M1", "type": "distance", "value": 23.412, "unit": "mm" }
   ]
@@ -173,6 +184,8 @@ and the compare mode are not stored, so they do not count.
   specimen's size (see "Settings of the measurements"): the cube root of `volume`, in the unit, null with it. Files saved earlier
   also have `surfaceToVolumeRatio` and `wadellSphericity` here; `derived` is not read back, so they
   are simply gone when the file is saved again.
+* `frameSize` (null without `specimen.frame`, or before the mesh has been measured): the ranges of the vertices along the frame's Y (`length`), X (`width`) and Z (`thickness`), in the unit. Unlike the ones in `measurements`
+  they change with the frame. A summary export measures them anew.
 * `vertices`: the principal axes of all mesh vertices (`{ mean, axes, variances }`, original
   coordinates; the `all_vertices` plane and the plane frames use them), or null.
 * `manualMeasurements`: the value of each manual measurement (length in the specimen unit, or
@@ -196,11 +209,7 @@ and the compare mode are not stored, so they do not count.
   sequences). `count` = cycles + conflicts + 1 when some scars are unassigned. `direct`: the
   relations left after the transitive reduction (relations in a cycle are kept) — the lines of
   the Harris matrix.
-* `landmarks`: every landmark point in export order, `{ rows, sliders, sets }`. `rows`:
-  `{ index, name, kind, setId, point }` — the fixed landmarks (list order, `kind: "fixed"`), then
-  each set's semilandmarks (`kind: "curve"`, named `<set>_<k>`); `index` counts from 1.
-  `sliders`: `[before, slider, after]` by `index` (geomorph's `curves` matrix). `sets`:
-  `{ id, label, curveId, valid, points }` (`valid` false, no points, when the curve is missing).
+* `landmarks`: the landmarks in export order, `{ rows }`; `rows`: `{ index, name, kind, setId, point }`, `index` from 1, `kind` always `fixed` and `setId` empty.
 * `planes`: each fitted plane as computed from its inputs: `{ id, label, method, valid, center,
   normal, matrix, inputCount, rms, area }`. `valid` is false when the inputs are not enough (then `center`,
   `normal` and `matrix` are null). `matrix` is row-major 4×4 and maps original coordinates to the
@@ -221,11 +230,11 @@ and the compare mode are not stored, so they do not count.
   symmetry reference on a closed curve of a closed mesh), see "Volumetric configuration".
 * `flake`: a flake's measurements, see "Flakes" (null for a core, or before they are computed).
 * `edgeAngles`: the edge angles of the curves measured, see "Edge angles" (null: none).
-* `edgeSinuosity`: the waviness and roughness of those curves, see "Edge sinuosity" (null: none).
+* `edgeSinuosity`: the waviness and roughness of the edges those curves are of, see "Edge sinuosity" (null: none).
 * `retouchAngles`: the retouch layers along a flake's `edge` curves measured, see "Retouch layers" (null: none).
 * `retouchIndices`: a flake's retouch indices, see "Retouch indices" (absent for a core, or before they are computed).
 * `measuredLines` (absent when there are none): the edges not measured along all of their curve, see "The line measured" under "Edge angles": `{ parameters: { EDGE_RIM_REACH_MM, EDGE_RIM_MIN_MM }, curves: [{ curveId, start, end }] }`.
-* `gm`: a specimen's points for geometric morphometrics, see "Geometric morphometrics" (null before they are computed, and for a core or a general specimen whose lists are empty).
+* `gm`: a specimen's points for geometric morphometrics, see "Geometric morphometrics" (null before they are computed, and for a core or a generic specimen that goes by empty lists).
 
 ## Volumetric configuration
 
@@ -351,21 +360,24 @@ is not flaking); `cones` (`{ cone, side, autoRole, role, scars }`, upper then lo
 
 A symmetry reference is a plane and the two sides it parts, A and B. The user chooses the plane for the question at hand: a flake's
 bilateral symmetry by its technological frame's mid-plane, a handaxe's bifacial symmetry by the plane of its edge curve, a core's upper and
-lower volumes by its junction curve (which the bicone stands on).
+lower volumes by its junction curve (which the bicone stands on: a closed one).
 
 ```json
 { "id": "5d0e…", "label": "S1", "note": "", "source": { "kind": "frame", "frame": "technological", "axis": "x" }, "upHint": [0, 0, 1], "swap": false, "createdAt": "…", "modifiedAt": "…" }
 ```
 
 * `label`: `S{n}` when made, editable (any text; `symmetry.csv` writes it). `note`: the annotator's.
-* `source`, one of: `{ kind: "plane", planeId }`, a fitted plane (its `center` and `normal`); `{ kind: "curve", curveId }`, a closed curve:
-  the plane fitted to its points (principal components, through their mean), and the curve itself parts the two sides; `{ kind: "frame",
+* `source`, one of: `{ kind: "plane", planeId }`, a fitted plane (its `center` and `normal`); `{ kind: "curve", curveId }`, an edge (see
+  "An edge as a ring"): the closed curve, or the open curves of which this is one, all of them by the one `curveId`. Its plane is the one
+  fitted to the closed curve's points (principal components, through their mean) or that of the ring the open ones make (through the mean of
+  its places), and the edge itself parts the two sides; `{ kind: "frame",
   frame, axis }`, a frame's mid-plane, normal to its axis `x`, `y` or `z`: `technological` (a flake's technological frame only) through the point
   of percussion, `specimen` (the specimen frame) through the surface centroid (the triangles' centroids weighted by their areas).
-* Side A is the side the plane's normal points to; for a curve, the normal turned toward `upHint` (set when the reference is made: toward the
+* Side A is the side the plane's normal points to; for an edge, the normal turned toward `upHint` (set when the reference is made: toward the
   side with more scars by their ends, when even toward the viewer; for the other sources it is kept but does not count). `swap: true`
   exchanges A and B. A new source starts again: `upHint` anew, not swapped.
-* A reference whose source is gone (a plane or curve deleted, a frame not set) stays, with no values (`no_source`). Every change is one undo step.
+* A reference whose source is gone (a plane or curve deleted, a frame not set) stays, with no values (`no_source`). One on open curves
+  whose own `curveId` is deleted, or is no longer part of the edge, goes on with another curve of that edge while there is one. Every change is one undo step.
 * Files of before stage 34 had `split: { source: "plane" | "curve", id, upHint, swap }` (upper / lower volume) instead: it is read as S1
   with that source, `upHint` and `swap`; a split along a curve was the bicone's, so `configuration.biconeRef` is S1. A reference of a source
   not understood is left out when a file is read. Stage 34 had `optimize` (a best plane of symmetry searched from the source's): it is
@@ -375,14 +387,16 @@ lower volumes by its junction curve (which the bicone stands on).
 
 1. The plane: point p0, unit normal n, the source's.
 2. The sides: by the plane, each triangle with its side for drawing and, for the sums below, clipped where the plane crosses it; along
-   a curve (a curve's source), the two pieces of surface its mesh edges part (each point of the curve to its nearest vertex, joined along
-   the surface); the plane fitted to the curve's points is the mirror. Following the mesh's edges a curve may go round a few triangles, which
+   an edge (a curve's source), the two pieces of surface its mesh edges part (each point of the curve to its nearest vertex, joined along
+   the surface); the edge's plane is the mirror. Over the gaps between open curves the line goes on by the ring's places there, the blunt ones
+   at the mean height beside them, in the same way: so the model is parted along the curves as they were drawn, and half way up the cortex or
+   the blunt side between them. Following the mesh's edges a curve may go round a few triangles, which
    are then pieces of their own: of more than two pieces the two largest by area are the sides, and every other of at most `LOOP_FRAGMENT_SHARE`
    (0.001) of the whole surface goes with the side it shares more of the curve's edges with (the larger one when as many with both; one among
    other such pieces, after them). A larger piece beside the curve says that it crosses itself: there are no sides (`curve_crosses`);
    nor are there where a larger piece lies away from it, another body in the file (`no_cut`).
 3. Volumes `volumeA`, `volumeB` (unit³): by the plane, each side closed by its section, which with the plane's point as the reference adds
-   no volume (divergence theorem); along the curve, each side closed by a fan from the curve's centre. Closed meshes only (`not_closed`).
+   no volume (divergence theorem); along the edge, each side closed by a fan from the line's centre. Closed meshes only (`not_closed`).
 4. Areas `areaA`, `areaB` (unit²): the model's own surface on either side (the clipped triangles' parts on their sides; no cap); open
    meshes too.
 5. The three symmetries, each without unit, 0 to 1, 1 symmetric:
@@ -405,9 +419,16 @@ lower volumes by its junction curve (which the bicone stands on).
    `DEVIATION_QUANTILE` quantile). The deviation at every vertex (for the shading by it) is not stored.
 7. A plane that leaves one side empty (less than `EMPTY_SIDE_SHARE` of the surface) has no sides and none of the three symmetries
    (`no_cut`); its mirror deviation is still computed.
+8. Open curves that make no ring (`too_short`, `overlap`) give no plane, and none of the values.
+
+**A handaxe's edge**: draw the sharp part alone and leave out cortex and blunt stretches, as "An edge as a ring" says. The volume symmetry goes
+by where the line crosses a blunt stretch. Of a closed curve that is as high up as it was drawn: the same handaxe drawn along the upper rim of its
+blunt side and along the lower one has volume symmetries that differ by 0.28 (the median of 19 made by a program; at most 0.53). Left out and
+filled in, the difference between two people's lines is 0.012. "Complete loop" follows one of the two rims: of 20 handaxes finished with it the
+volume symmetry has next to nothing to do with that of the code of Muller, Sharon & Grosman (2025) (r 0.16); left open, r is 0.94.
 
 **Derived** (`derived.symmetry`): `parameters` (`SYM_OVERLAP_SAMPLES` 50000, `SYM_DEVIATION_SAMPLES` 50000, `DEVIATION_QUANTILE` 0.95,
-`EMPTY_SIDE_SHARE` 1e-9, `LOOP_FRAGMENT_SHARE` 0.001, `SYM_RAY_DIRECTIONS` three unit vectors; also in the exports' `manifest.json`) and `refs`: one per reference
+`EMPTY_SIDE_SHARE` 1e-9, `LOOP_FRAGMENT_SHARE` 0.001, `SYM_RAY_DIRECTIONS` three unit vectors, and the seven of "An edge as a ring"; also in the exports' `manifest.json`) and `refs`: one per reference
 computed in full, in their order:
 
 ```json
@@ -417,7 +438,8 @@ computed in full, in their order:
 ```
 
 `plane` is in original coordinates, the normal toward side A (after `swap`). `reasons` say why a value is empty: `volume` (the volume
-symmetry and the volumes), `area` (the area symmetry and the areas), `shape`, `deviation`; each `no_source`, `not_closed`, `no_cut`, `curve_crosses` or null.
+symmetry and the volumes), `area` (the area symmetry and the areas), `shape`, `deviation`; each `no_source`, `not_closed`, `no_cut`, `curve_crosses`, `too_short`, `overlap` or null.
+The values of a reference on open curves in a file whose `parameters` are not these are not used but measured again; the others stand.
 A file of stage 34 stored no symmetries (`sourcePlane`, `optimized`, `rounds`, `angleToSourceDeg`, `offsetToSource` and `volumeRatio`
 instead): read for the summary export, its volume and area symmetries follow from its sides, its shape symmetry is empty.
 
@@ -629,35 +651,60 @@ Valletta, F., Smilansky, U., Goring-Morris, A. N., & Grosman, L. (2020). On meas
 `TWO_LINES_LENGTH_MM` 0.5, `LINE_REACH_EDGES` 3: the 3 mean edge lengths above, `SURFACE_SLAB_MM` 1, `SLAB_MIN_EDGES` 2, and `slab_mm`, the slab as it was on this mesh); `curves`: `{ curveId, size, empty, pcts, distances, length, stations }`: `size` S, or null and `empty` `not_closed`; `pcts` the percentages, `distances` the same in the coordinate unit (null without S); `length` (of the reference curve) in the coordinate unit; each station `{ position, point, three_points, two_lines, surface_average }` (`position`
 along the reference curve, `point` A in original coordinates, the angles in the order of `pcts`).
 
+## An edge as a ring
+
+Two results need an edge that goes all round the specimen: its waviness and roughness ("Edge sinuosity"), and the symmetry of the two sides it parts ("Symmetry"). A closed curve is such an edge by itself. Of an edge that is not sharp all the way only the sharp part is drawn; the program fills in the rest, for these two results alone.
+
+**How to draw it.** Draw where there is an edge, and end the curve where the edge ends: cortex and blunt stretches are left out. Where they part the edge, draw a curve for each piece, all of the same type (`core_edge`, on a flake `edge`): they are taken together. Where the edge is said to end still makes a difference: of the 19 handaxes tried, in the worst case ends 2.5 % of the way round apart changed the waviness by 10 %. An edge that is sharp all round, as on most discoidal cores, is drawn closed, or in part and finished with "Complete loop". "Complete loop" is not for an edge with cortex or a blunt stretch in it: it draws the line onto the ridges nearby, which there are the upper or the lower rim of the blunt side, and what it adds is part of the edge from then on, with edge angles and a length.
+
+**Which curves.** A closed curve: itself. Open curves: those of one type together, of these: type `core_edge`, and on a flake `edge`, whether their edge angles are measured or not; of any other type, a generic specimen's too, those whose edge angles are measured. An open curve of another type (a scar's outline) is part of no edge.
+
+**The ring** of open curves:
+
+1. N, the unit normal of the plane fitted to all their points (principal components). The centre is the mean of the mesh's vertices; everything is seen along N.
+2. Each curve covers a stretch of the way round the centre. All are taken the same way round (the curves in the file stay as they were drawn), in the order of the angles they start at.
+3. Together less than `RING_MIN_TURN_DEG` (90) round it, there is no ring: `too_short`. Nor is there where a curve goes over a stretch that another one, or itself, has covered: `overlap`.
+4. In each gap, from the end of one curve to the start of the next (or, of a single one, to its own), the vertex farthest from the centre in every `RING_STEP_DEG` (2) degrees. ("Complete loop" finds the outline in the same way; here its points stay where they are, and are not moved onto a ridge.)
+5. N is fitted again, to 1000 places evenly along the ring so made, and steps 2 to 4 are done once more with it.
+
+**Its places**, on a closed curve alike (whose N is that of the plane fitted to its points, through their mean): `SINUOSITY_POINTS` (1000) by linear interpolation, at even steps of the ring's length **as it is seen square to its plane**, not of its length in space, by which the places would crowd where the edge climbs. A place is *drawn* when it lies between two points of the same curve; on a closed curve all are.
+
+**Sharp or blunt**: at each place the mean of |n · N| over the mesh's vertices (n: the vertex normal) that lie nearer to it in the plane than `SHARP_REACH` (1/50) of its distance from the farthest place, those of both faces alike; with none so near, that of the nearest vertex in the plane. Above `SHARP_LEAN` (0.35) the edge is sharp there, else blunt.
+
+**A blunt place**, drawn or not, is moved along N to the mean height of the vertices beside it, so that it does not matter how high up a wide blunt stretch the line runs: those nearer to it in the plane than `BLUNT_REACH` (1/10) of its distance from the farthest place, and outside the ring's outline shrunk to `BLUNT_RIM` (0.90) about the places' mean. Its position in the plane stays; without such a vertex it is not moved.
+
 ## Edge sinuosity
 
-The waviness and roughness of a closed edge, after Muller, Sharon & Grosman (2025). The steps are those of the code they published, which has some the paper does not mention; it was written anew here, not translated. Of the curves whose edge angles are measured (see "Edge angles"), those that are closed, on any type of specimen. No distance, stated unit or closed mesh is needed.
+The waviness and roughness of an edge, after Muller, Sharon & Grosman (2025). The steps are those of the code they published, which has some the paper does not mention; it was written anew here, not translated. The edges are those of "An edge as a ring" with a curve whose edge angles are measured (see "Edge angles"), on any type of specimen. No distance, stated unit or closed mesh is needed.
 
-1. **The plane** fitted to the curve's points (principal components, through their mean); N is its unit normal.
-2. **The places**: `SINUOSITY_POINTS` (1000) along the curve by linear interpolation, at even steps of its length **as it is seen square to that plane**, not of its length in space, by which the places would crowd where the edge climbs and the values come out different.
-3. **Smoothing**: each place becomes the mean of the `SINUOSITY_SMOOTH_POINTS` (11) round it, on round the curve.
-4. **Fourier series**: x, y and z of the smoothed places, each as a function of that length. With its first `LOW_HARMONICS` (4), `HIGH_HARMONICS` (8) and `ALL_HARMONICS` (100) harmonics, each time with the constant term, the series gives three lines, P₄, P₈ and P₁₀₀.
-5. **Sharp or blunt**: at each place the mean of |n · N| over the mesh's vertices (n: the vertex normal) that lie nearer to it in the plane than `SHARP_REACH` (1/50) of its distance from the farthest place, those of both faces alike; with none so near, that of the nearest vertex in the plane. Above `SHARP_LEAN` (0.35) the edge is sharp there, else blunt.
-6. **The length** L (`extent`): the greatest distance between two places, in the plane.
-7. **Waviness**: the mean of |P₈ − P₄| over the sharp places, in % of L. **Roughness**: the mean of |P₁₀₀ − P₈| over them, in % of L. The series are those of the whole edge; the blunt places are only left out of the means.
-8. **Sharp part**: the sharp places, in % of all.
+1. **The ring** and its 1000 places, the blunt ones moved to the mean height beside them (see "An edge as a ring").
+2. **Smoothing**: each place becomes the mean of the `SINUOSITY_SMOOTH_POINTS` (11) round it, on round the ring.
+3. **Fourier series**: x, y and z of the smoothed places, each as a function of the length in the plane. With its first `LOW_HARMONICS` (4), `HIGH_HARMONICS` (8) and `ALL_HARMONICS` (100) harmonics, each time with the constant term, the series gives three lines, P₄, P₈ and P₁₀₀.
+4. **The length** L (`extent`): the greatest distance between two places, in the plane.
+5. **Waviness**: the mean of |P₈ − P₄| over the places that are drawn and sharp, those of all the edge's curves together, in % of L. **Roughness**: the mean of |P₁₀₀ − P₈| over them, in % of L. The series are those of the whole ring; what was filled in, and what is blunt, is only left out of the means.
+6. **Sharp part**: the places drawn and sharp, in % of all 1000.
 
-As in their code: the 1000 places by the length in the plane, the average of 11, the Fourier series of x, y and z, the differences between 4 and 8 and between 8 and 100 harmonics, the rule that tells sharp from blunt and the mean over the sharp places alone, and the division by the length. They give shares of the length: theirs × 100 are the values here. Not as there:
+How much the line of a blunt stretch matters, on 19 handaxes made by a program: between two closed lines that cross it at different heights the waviness differs by 2.8 % and the roughness by 3.9 % (medians); between two people's lines that leave it out, by 1.0 % and 2.5 %. The values of edges left open there and of the same edges drawn all round are correlated with r 0.999 and 0.996.
 
-* they take the outline by themselves from the front view; here it is the curve that was drawn;
-* where the outline is blunt they give it the mean height of the vertices near it; here it stays where it was drawn, so over a wide blunt stretch both values depend on where across it the curve runs (on a handaxe with a base 17 mm thick the waviness is 0.93 through the middle of the base, 0.98 along its lower rim and 1.04 along its upper one): draw it the same way on every specimen;
-* their average stops at the tip, which leaves a seam; here it goes on round the curve;
-* their length is the specimen's, along its long axis; here it is the curve's own greatest, which needs no orientation. On most handaxes tried the two differ by less than 1 %, on those with a wide and blunt base by up to about 10 %.
+As in their code: the 1000 places by the length in the plane, the mean height of the blunt ones, the average of 11, the Fourier series of x, y and z, the differences between 4 and 8 and between 8 and 100 harmonics, the rule that tells sharp from blunt and the mean over the sharp places alone, and the division by the length. They give shares of the length: theirs × 100 are the values here. Not as there:
+
+* they take the outline by themselves from the front view, all round; here the edge is the curves that were drawn, and the outline only fills in what was not, which does not count;
+* their average stops at the tip, which leaves a seam; here it goes on round the ring;
+* their length is the specimen's, along its long axis; here it is the ring's own greatest, which needs no orientation. On most handaxes tried the two differ by less than 1 %, on those with a wide and blunt base by up to about 10 %.
 
 Muller, A., Sharon, G., & Grosman, L. (2025). The skills of handaxe making: Quantifying and explaining variability in 3D sinuosity and bifacial asymmetry. *Journal of Archaeological Method and Theory*, 32, 35. <https://doi.org/10.1007/s10816-025-09705-9>. Their code: Muller, A., & Grosman, L., *3D Models and Code for the Analysis of Later Acheulean Southern Levantine Handaxes*, Zenodo, <https://doi.org/10.5281/zenodo.14534846> (CC BY 4.0).
 
-**Derived** (`derived.edgeSinuosity`): `parameters` (the seven above; also in the exports' `manifest.json`) and `curves`, one for each curve measured:
+**Derived** (`derived.edgeSinuosity`): `parameters` (the eleven above; also in the exports' `manifest.json`) and `edges`, one for each edge measured:
 
 ```json
-{ "curveId": "…", "extent": 161.872, "waviness": 0.927, "roughness": 0.28, "sharp": 88.9, "empty": null, "stretches": [[0, 412], [524, 999]] }
+{ "curveIds": ["…", "…"], "extent": 162.172, "waviness": 0.882, "roughness": 0.295, "sharp": 79.8, "empty": null,
+  "ring": [{ "curve": 0, "reversed": false, "filled": [] }, { "curve": 1, "reversed": true, "filled": [[-60.2, 14.6, 3.1], …] }],
+  "normal": [0.003, -0.018, 1.0], "stretches": [[0, 412], [524, 999]], "shifts": [[413, [-0.42, -0.57, …]]] }
 ```
 
-`extent` in the coordinate unit, the other three in %. `empty` says why there is no waviness or roughness: `not_closed`, the curve is open (the numbers are all null); `no_sharp`, no place along it is sharp (`sharp` is 0). `stretches`: the sharp places as runs of their numbers, first and last, counted from 0 at the curve's first point; a run across that point is two.
+`curveIds`: its curves, in the file's order. `extent` in the coordinate unit, the other three in %. `empty` says why there is no waviness or roughness: `too_short` or `overlap`, there is no ring (the numbers are all null); `no_sharp`, no place that was drawn is sharp (`sharp` is 0). The rest is what the lines are made of again without the mesh. `ring`: the curves in the order they go round, each by its number in `curveIds` from 0, whether it is taken from its last point to its first, and the points filled in after it (original coordinates; none on a closed curve). `normal`: N (null on a closed curve: that of the plane fitted to its points). `stretches`: the sharp places, drawn or not, as runs of their numbers, first and last, counted from 0 at the ring's first point; a run across that point is two. `shifts`: the blunt places, each run by its first number, with how far each of them is moved along N.
+
+A file whose `parameters` are not these, as one from before the ring and the mean height, counts as one without results: they are measured again, when the specimen is opened and in a folder's summary.
 
 ## Retouch layers
 
@@ -749,7 +796,7 @@ A working edge is a stretch of a flake's `edge` curve measured for edge angles (
 
 ```json
 "gm": {
-  "version": 2,
+  "version": 3,
   "fixed": { "pop": true, "platform_left": true, "platform_right": true },
   "edge": { "on": true, "points": 50 },
   "platformOutline": { "on": true, "points": 10 },
@@ -757,12 +804,14 @@ A working edge is a stretch of a flake's `edge` curve measured for edge angles (
   "dorsal": { "on": true, "rows": 15, "cols": 10 },
   "platform": { "on": true, "rows": 4, "cols": 8 },
   "surfaceMethod": "grid",
-  "landmarks": [{ "name": "tip" }, { "name": "base" }],
+  "coreMethod": "template",
+  "coreGrid": { "rows": 16, "cols": 16 },
+  "landmarks": [{ "on": true, "name": "tip" }, { "on": true, "name": "base" }],
   "curves": [
-    { "curveType": "midline", "count": 20, "start": "tip", "end": "base" },
-    { "curveType": "rim", "count": 30, "closed": true, "start": "tip", "via": "base" }
+    { "on": true, "curveType": "midline", "count": 20, "start": "tip", "end": "base" },
+    { "on": true, "curveType": "rim", "count": 30, "closed": true, "start": "tip", "via": "base", "leftRegion": "cortex" }
   ],
-  "patches": [{ "regionType": "cortex", "count": 100 }],
+  "patches": [{ "on": true, "regionType": "cortex", "count": 100 }],
   "template": {
     "file": "site1/A.ply",
     "sha256": "…",
@@ -775,14 +824,18 @@ A working edge is a stretch of a flake's `edge` curve measured for edge angles (
 }
 ```
 
-In a folder the configuration is the folder's: `LithicAnalyst/gm-config.json` holds it, and it stands in for the value in each project. Files without `version` (written before these lists) read as `grid` with empty lists and no template.
+In a folder the configuration is the folder's: `LithicAnalyst/gm-config.json` holds it, and it stands in for the value in each project. What a file does not have takes its default: files without `version` (written before the lists) read as `grid` with empty lists and no template, those of version 2 with every item of the lists `on`, `coreMethod` `template` and no `leftRegion`.
 
-* A flake: `fixed` to `platform`. `points`: of a curve (`platformOutline`: of each of its three parts), both its ends among them, at least 2; `rows`, `cols`: at least 1; at most 500.
+* `on`, of any item: `false` leaves it out of the points, of what lacks and of the exports, and it keeps its place in its list.
+* A flake: `fixed` to `platform`, and besides them the landmarks and curves of the two lists. `points`: of a curve (`platformOutline`: of each of its three parts), both its ends among them, at least 2; `rows`, `cols`: at least 1; at most 500.
   `surfaceMethod`: `grid` (the rows and columns below) or `template` (`patches`, in place of the grids).
-* A core or a general specimen: the three lists, whose order is the order of the export. No names are preset, and with the lists empty it has no points.
-  * `landmarks`: matched by name to the specimen's landmarks.
-  * `curves`: of `curveType`, `count` points equally spaced by arc length, both ends among them. Open: the stretch between the points nearest the landmarks `start` and `end`. `closed`: from the point nearest `start`, the way that reaches `via` sooner, once round; its end is its start. An end that is a listed landmark is that one point; any other is written once, where it is first needed.
+* A core or a generic specimen, by `coreMethod`: `template`, the three lists, whose order is the order of the export (no names are preset, and with nothing `on` it has no points); or `grid`, `coreGrid` in its frame ("By the grid in the specimen frame"; `rows`, `cols` 4 to 50), for which the lists and the template do not count and stay as they are.
+* The lists:
+  * `landmarks`: matched by name to the specimen's landmarks. A landmark that is in no list is in no table of these points.
+  * `curves`: of `curveType`, `count` points equally spaced by arc length, both ends among them. Open: the stretch between the points nearest the landmarks `start` and `end`. `closed`: from the point nearest `start` once round; its end is its start, which `count` holds twice. An end that is a listed landmark is that one point; any other is written once, where it is first needed. On a flake `start`, `end` and `via` may also be `pop`, `platform_left` or `platform_right`.
+  * **The way round a closed curve**: the one that has the region of type `leftRegion` on its left, seen from outside the model. The triangles beside the curve tell it, each side by the length of the curve they lie along. Where `leftRegion` is empty, or no such region lies along the curve on this specimen, the way that reaches the landmark `via` sooner. When the two ways to `via` differ by less than 10 % of the curve's length, or the region lies along the two sides by lengths less than 10 % apart (`GM_WAY_ROUND_SHARE`), the points are made and the curve is to be looked at (`uncertain`): a landmark about half-way round is reached sooner one way on one specimen and the other way on the next. With neither, the curve lacks its ends (`curve_ends`).
   * `patches`: by the template. `count`: 10 to 2000.
+* **The lists by one specimen's own annotations** ("Use this specimen as the template"; `GM_LIST_PARAMETERS`), on a core or a generic specimen: its landmarks whose names are given once; the curves and regions that are the only ones of their type, with 20 and 100 points. An open curve goes between the landmarks nearest its two ends, a closed one from the landmark nearest it, none of them further than 10 % of the curve's length. `leftRegion` is the first region of the list that lies along the closed curve on one side only; without one, `via` is the next nearest landmark. A curve that lacks a landmark, or a way round, is listed with `on` false. The template's points are then laid. All of it is one step.
 * `template`: the specimen the points were laid on, by the model's path and checksum, and the `seed` they were laid by. `patches`: per item of `patches`, in order, each point's triangle and barycentric coordinates and its place in original coordinates (`point`; `face` is the triangle's number in the app's mesh, whose order may not be the file's). `anchors`: its fixed and curve points in order. The two hashes: of those anchors, and of the annotations the regions come from.
 
 A landmark, curve or region type that a specimen lacks, or has more than one of, makes the specimen incomplete, with its reason.
@@ -791,16 +844,26 @@ The points, in their order. None can be moved on its own; a change of the config
 
 **A flake by the grid:**
 
-1. **Fixed**: `pop`, `platform_left`, `platform_right` (as asked for), then the user's own landmarks.
+1. **Fixed**: `pop`, `platform_left`, `platform_right` (as asked for), then the landmarks of the list, in its order.
 2. **Curves**, equally spaced, both ends among them. A curve's end is a single point: the fixed landmark, or, when that is left out, a point (kind `curve`) written where it is first needed.
    * `edge`: from the left end, by the distal end, to the right end (clockwise with the dorsal face toward the viewer). A closed curve is cut at the points nearest the ends, and the part reaching further distally taken. Without platform ends it begins and ends at the point of percussion, clockwise.
    * `platform_left_pop`, `platform_pop_right` (the inner rim), `platform_right_left` (the outer rim): the closed platform outline, parted at the points nearest the three landmarks; each part ends on its landmark.
-   * Then the user's own sets of semilandmarks.
+   * Then the curves of the list, in its order, their points named `<type>_<n>` with their type as `set_id`; an end that has not been written yet comes where it is first needed.
 3. **Surfaces**, row by row:
    * `ventral`, `dorsal`: in the technological frame (the lines are cast at the whole mesh, so a back, told apart or not, gives the dorsal face the same points). The polygon of the edge and the inner rim (a point platform: the edge alone) in the XY plane. Row i of R at Y = Ymin + i/(R+1) × (Ymax − Ymin); between the row's leftmost and rightmost crossings of the polygon, column j of C at i/(C+1). A line along Z there: the lowest crossing of the mesh for the ventral face, the highest for the dorsal.
    * `platform`: the plane fitted to the platform region's vertices, weighted by area, its normal n away from the flake's middle; u the direction from the left end to the right in it, v = n × u from the inner rim to the outer. Column j of C at j/(C+1) between the two ends' u; row i of R at i/(R+1) from the inner rim to the outer along v; down n onto the region's triangles.
 
-**By a template** (a core, a general specimen, a flake by `template`): the fixed and curve points as above, or as the lists say, then the patches. A flake's anchors are its fixed landmarks and the curve points of the edge and the outline.
+Without an item in its lists a flake's points, their order and their numbers are those of before stage 34m; a landmark or a set of semilandmarks of the user's own is no longer added by itself.
+
+**By the grid in the specimen frame** (a core or a generic specimen with `coreMethod` `grid`; `compute/frameGrid.ts`). It needs `specimen.frame` and no annotation. R rows and C columns, as seen from the front (along −Z, Y up); 2RC + 2R + 2C points, 576 with 16 and 16, all `fixed` (none slides), named and ordered so, i from below and j from the left:
+
+1. `front_i_j`, then `back_i_j`, row by row. Row i at Ymin + i/(R+1) × (Ymax − Ymin) of the model along Y. The plane across Y there cuts the model; the cut's points of lowest and highest X are the row's two ends, and column j stands at j/(C+1) of the way between them. There the point of the cut with the highest Z is the front's, the one with the lowest the back's.
+2. `outline_left_i`, then `outline_right_i`: the ends of the rows.
+3. `outline_top_j`, then `outline_bottom_j`: at the columns of the uppermost row the highest point (Y) of the cut across X, at those of the lowest row the lowest. The single highest point of the model is not used: on a straight cutting edge it jumps from one corner to the other.
+
+Where the line at a column meets the mesh an odd number of times one of the faces has a hole, and that face's point is missing (`front_miss`, `back_miss`, `outline_miss`, with how many in `details`); the specimen is exported with `NA` there. The points go with the frame, so the frame's front and top have to be right on every specimen first ("To check" in the app, `checked` in `frames.csv`). A core of nearly round outline, such as a Levallois core, has no narrow end to go by: set its top by the arrow of its main scar (Orientation ▸ Vertical axis ▸ Arrow).
+
+**By a template** (a core or a generic specimen with `coreMethod` `template`, a flake with `surfaceMethod` `template`): the fixed and curve points as above, or as the lists say, then the patches. A flake's anchors are its fixed landmarks and the curve points of the edge and the outline.
 
 * **Laying**, on the template, region by region: `20 × count` candidates drawn by area with the seed (mulberry32; the n-th patch by `seed + n`), those nearer the region's boundary than `0.5 × s` left out (`s = sqrt(area / count)`), then farthest-point sampling (Euclidean), the first the first candidate left. The order taken is the points' order. Laying again goes on to the next seed. Parameters: `GM_TEMPLATE_PARAMETERS`.
 * **Passing on**, to any other specimen: with at least 4 anchors, a similarity (Kabsch and one scale, never a mirror image) takes the template's anchors and points onto the specimen's; a thin-plate spline fits what is left at the anchors (the displacements; kernel `U(r) = r`; the affine part the least-norm solution by the pseudo-inverse, relative cutoff `1e-8`, so anchors in a plane leave what lies across it to the similarity); then each point goes to the nearest place on the triangles of its region. Pairs repeating an anchor count once. Parameters: `TPS_PARAMETERS`.
@@ -808,9 +871,9 @@ The points, in their order. None can be moved on its own; a change of the config
 * The template's own points are those laid. Every specimen has the same rows; what it lacks has `missing: true` and no coordinates (`null` in the file, `NA` in the exports).
 * A flake's patch of type `dorsal` takes its backs with it: the dorsal region and every `back` region, laid on and projected onto together.
 
-**Derived** (`derived.gm`): `config` (as above, of `template` only `file`, `sha256`, `seed`, the two hashes and `points`, how many), `complete`, `missing` (codes, below), `rows` (`{ index, name, kind, setId, point }`, original coordinates; `kind`: `fixed`, `curve` or `surface`), `curves` (`[before, slide, after]` by point number from 1), `surfaces` (point numbers). A result saved before the lists has in `config` the grid's fields alone. By a template also: `method: "template"`, `details` (`{ code, name }`: which landmark, curve or region a code is about), `flagged` (point numbers), `key` (a hash of what the points are made from: the template's points and anchors, the specimen's anchors, regions and mesh, the configuration's version; while it is the same a summary uses them), and in `rows` `setIndex` (the number within its curve), `flagged` and `missing`. By the grid `method: "grid"`.
+**Derived** (`derived.gm`): `config` (as above, of `template` only `file`, `sha256`, `seed`, the two hashes and `points`, how many), `complete`, `missing` (codes, below), `rows` (`{ index, name, kind, setId, point }`, original coordinates; `kind`: `fixed`, `curve` or `surface`), `curves` (`[before, slide, after]` by point number from 1), `surfaces` (point numbers). A result saved before the lists has in `config` the grid's fields alone. By a template also: `method: "template"`, `details` (`{ code, name }`: which landmark, curve or region a code is about), `flagged` (point numbers), `key` (a hash of what the points are made from: the template's points and anchors, the specimen's anchors, regions and mesh, the configuration's version; while it is the same a summary uses them), and in `rows` `setIndex` (the number within its curve), `flagged` and `missing`. By the grid `method: "grid"`. Points of a grid have `row` and `col` in `rows` (a point of the outline of the specimen frame's grid one of the two; numbers from 1), and what the specimen frame's grid lacks has `missing` and in `details` how many points (`n`). `uncertain`: the types of the closed curves whose way round is to be looked at; absent when there are none. `key` goes with the grid in the frame too, made from the frame, the numbers of rows and columns and the mesh.
 
-`missing`: `technological_axis`, `platform_ends`, `edge`, `platform_outline` (a closed one), `platform_region`, `ventral_miss`, `dorsal_miss`, `platform_miss` (a point finds no triangle), `point_count`; `landmark_missing`, `landmark_ambiguous`, `curve_missing`, `curve_ambiguous`, `curve_ends` (a row without its ends), `region_missing`, `region_ambiguous`, `no_template`, `template_missing` (its model is not in the folder: nothing is passed on), `template_stale` (the lists no longer match what was laid), `too_few_anchors`, `no_fit`. By the grid a specimen lacking any of them has no GM exports; in a summary it is listed instead, with `point_count` for one whose number of points differs from the others' (the user's own landmarks). By a template it is exported with `NA` where it lacks, and listed in the manifest's `gmIncomplete`; only a specimen with no point at all is left out.
+`missing`: `technological_axis`, `platform_ends`, `edge`, `platform_outline` (a closed one), `platform_region`, `ventral_miss`, `dorsal_miss`, `platform_miss` (a point finds no triangle), `point_count`; `landmark_missing`, `landmark_ambiguous`, `curve_missing`, `curve_ambiguous`, `curve_ends` (a row without its ends), `region_missing`, `region_ambiguous`, `no_template`, `template_missing` (its model is not in the folder: nothing is passed on), `template_stale` (the lists no longer match what was laid), `too_few_anchors`, `no_fit`; `no_frame`, `front_miss`, `back_miss`, `outline_miss` (the grid in the specimen frame). By a flake's grids a specimen lacking any of them has no GM exports; in a summary it is listed instead, with `point_count` for one whose number of points, or way of making them, differs from the others'. By a template, or by the grid in the specimen frame, it is exported with `NA` where it lacks, and listed in the manifest's `gmIncomplete`; only a specimen with no point at all is left out.
 
 ## Surface region
 
@@ -823,6 +886,10 @@ The points, in their order. None can be moved on its own; a change of the config
 * The curves split the surface into pieces: each curve is turned into mesh edges (each point to
   its nearest vertex, gaps joined by shortest paths over mesh edges), and triangles are grouped
   across all other edges. A region is the piece that holds its `seed` (the clicked surface point).
+  The nearest vertex is the nearest corner of the triangle nearest the point. A point on an edge or
+  at a corner of the mesh is as near to several triangles: of these the one counts whose vertex numbers,
+  sorted by size, come first (vertices are numbered as a PLY file lists them, and as the triangles of an
+  STL or OBJ file first use them). The same goes for a seed.
 * `type`, in two layers. **Lower** (the pieces between all the curves): `scar` (worked), `cortex`, `joint` (unworked surfaces), `damage`, `retouch` (see "Retouch layers"); **a value that is none of the codes is the annotator's own text**, a type of the lower layer. **Upper** (the pieces between the boundary curves alone): `flaking_surface` and `platform` on a core, whose boundary curves are its `core_edge` curves; `platform`, `ventral`, `dorsal` and `back` on a flake, whose boundary curves are its `edge`, `platform_outline` and `back_ridge` curves. The lower layer is cut along every curve the upper one is, so a lower region lies wholly in one upper piece; a scar crossing a boundary is two pieces (two regions, which may name the same `scarId`). Two regions in one piece of the same layer are a conflict; a region and the part it lies in are not. A scar region links
   to a scar (`scarId`): the one whose arrow starts in it, or a scar without a direction created
   with the region.
@@ -858,22 +925,13 @@ The points, in their order. None can be moved on its own; a change of the config
 
 ```json
 { "id": "…", "name": "apex", "point": [12.1, -3.4, 8.8], "note": "", "createdAt": "…", "modifiedAt": "…" }
-{ "id": "…", "label": "SL1", "curveId": "…", "count": 10, "startLandmarkId": "…", "endLandmarkId": null, "createdAt": "…", "modifiedAt": "…" }
 ```
 
-* `note` (fixed landmarks, those of a flake's own too): the annotator's free text, may be empty; a file written before it has none (read as empty). Last column of `landmarks.csv`. Semilandmark sets have no note.
-* Fixed landmarks: a surface point (snapped onto the nearest place of a ridge or valley when the snap setting
+* `note` (those of a flake's own too): the annotator's free text, may be empty; a file written before it has none (read as empty). Last column of `landmarks.csv`.
+* A surface point (snapped onto the nearest place of a ridge or valley when the snap setting
   says so) and a free name. Their order in the list is the export order.
-* Curve semilandmarks: `count` points at equal arc length along the curve's traced points. With a
-  start and / or end landmark, the stretch runs between the points of the curve nearest to them,
-  which are left out (they are fixed landmarks); the first and last semilandmarks slide against
-  them. Without them, an open curve runs to its ends (included; with one landmark, to the end
-  farther from it), and those end points do not slide; a closed curve goes once round from its
-  first point and its points slide round the loop; with one landmark, once round from it; with two,
-  from the start to the end in the direction the curve was drawn. The points follow the curve and
-  the landmarks whenever they change. Deleting a landmark clears it from the sets.
-* Sliding is done in R (`geomorph::gpagen(curves = …)`, `Morpho::procSym`); the app only writes
-  the definition.
+* Points along curves and on surfaces are asked for in the configuration of geometric morphometrics ("Geometric morphometrics"). Sliding is done in R
+  (`geomorph::gpagen(curves = …, surfaces = …)`, `Morpho::slider3d`); the app only writes the definition.
 
 ## Fitted plane
 
@@ -1134,19 +1192,23 @@ specimen_id,curve_id,point_index,x,y,z,arc_length,anchor,waviness,roughness,shar
 `arc_length` is the distance along the curve from its first point, `anchor` is `true` for
 points placed by the annotator, and `length` is the whole curve (for a closed curve including
 the segment back to the first point). `waviness` and `roughness`: how far P₈ lies from P₄ there, and P₁₀₀ from P₈ (see "Edge sinuosity"), in the unit, interpolated between the 1000 places along the
-length in the plane; `sharp`: whether the nearest place is, `true` or `false`. All three are empty for a curve that is open or whose edge angles are not measured. `edge_sinuosity.csv` has the means over
+length in the plane; `sharp`: whether the nearest place is, `true` or `false`. Open curves have them from the ring they make together. All three are empty for a curve of no edge that is measured, and where open curves make no ring. `edge_sinuosity.csv` has the means over
 the sharp part; an example of others is given there.
 
 Specimen frame (`<specimen>_frames.csv`, one row; the folder's summary, `frames.csv`, has one per project file, also without a frame):
 
 ```
-specimen_id,source,x_axis_x,x_axis_y,x_axis_z,y_axis_x,y_axis_y,y_axis_z,z_axis_x,z_axis_y,z_axis_z,origin_x,origin_y,origin_z
+specimen_id,source,x_axis_x,x_axis_y,x_axis_z,y_axis_x,y_axis_y,y_axis_z,z_axis_x,z_axis_y,z_axis_z,origin_x,origin_y,origin_z,length,width,thickness,unit,checked
 ```
 
 `source` is `specimen.frame.source` (see "Specimen": `normals` for "Automatic", `vertices` for "Whole-model plane", `model` for "Model file axes"). The axes are unit vectors and the origin a point, all in the model file's coordinates, to nine
 decimals. The rows of R are the X, Y and Z axes, and a point p of the model file has the specimen coordinates **R · (p − origin)**
 (+Z toward the viewer, +Y up, +X to the right); back again, p = Rᵀ · q + origin. This is `specimen.frame.matrix`, whose last column is
-−R · origin. Without a frame `source` and all the numbers are empty.
+−R · origin. `length`, `width` and `thickness`: the size of the model along the frame, its ranges along Y, X and Z, in `unit` (for a flake with a specimen frame too). `checked`: `1` when the frame was set by hand
+or has been looked at and confirmed, `0` when it still is to be (see "Specimen"). Without a frame everything after `specimen_id` is empty.
+
+**These are not the length, width and thickness of `measurements.csv`**, the morphological ones, which are the same however the specimen lies. Those along the frame are what is
+wanted where the specimen has an up and a front, as a handaxe does, and are only as good as its orientation: use the rows with `checked` 1.
 
 Every other file keeps the model file's coordinates. To have the points of the curves in the specimen frame, in R:
 
@@ -1165,6 +1227,49 @@ to_frame <- function(d, f) {
 framed <- frames[!is.na(frames$x_axis_x), ]
 out <- do.call(rbind, lapply(seq_len(nrow(framed)), function(i)
   to_frame(curves[curves$specimen_id == framed$specimen_id[i], ], framed[i, ])))
+```
+
+Widths and thicknesses along the length (`<specimen>_profile.csv`, 99 rows; the folder's summary, `profile.csv`, has those of every project file with a frame):
+
+```
+specimen_id,frame,position_pct,y,left,right,back,front,unit
+```
+
+The model is cut across its length at every 1 % of it (`parameters.profile.STEP_PCT` in the manifest), from 1 to 99: `position_pct` 0 is its lowest place along the frame's Y and 100 its highest, as a section's position
+"from the lower end". `frame`: `specimen` (`specimen.frame`, a core's or a generic specimen's), or `technological` for a flake, whose 0 is the proximal end; without that frame there are no rows. `y`: the
+height; `left` and `right`: the lowest and highest X of what is cut there, `back` and `front`: the lowest and highest Z, all in the frame's coordinates and in `unit` (`unspecified` where none is stated). So
+**the width there is `right − left` and the thickness `front − back`**, over all the pieces where the cut has several (between the lobes of a bilobate piece the gap is in it). The four are empty at a height where nothing is cut. The mesh need not be closed.
+The rows are worked out for the export: they are neither shown nor stored in the project file.
+
+*Which way round it lies.* Turned over (the other face in front) a specimen has the same widths and thicknesses, `left` and `right`, `back` and `front` changing places. Upside down, the upper end's are the lower end's: row k is what row 100 − k was. So check
+the orientation first. A specimen of a nearly round outline, such as many Levallois cores, has no long axis of its own, and the sizes along one mean little: use the morphological
+ones of `measurements.csv`.
+
+The measures a handaxe's outline is described by, one row a specimen, from the checked ones, in R. These are quantities of the kind Roe used (1968, *Proceedings of the Prehistoric Society* 34: 1–82); with the point up, 80 % is a fifth of
+the length from the tip:
+
+```r
+frames <- read.csv("frames.csv")
+profile <- read.csv("profile.csv")
+# the specimens whose orientation has been checked (in a summary, an observer's own rows by `annotator`)
+key <- intersect(c("specimen_id", "annotator"), names(frames))
+checked <- frames[!is.na(frames$checked) & frames$checked == 1, c(key, "length", "width", "thickness")]
+p <- merge(profile[profile$frame == "specimen", ], checked, by = key)
+p <- p[order(p$position_pct), ]
+p$across <- p$right - p$left
+p$through <- p$front - p$back
+at <- function(d, pct, what) d[[what]][match(pct, d$position_pct)]
+shape <- do.call(rbind, lapply(split(p, p[key], drop = TRUE), function(d) data.frame(
+  d[1, c(key, "length", "width", "thickness")],
+  width_20 = at(d, 20, "across"), width_50 = at(d, 50, "across"), width_80 = at(d, 80, "across"),
+  thickness_80 = at(d, 80, "through"),
+  widest_at = d$length[1] * d$position_pct[which.max(d$across)] / 100)))   # from the lower end
+shape <- transform(shape,
+  width_length = width / length,              # how elongated
+  thickness_width = thickness / width,        # how refined
+  upper_lower = width_80 / width_20,          # how pointed
+  widest_length = widest_at / length)         # where the widest place lies
+rownames(shape) <- NULL
 ```
 
 Automatic measurements (`<specimen>_measurements.csv`, one row):
@@ -1256,46 +1361,49 @@ Retouch layers (`<specimen>_retouch_angles.csv`, long format: one row per statio
 specimen_id,curve_id,station,position,retouch_region,retouch_layer,distance,method,angle_deg,working_edge
 ```
 
-Geometric morphometrics (see "Geometric morphometrics"): the coordinates as the landmarks' (`<specimen>_gm_landmarks.tps`, `.fcsv`, `.csv`; `kind` also `surface`, `set_id` the curve or grid), and for geomorph's sliding:
+Geometric morphometrics (see "Geometric morphometrics"), in the export's subfolder `gm/`: one item of the dialog writes the coordinates and the definitions that go with them, for geomorph:
 
 ```
+specimen_id,index,name,kind,set_id,x,y,z,row,col     <specimen>_gm_landmarks.csv (kind: fixed, curve or surface; set_id: the curve, the part of a grid or the patch; row, col: of a point of a grid, one of them for a point of an outline, else empty)
 before,slide,after      <specimen>_gm_curves.csv (by point number from 1; the ends of a curve do not slide)
 index                   <specimen>_gm_surfaces.csv
-left,right              <specimen>_gm_land_pairs.csv (a flake by the grid only: its points in left–right pairs)
+left,right              <specimen>_gm_land_pairs.csv (by a grid only: its points in left–right pairs)
 ```
+
+A second item, "Other formats", off at first, adds `<specimen>_gm_landmarks.tps` and `<specimen>_gm_landmarks.fcsv`, as the landmarks'. A file that has none of its kind to list is not written. When a single file is downloaded by itself it is in no folder, and has the same name.
 
 `gm_land_pairs.csv` pairs each point of a flake's grid configuration with its mirror image across the technological frame's X = 0, by the
 same point numbers, the left point (technological X < 0 on a symmetric flake) first: the platform's two ends; along the edge (from its left
 end by the distal end to its right end) the i-th point and the i-th from the end; the platform outline's stretch from the left end to the
 point of percussion against the stretch from it to the right end, reversed; the outline's outer rim against itself, reversed; in each row
 of the ventral, dorsal and platform grids the j-th column and the j-th from the other side. Points on the middle (the point of percussion,
-a middle point of the edge or rim, a middle column) are not listed, nor are the user's own landmarks and sets. Not written by a template,
-nor for a core or a generic specimen. For Procrustes analysis of object symmetry (Klingenberg, C. P., Barluenga, M., & Meyer, A. (2002). Shape analysis of symmetric structures: quantifying variation among individuals and asymmetry. *Evolution*, 56(10), 1909–1920), e.g. in R:
+a middle point of the edge or rim, a middle column) are not listed, nor are the landmarks and curves of the lists. By the grid in the specimen frame: in each row of the front and of the
+back the j-th column and the j-th from the other side, the two ends of each row, and the top and the bottom column by column. Not written by a template. For Procrustes analysis of object symmetry (Klingenberg, C. P., Barluenga, M., & Meyer, A. (2002). Shape analysis of symmetric structures: quantifying variation among individuals and asymmetry. *Evolution*, 56(10), 1909–1920), e.g. in R:
 
 ```r
 library(geomorph)
-lm  <- read.csv("site_gm_landmarks.csv")       # summary export: every specimen, the same points
-pairs <- as.matrix(read.csv("gm_land_pairs.csv"))
+lm  <- read.csv("gm/gm_landmarks.csv")         # summary export: every specimen, the same points
+pairs <- as.matrix(read.csv("gm/gm_land_pairs.csv"))
 p <- max(lm$index); ids <- unique(lm$specimen_id)
 A <- array(NA, c(p, 3, length(ids)), dimnames = list(NULL, c("x", "y", "z"), ids))
 for (s in ids) { d <- lm[lm$specimen_id == s, ]; A[d$index, , s] <- as.matrix(d[, c("x", "y", "z")]) }
-curves <- as.matrix(read.csv("gm_curves.csv")); surfaces <- read.csv("gm_surfaces.csv")$index
+curves <- as.matrix(read.csv("gm/gm_curves.csv")); surfaces <- read.csv("gm/gm_surfaces.csv")$index   # (the grid in a specimen frame has neither)
 gpa <- gpagen(A, curves = curves, surfaces = surfaces)
 sym <- bilat.symmetry(A = gpa$coords, ind = dimnames(gpa$coords)[[3]], object.sym = TRUE, land.pairs = pairs)
 summary(sym)   # the symmetric component and the fluctuating asymmetry
 ```
 
-By a template the table has two more columns, what is missing is `NA` in all three coordinate files, and there is what Morpho's `slider3d` takes:
+By a template the table has two more columns before the last two, what is missing is `NA` in all three coordinate files, and there is what Morpho's `slider3d` takes:
 
 ```
-specimen_id,index,name,kind,set_id,x,y,z,set_index,flagged     <specimen>_gm_landmarks.csv (name: the landmark, curve type or region type; index: the point's number in the specimen; set_index: within its curve or patch; flagged: 0 or 1)
+specimen_id,index,name,kind,set_id,x,y,z,set_index,flagged,row,col     <specimen>_gm_landmarks.csv (name: the landmark, curve type or region type; index: the point's number in the specimen; set_index: within its curve or patch; flagged: 0 or 1)
 index                   <specimen>_gm_smvector.csv (SMvector: the points that slide along a curve)
 outline,index           <specimen>_gm_outlines.csv (outlines: each curve's points in order, ends included)
 index                   <specimen>_gm_surp.csv (surp: the same as gm_surfaces.csv)
 specimen_id,model       <specimen>_gm_models.csv (the path of each specimen's model, within the folder, for sur.path)
 ```
 
-By the grid the files and their bytes are as they always were. The summary of a folder has one `gm_landmarks.csv` and `gm_landmarks.tps` of its specimens (all by the same way of making the points, and with as many), and one definition of each.
+A flake's files by the grid are, but for the last two columns, what they always were (a specimen without items in the lists). The summary of a folder has one `gm/gm_landmarks.csv` of its specimens (all by the same way of making the points, and with as many), and one definition of each; with "Other formats" one `gm/gm_landmarks.tps` of them all, and a `gm/<specimen>_gm_landmarks.fcsv` for each, since Slicer's markups hold one specimen's points. Without the item no points are made for the summary.
 
 Working edges (`<specimen>_working_edges.csv`, one row per working edge of each curve measured, and one per such curve without any, `working_edge` empty; see "Working edges"; lengths in the coordinate unit, the volume in unit³, ratios as 0 to 1; a flake's curves of other types have no row; a core or a generic specimen has a row per curve measured, its columns from `retouched_length` to `edge_curvature_depth` empty):
 
@@ -1343,43 +1451,54 @@ aggregate(angle_deg ~ specimen_id + method + distance_pct, data = angles[retouch
 # (in a summary with several annotators, add annotator beside specimen_id)
 ```
 
-Edge sinuosity (`<specimen>_edge_sinuosity.csv`, one row for each curve whose edge angles are measured, also one without values; see "Edge sinuosity"):
+Edge sinuosity (`<specimen>_edge_sinuosity.csv`, one row for each edge measured, also one without values: a closed curve, or the open curves of one type together; see "Edge sinuosity"):
 
 ```
-specimen_id,curve_id,curve_type,length,extent,waviness_pct,roughness_pct,sharp_pct,unit
+specimen_id,curve_id,curve_type,closed,length,extent,waviness_pct,roughness_pct,sharp_pct,unit
 ```
 
-`length`: the curve's, as in `curves.csv`. `extent`: L, its greatest length across, in the plane fitted to it. `waviness_pct` and `roughness_pct` in % of L, `sharp_pct` in % of the edge. An open curve has its `length` alone;
-one without a sharp part has `extent` and a `sharp_pct` of 0, and no waviness or roughness.
+`curve_id`: a closed curve's label, or those of the open curves the edge is made of, joined by `+` (`C1+C2`); `closed`: `true` or `false`. `length`: the curve's, as in `curves.csv`, of several curves their sum. `extent`: L, the ring's greatest length across, in its plane. `waviness_pct` and `roughness_pct` in % of L; `sharp_pct`: what was drawn and is sharp, in % of the way all round. Open curves that make no ring have their `length` alone;
+an edge without a sharp part has `extent` and a `sharp_pct` of 0, and no waviness or roughness.
 
 Each specimen's waviness and roughness, and the same over other parts of the edge, in R. The points of a curve are not evenly apart, so each counts by the stretch of the curve it stands for:
 
 ```r
 edges <- read.csv("edge_sinuosity.csv")
-edges[c("specimen_id", "curve_id", "waviness_pct", "roughness_pct", "sharp_pct")]   # over the sharp part
+edges[c("specimen_id", "curve_id", "waviness_pct", "roughness_pct", "sharp_pct")]   # over the sharp part of what was drawn
 
 curves <- read.csv("curves.csv")
-key <- function(d) paste(d$specimen_id, d$curve_id)
-curves$extent <- edges$extent[match(key(curves), key(edges))]
+# the edge each curve is of, and that edge's greatest length across: "C1+C2" is the edge of C1 and of C2
+pieces <- strsplit(edges$curve_id, "+", fixed = TRUE)
+row <- rep(seq_along(pieces), lengths(pieces))
+row <- row[match(paste(curves$specimen_id, curves$curve_id), paste(edges$specimen_id[row], unlist(pieces)))]
+curves$edge <- edges$curve_id[row]
+curves$extent <- edges$extent[row]
 curves$sharp <- as.logical(curves$sharp)
-measured <- curves[!is.na(curves$waviness), ]
-# the means over some of a curve's points, in % of its greatest length across
-over <- function(d, use) {
-  n <- nrow(d)
-  # half the way to the point before and half the way to the next, on round the curve
-  w <- (c(d$arc_length[-1], d$length[1]) - c(d$arc_length[n] - d$length[1], d$arc_length[-n])) / 2
-  data.frame(d[1, c("specimen_id", "curve_id")],
-             waviness_pct = 100 * weighted.mean(d$waviness[use], w[use]) / d$extent[1],
-             roughness_pct = 100 * weighted.mean(d$roughness[use], w[use]) / d$extent[1])
+# how much of its curve a point stands for: half the way to the point before and half the way to the next, on round a closed curve
+curves$stands_for <- NA
+for (d in split(seq_len(nrow(curves)), paste(curves$specimen_id, curves$curve_id))) {
+  at <- curves$arc_length[d]
+  n <- length(d)
+  round <- as.logical(curves$closed[d[1]])
+  before <- if (round) at[n] - curves$length[d[1]] else at[1]
+  after <- if (round) curves$length[d[1]] else at[n]
+  curves$stands_for[d] <- (c(at[-1], after) - c(before, at[-n])) / 2
 }
-by_curve <- split(measured, key(measured))
-# all round the edge, the blunt part with it
-all_round <- do.call(rbind, lapply(by_curve, function(d) over(d, rep(TRUE, nrow(d)))))
-# one stretch alone: here the second quarter of the edge, from the curve's first point on
-stretch <- do.call(rbind, lapply(by_curve, function(d) over(d, d$arc_length >= 0.25 * d$length & d$arc_length <= 0.5 * d$length)))
-# the sharp part again: as in edge_sinuosity.csv, but for the points not being its 1000 places (within about 2 %)
-sharp_part <- do.call(rbind, lapply(by_curve, function(d) over(d, d$sharp)))
-# (in a summary with several annotators, match annotator as well: in key, and beside specimen_id)
+measured <- curves[!is.na(curves$waviness), ]
+# the means over some points of an edge, in % of its greatest length across
+over <- function(d, use) {
+  data.frame(d[1, c("specimen_id", "edge")],
+             waviness_pct = 100 * weighted.mean(d$waviness[use], d$stands_for[use]) / d$extent[1],
+             roughness_pct = 100 * weighted.mean(d$roughness[use], d$stands_for[use]) / d$extent[1])
+}
+by_edge <- split(measured, paste(measured$specimen_id, measured$edge))
+# all that was drawn, a blunt part with it
+all_drawn <- do.call(rbind, lapply(by_edge, function(d) over(d, rep(TRUE, nrow(d)))))
+# one stretch alone: here the second quarter of each curve, from its first point on
+stretch <- do.call(rbind, lapply(by_edge, function(d) over(d, d$arc_length >= 0.25 * d$length & d$arc_length <= 0.5 * d$length)))
+# the sharp part again: as in edge_sinuosity.csv, but for the points not being its 1000 places (the waviness within about 1 %, the roughness within about 5 %)
+sharp_part <- do.call(rbind, lapply(by_edge, function(d) over(d, d$sharp)))
+# (in a summary with several annotators, add annotator beside specimen_id throughout)
 ```
 
 Relations (`<specimen>_relations.csv`, one row each; scars by label; `relation` is `a_cuts_b`
@@ -1397,18 +1516,14 @@ empty when the sequence is not ordered):
 specimen_id,series_id,series_order,scar_id,order_in_series
 ```
 
-Landmarks — all four files list the same points in the same order (fixed landmarks in list order,
-then each semilandmark set), numbered from 1:
+Landmarks — all three files list the named landmarks in the order of the list, numbered from 1:
 
 * `<specimen>_landmarks.tps`: `LM3=<n>`, one `x y z` line per point, `ID=<specimen>`.
 * `<specimen>_landmarks.fcsv`: 3D Slicer markups (`# Markups fiducial file version = 4.11`,
-  `# CoordinateSystem = LPS`), label = name, description = set label; coordinates as in the mesh
+  `# CoordinateSystem = LPS`), label = name; coordinates as in the mesh
   file (Slicer reads model files as LPS by default).
-* `<specimen>_landmarks.csv`: `specimen_id,index,name,kind,set_id,x,y,z,note` (`kind` is `fixed` or
-  `curve`; `note` of a fixed landmark, empty for semilandmarks). The points for geometric morphometrics
-  (`gm_landmarks.csv`) have no `note`.
-* `<specimen>_sliders.csv`: `before,slider,after`, one row per sliding semilandmark, by `index`
-  (geomorph's `curves` matrix: `as.matrix(read.csv(…))`).
+* `<specimen>_landmarks.csv`: `specimen_id,index,name,kind,set_id,x,y,z,note` (`kind` is `fixed` and `set_id`
+  empty, as for a landmark among the points for geometric morphometrics). Those (`gm_landmarks.csv`) have no `note`.
 
 Observer agreement (compare mode; not part of the project file):
 
@@ -1423,10 +1538,10 @@ Observer agreement (compare mode; not part of the project file):
   `pop_distance`, between the two points of percussion, in the coordinate unit, and `angle_deg`, between the two axes' directions
   start → end, 0–180°; the ends are not compared, they only set the direction; no `all` row), `region` (type: `iou` by area;
   scar region pairs likewise), `region_type` (`all`: `agreement`, kappa, `area` typed by both), `landmark` (by the name
-  `landmarks.csv` gives it: `distance`), `semilandmark` (`<set>_<k>`: `distance`), `measurement` (manual measurements, by label:
+  `landmarks.csv` gives it: `distance`), `measurement` (manual measurements, by label:
   `difference` = b − a). Empty values are undefined (e.g. κ when only one category occurs).
 
-Only what the observers annotated is compared: arrows, scar attributes, relations, curves, regions, landmarks, semilandmarks, the
+Only what the observers annotated is compared: arrows, scar attributes, relations, curves, regions, landmarks, the
 technological axis and manual measurements. What is computed from them is not (fitted planes, which come from arrows, curves and
 regions compared already; the automatic measurements and a flake's measures; region areas and the cortex ratio); for those, the
 summary export has each project file's rows, told apart by `annotator`, to compare in R. Before 34d the table also had `plane` rows
@@ -1440,8 +1555,7 @@ distance (both resampled to `AGREEMENT_CURVE_MATCH_SAMPLES`, 32 points, for the 
 `AGREEMENT_CURVE_SAMPLES`, 128, for the distances written), both with the Hungarian method and a distance limit (default a tenth of
 the model's diagonal); scars known only by their regions through the scar regions' largest overlaps; fixed landmarks by the name they
 are exported with — a flake's two platform ends as `platform_left` and `platform_right`, each observer's by its own technological
-frame, so that two ends of the same name listed the other way round still pair by side (without a frame, by name); semilandmarks by
-set label and number; manual measurements by label and type. The technological axis needs no pairing (one per flake). Kappas: Cohen for two observers, Fleiss for all of them on
+frame, so that two ends of the same name listed the other way round still pair by side (without a frame, by name); manual measurements by label and type. The technological axis needs no pairing (one per flake). Kappas: Cohen for two observers, Fleiss for all of them on
 the scars of the first that every other has matched (relations: pairs of those scars that
 someone related; regions: triangles typed by all, weighted by area).
 
@@ -1457,8 +1571,9 @@ Folders. When a folder is open, the app keeps its own files in `LithicAnalyst/` 
     projects/<model path>.lithicanalyst.json     e.g. projects/site1/EXP03.ply.lithicanalyst.json
     exports/<YYYY-MM-DD_HHMMSS>/                  one new folder per export, never overwritten
       manifest.json, failures.csv (only when something failed)
-      measurements.csv, frames.csv, scar_vectors.csv …   (whole folder)
+      measurements.csv, frames.csv, profile.csv, scar_vectors.csv …   (whole folder)
       <specimen>_<kind>.csv …                     (one specimen)
+      gm/                                         the points for geometric morphometrics, of a folder or of one specimen
     figures/<YYYY-MM-DD_HHMMSS>/<model's subfolder>/<specimen>_figure.png|svg, manifest.json
 ```
 
@@ -1481,8 +1596,8 @@ Folders. When a folder is open, the app keeps its own files in `LithicAnalyst/` 
   exports, and "Download all project files" (`LithicAnalyst/projects/…`).
 * `manifest.json`: `app` (`name`, `version`, `author`: the authors, joined with commas, `license`, `repository`, `citation`: how to cite
   this version, APA style), `createdAt`, `scope` (`specimen` or `folder`), `folder`, `kind`
-  (`tables` or `figures`), `options` (figures: `format` and `figure`, the figure settings: `views`, `lightElevation`, `overlays` — `arrows`, `curves`, `planes`, `regions`, `landmarks`, `scaleBar`, `sections` (where the sections cut the model, marked on the views), `legend` (what the colours drawn stand for; `false` by default) —, `scale`, `dpi` and `background`: `white` or `transparent`), `parameters` (`flake`, `symmetry`, `edgeAngle`, `stationRegion`, `edgeSinuosity`, `measuredLine`, `retouchIndex`, `workingEdge`, `sampling`, `normalFrame`: the named parameters of the flake measurements, the symmetry references, the edge angles, the regions beside their stations, the waviness and roughness, the line measured, the retouch indices, the working edges, the settings of the measurements, with the `settings` themselves (see "Settings of the measurements"), and the frame by the surface normals; `defaultFrame`: the folder's default frame, `none`, `normals`, `vertices` or `model`; `gm`: the configuration; `gmTemplate`, `tps`: the laying's and the spline's; from 34d `flake` has `MIN_AXIS_EDGES`, `MIN_STRIP_TRIANGLES` and `BSA_REF_TRIM`, `edgeAngle` `LINE_REACH_EDGES` and `SLAB_MIN_EDGES`, `retouchIndex` `SLIVER_EDGES`), an export of the compare mode `options.agreement` (`distanceLimit`: the distance limit of the pairing, coordinate units, as it was set; `curveSamples` 128 and `curveMatchSamples` 32: how the curves were resampled), `gm` (`surfaceMethod`, `configVersion`, `template`: the template's model, `seed`), `gmSkipped` (`file`, `id`, `missing`: specimens left out of the coordinates of a summary), `gmIncomplete` (the same: those in it with `NA` where they lack), `specimens` (`id`, `file` = model path, `sha256`, `project`
-  = the project file used, `annotator`, `size_s` = its S in the coordinate unit, null without one, `surface_slab_mm` = the surface average's slab on its mesh, null without edge angles; a summary export lists each project file of a model, as its rows), `duplicateNames`, `failures` (`file`, `reason`) and
+  (`tables` or `figures`), `options` (figures: `format` and `figure`, the figure settings: `views`, `lightElevation`, `overlays` — `arrows`, `curves`, `planes`, `regions`, `landmarks`, `scaleBar`, `sections` (where the sections cut the model, marked on the views), `legend` (what the colours drawn stand for; `false` by default) —, `scale`, `dpi` and `background`: `white` or `transparent`), `parameters` (`flake`, `symmetry`, `edgeAngle`, `stationRegion`, `edgeSinuosity`, `measuredLine`, `retouchIndex`, `workingEdge`, `sampling`, `normalFrame`, `profile`: the named parameters of the flake measurements, the symmetry references, the edge angles, the regions beside their stations, the waviness and roughness, the line measured, the retouch indices, the working edges, the settings of the measurements, with the `settings` themselves (see "Settings of the measurements"), the frame by the surface normals and what the front goes by, and the heights of `profile.csv` (`STEP_PCT`); `defaultFrame`: the folder's default frame, `none`, `normals`, `vertices` or `model`; `gm`: the configuration; `gmTemplate`, `tps`: the laying's and the spline's; from 34d `flake` has `MIN_AXIS_EDGES`, `MIN_STRIP_TRIANGLES` and `BSA_REF_TRIM`, `edgeAngle` `LINE_REACH_EDGES` and `SLAB_MIN_EDGES`, `retouchIndex` `SLIVER_EDGES`), an export of the compare mode `options.agreement` (`distanceLimit`: the distance limit of the pairing, coordinate units, as it was set; `curveSamples` 128 and `curveMatchSamples` 32: how the curves were resampled), `gm` (how the points for geometric morphometrics were made: `method`, `grid` or `template`, null when none are asked for; `configVersion`; `grids`: by a grid the `rows` and `cols` of each face, by the `set_id` of its points, `ventral`, `dorsal` and `platform` or `front` and `back`; `template`: the template's model, and its `seed`; `framesToCheck`: by the grid in the specimen frame, how many of the specimens have a frame nobody has confirmed, else null), and of a summary `gmSkipped` (`file`, `id`, `missing`: specimens left out of the coordinates), `gmIncomplete` (the same: those in them with `NA` where they lack) and `gmUncertain` (`file`, `id`, `curves`: those with closed curves whose way round is to be looked at, by type), `specimens` (`id`, `file` = model path, `sha256`, `project`
+  = the project file used, `annotator`, `size_s` = its S in the coordinate unit, null without one, `surface_slab_mm` = the surface average's slab on its mesh, null without edge angles; a summary export lists each project file of a model, as its rows), `duplicateNames`, `framesToCheck` (`file`, `id`, `annotator`: the specimens, a summary export's project files, whose frame nobody has confirmed yet; left out when there are none), `failures` (`file`, `reason`) and
   `files` (the files of the export). `failures.csv`: `file,reason`.
 
 Summary export (the whole folder): one file per kind with the columns of the per-specimen files and, after `specimen_id`, `annotator`
@@ -1491,7 +1606,7 @@ has none, and the per-specimen files have none: their manifest names the annotat
 34d; before, only the model's own project file's): the model's own project file first, else the first found, then the model's other
 project files (other observers) by `annotator`; each with the results it stored, by the same rules; a model without a project file gets
 a fresh project's rows. `file` is the model's path. With one project file per model the tables are as before but for the `annotator`
-column. **The points of geometric morphometrics** (`gm_landmarks.csv`, `gm_landmarks.tps` and the other `gm_*` files, and
+column. **The points of geometric morphometrics** (the files in `gm/`, and
 `landmarks.tps`) stay one set per model, its first project file's: an analysis takes one configuration per specimen, and how observers'
 landmarks differ is the agreement's (`landmarks.csv`, a table, has each project file's rows). And — with several observers per model,
 told apart by `specimen.annotator` (else by the project file) —
@@ -1506,9 +1621,9 @@ reading the model when every one of them was written by the same version of the 
 either way. A project file marked `unfinished` (see "Derived results") is never used so: everything a table takes from the model is measured
 anew by its annotations: the measurements, the regions and their areas, the fitted planes, symmetry, the configuration, a flake's
 measures and angles, the edge angles, the retouch layers and indices, the working edges and the points of geometric morphometrics.
-What cannot be measured is left empty and listed in `failures`. So is what a file written before these did not store: with a plane of `region` and no `rms`, or arrows and
-regions of the upper layer and no `startRegions`, or a region without its `centroid`, the regions are found again on the model with what goes by them; with a closed curve whose edge angles are measured and no `edgeSinuosity`,
-that is measured. **What goes by the settings of the measurements** is always by the folder's as they are now (a folder without its file: each project's own): the angles, the BSA, the VI and
+What cannot be measured is left empty and listed in `failures`. **The sizes along the frames** (`length`, `width`, `thickness` of `frames.csv`, and `profile.csv`) are always measured on the model, whatever the project files stored, for every model a project file has a frame for. So is what a file written before these did not store: with a plane of `region` and no `rms`, or arrows and
+regions of the upper layer and no `startRegions`, or a region without its `centroid`, the regions are found again on the model with what goes by them; with an edge whose angles are measured and no `edgeSinuosity` by the present
+`parameters`, that is measured, and so are the symmetry references on open curves of a file that has not the present ones for them. **What goes by the settings of the measurements** is always by the folder's as they are now (a folder without its file: each project's own): the angles, the BSA, the VI and
 IPA, the reduction with its stations, and the columns of `working_edges.csv` that come from it. What a project file stored of them with other settings, or without saying
 which, is measured again on the model, as is every sweep, and the reduction of a flake that has retouch regions but no retouched station stored; where that fails the specimen is listed in `failures` and keeps its other values, and those are empty.
 
@@ -1520,10 +1635,10 @@ Symmetry (`<specimen>_symmetry.csv`, one row per symmetry reference; see "Symmet
 specimen_id,symmetry_id,source,source_id,volume_symmetry,area_symmetry,shape_symmetry,volume_a,volume_b,area_a,area_b,deviation_mean,deviation_rms,deviation_p95,unit,note
 ```
 
-`symmetry_id`: its label; `source`: `plane`, `curve` or `frame`; `source_id`: the plane's or curve's label, or `technological_x`, `specimen_x`,
+`symmetry_id`: its label; `source`: `plane`, `curve` or `frame`; `source_id`: the plane's label, the curve's, or those of the open curves the edge is made of (`C1+C2`), or `technological_x`, `specimen_x`,
 `specimen_y`, `specimen_z`; `volume_symmetry`, `area_symmetry`, `shape_symmetry`: 0–1, no unit (see "Symmetry"); volumes in `unit`³, areas
 in `unit`², the deviation in `unit`; empty when not computed or as the reasons say (an open mesh has no volume or shape symmetry and no
-volumes; a plane that does not cut the mesh, none of the three and no sides). Dropped in stage 34a: `optimized`, `angle_to_source_deg`,
+volumes; a plane that does not cut the mesh, none of the three and no sides; open curves that make no ring, nothing). Dropped in stage 34a: `optimized`, `angle_to_source_deg`,
 `offset_to_source` (the best plane of symmetry is gone) and `volume_ratio` (A / B: from `volume_a` and `volume_b` when needed).
 
 In the summary export, `flakes.csv` holds the flakes, from the `derived.flake` their project files stored
@@ -1549,6 +1664,12 @@ stored results read for a summary export, `derived.flake.frameSource`, `derived.
 The exports follow: `flakes.csv`'s `frame_source` `technological_axis`, its `retouch_axis` `technological`, `symmetry.csv`'s
 `source_id` `technological_x`, the manifest's `gmSkipped` / `gmIncomplete` `technological_axis`.
 
+## Taken out in 34m (format version 3 still)
+
+The sets of semilandmarks along curves that belonged to the landmarks: `annotations.semilandmarks`, `nextSemilandmarkNumber`, `sliders` and `sets` of
+`derived.landmarks`, the export `<specimen>_sliders.csv` and the comparison's `semilandmark` rows. A file that has them opens as one without. Such points
+are asked for by the configuration of geometric morphometrics, for every specimen alike (`gm.curves`), with `gm/gm_curves.csv` as their sliding definition.
+
 ## Changes from format version 2
 
 Format 3 adds `imports` (see "Imports"); a file of format 2 reads as one with none, and saving writes format 3. Nothing else
@@ -1565,7 +1686,7 @@ when reading, and saving writes format 2.
 | `annotations.scarVectors[]` with `start`, `end`, `startNormal`, `endNormal` at the top level of each item | `annotations.scars[]`; the four keys move into `vector`, which may be `null` |
 | `specimen` without `frame` | `specimen.frame` (matrix or `null`) |
 | no `derived` | `derived` (computed results) |
-| — | `specimen.type`, `flake`, `annotations.measurements`, `nextMeasureNumber`, `annotations.planes`, `nextPlaneNumber`, `annotations.sections`, `nextSectionNumber`, `annotations.regions`, `nextRegionNumber`, `annotations.relations`, `annotations.sequences`, `nextSequenceNumber`, `annotations.landmarks`, `annotations.semilandmarks`, `nextLandmarkNumber`, `nextSemilandmarkNumber`, `configuration` |
+| — | `specimen.type`, `flake`, `annotations.measurements`, `nextMeasureNumber`, `annotations.planes`, `nextPlaneNumber`, `annotations.sections`, `nextSectionNumber`, `annotations.regions`, `nextRegionNumber`, `annotations.relations`, `annotations.sequences`, `nextSequenceNumber`, `annotations.landmarks`, `nextLandmarkNumber`, `configuration` |
 | `annotations.curves`, `nextCurveNumber` optional | always written |
 
 The arrow CSV is unchanged.

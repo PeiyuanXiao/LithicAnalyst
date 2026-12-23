@@ -301,7 +301,7 @@ describe('corrections of the volumetric configuration', () => {
     // other specimen fields leave them
     expect(updateSpecimen(store, { notes: 'x' }, false)).toBe(false);
     expect(store.state.configuration).toEqual(before);
-    const frame = { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], source: 'view' };
+    const frame = { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], source: 'view', checked: true };
     expect(updateSpecimen(store, { frame }, false)).toBe(true);
     expect(store.state.configuration).toEqual({ roles: {}, joins: {}, surfaceType: {}, axis: {}, polarity: 'bipolar_opposed', model: 'box', biconeRef: null, bicone: { roles: {} } });
     store.history.undo();
@@ -372,7 +372,7 @@ describe('box of the volumetric configuration', () => {
     const mesh = boxMesh([36, 60, 24], 2);
     const base = surfaceMeasures(mesh.positions, mesh.index);
     // a frame turned a quarter on the page: X along the model's −Y, Y along its X
-    const frame = { matrix: [0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], source: 'view' };
+    const frame = { matrix: [0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], source: 'view', checked: true };
     const { box: b } = frameMeasures(mesh.positions, base, frame, [5, 0, 0]);
     expect(b).toEqual({
       frame: 'specimen',

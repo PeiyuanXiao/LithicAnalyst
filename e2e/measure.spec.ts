@@ -35,10 +35,9 @@ test('measures the size and shape of a closed model and exports them', async ({ 
   await measureMode(page);
   // numbers and units in columns of their own; the box 40 × 20 × 10: its space diagonal and the widths across it
   await expect(page.locator('#auto-length')).toHaveText('45.826');
-  await expect(page.locator('#auto-length-unit')).toHaveText('mm');
+  await expect(page.locator('#auto-size-table .measure-corner')).toHaveText('mm');
   await expect(page.locator('#auto-width')).toHaveText('39.036');
   await expect(page.locator('#auto-thickness')).toHaveText('17.889');
-  await expect(page.locator('#auto-frame')).toHaveCount(0);
   await expect(page.locator('#auto-area')).toHaveText('2800.00');
   await expect(page.locator('#auto-area-unit')).toHaveText('mm²');
   await expect(page.locator('#auto-volume')).toHaveText('8000.00');

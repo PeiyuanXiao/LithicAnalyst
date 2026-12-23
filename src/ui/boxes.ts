@@ -149,7 +149,16 @@ function signature(el: Element): string {
 }
 
 const CONTROLS = 'button, input, select, textarea, summary, a[href], [role="button"], [role="radio"], [role="tab"], [role="option"]';
-const controlOf = (t: EventTarget | null): Element | null => (t instanceof Element ? t.closest(CONTROLS) : null);
+/** The control a press or the focus is on (null: on none). */
+export const controlOf = (t: EventTarget | null): Element | null => (t instanceof Element ? t.closest(CONTROLS) : null);
+
+/** The buttons in `el` let go of the focus when pressed with the mouse, so that Enter is then the app's and not that button's again (from the keyboard they keep it). */
+export function letGoAfterClick(el: HTMLElement): void {
+  el.addEventListener('click', (e) => {
+    const a = document.activeElement;
+    if (e.detail > 0 && a instanceof HTMLButtonElement && el.contains(a)) a.blur();
+  });
+}
 
 /**
  * A press whose control was taken out of the page before it was let go — a box the press left took its value, and the section

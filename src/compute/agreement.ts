@@ -3,7 +3,7 @@
  * their annotations, agreement statistics (Cohen's and Fleiss' κ, ICC) and
  * the long table of differences. Only what the observers annotated is
  * compared (arrows, scar attributes, relations, curves, regions, landmarks,
- * semilandmarks, the technological axis, manual measurements); what is
+ * the technological axis, manual measurements); what is
  * computed from it is not (fitted planes, the automatic measurements): those
  * can be compared in R from the summary export, one set of rows per project
  * file. Pure functions; the app supplies what needs the mesh (per-triangle
@@ -12,7 +12,7 @@
 
 import { SCAR_FIELDS } from '../core/fields';
 import { hasVector, type ProjectState, type Vec3 } from '../core/types';
-import { arcLengths, landmarkName, landmarkTable, platformSides, pointAtArc, shownLandmarks } from './landmarks';
+import { arcLengths, landmarkName, platformSides, pointAtArc, shownLandmarks } from './landmarks';
 
 /** Points each curve is resampled to (at equal arc length) for its distances; and, coarser, for the cost of pairing the curves. */
 export const AGREEMENT_CURVE_SAMPLES = 128;
@@ -452,15 +452,9 @@ function comparePair(A: ObserverData, B: ObserverData, opts: CompareOptions): Pa
     row('technological_axis', 'axis', 'angle_deg', angleBetween(sub(xa.end, xa.start), sub(xb.end, xb.start)));
   }
 
-  // landmarks by the name they are exported with (a flake's platform ends by side), semilandmarks by set and number
+  // landmarks by the name they are exported with (a flake's platform ends by side)
   const la = landmarksByName(sa), lb = landmarksByName(sb);
   for (const [name, p] of la) if (lb.has(name)) row('landmark', name, 'distance', dist(p.point, lb.get(name)!.point));
-  const ta = landmarkTable(sa), tb = landmarkTable(sb);
-  for (const x of ta.sets) {
-    const y = tb.sets.find((q) => q.label === x.label);
-    if (!y || !x.valid || !y.valid || x.points.length !== y.points.length) continue;
-    x.points.forEach((p, k) => row('semilandmark', `${x.label}_${k + 1}`, 'distance', dist(p, y.points[k])));
-  }
 
   // manual measurements, by label: differences (b − a)
   for (const m of sa.measurements) {

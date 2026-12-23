@@ -2220,6 +2220,13 @@ kbd {
   min-width: 0;
 }
 
+/* one or another of several pills at a card's title */
+.panel-pills {
+  display: flex;
+  flex: none;
+  margin-left: auto;
+}
+
 .pill-ok {
   color: var(--ok);
   border-color: color-mix(in srgb, var(--ok) 45%, var(--line));
@@ -2645,6 +2652,12 @@ input[type="checkbox"]:disabled {
   white-space: nowrap;
   color: var(--ink-3);
   transition: color 140ms var(--ease);
+}
+
+/* what is to be known of a column, by its name */
+.measure-table thead th .pill {
+  margin-left: 6px;
+  font-family: var(--font-ui);
 }
 
 /* the corner: what the table measures, and in what unit */
@@ -4369,6 +4382,29 @@ input[type="checkbox"]:disabled {
   gap: 6px 10px;
 }
 
+/* what a frame was made from, under the buttons that make one */
+.frame-from {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.frame-source,
+.frame-evidence {
+  font-size: var(--step--1);
+  color: var(--ink-2);
+}
+
+.frame-evidence .is-small {
+  color: var(--warn);
+}
+
+/* (closer together than elsewhere, so that the two faces stay on one line beside a long label) */
+.frame-check .seg-btn {
+  padding-inline: 6px;
+}
+
 /* the fine turn: the slider and its reading on one line (the label stays for screen readers) */
 .frame-turn .ctl-slider {
   flex: 1 1 140px;
@@ -4403,8 +4439,9 @@ input[type="checkbox"]:disabled {
 
 .frame-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
 }
 
 .frame-foot > #frame-clear {
@@ -4440,13 +4477,18 @@ input[type="checkbox"]:disabled {
   gap: 8px;
 }
 
-.export-item:has(.export-rows) {
+.export-item:has(.export-rows, .export-why) {
   grid-template-columns: auto auto auto minmax(0, 1fr);
 }
 
-/* (what a summary writes anyway: no boxes) */
-#export-folder-files .export-item {
+/* (what a summary writes anyway: no box) */
+.export-item:not(:has(input)) {
   grid-template-columns: auto auto minmax(0, 1fr);
+}
+
+/* belongs to the item before it */
+.export-item.is-under {
+  padding-left: 22px;
 }
 
 .export-item.is-empty {
@@ -5431,9 +5473,17 @@ input[type="checkbox"]:disabled {
   gap: 8px;
 }
 
-.export-rows {
+.export-rows,
+.export-why {
   color: var(--ink-2);
   font-size: 11px;
+}
+
+/* what to know before exporting */
+.export-note {
+  margin: 0;
+  color: var(--warn);
+  font-size: var(--step--1);
 }
 
 /* ------------------------------------------------------------ edge angles */
@@ -5524,15 +5574,81 @@ input[type="checkbox"]:disabled {
   color: var(--accent-text);
 }
 
-.gm-items {
+/* the parts of what is asked for: landmarks, curves and surfaces apart from each other */
+.gm-parts {
+  display: flex;
+  flex-direction: column;
+}
+
+.gm-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gm-group + .gm-group {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.gm-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+}
+
+/* a button of the first layer is as wide as what it says */
+#sec-gm > .panel-body > .btn {
+  align-self: flex-start;
+}
+
+/* whether the frame is right, and the word that it is */
+.gm-frame-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.gm-part.is-off .gm-count,
+.gm-part.is-off .ctl-check {
+  color: var(--ink-3);
+}
+
+/* under the part it is about, in line with its name */
+.gm-why {
+  grid-column: 1 / -1;
+  padding-left: 22px;
+  font-size: var(--step--1);
+  color: var(--ink-3);
+}
+
+.gm-why.is-warn {
+  color: var(--warn);
+}
+
+.gm-left-out {
+  font-size: var(--step--1);
+  color: var(--ink-3);
+}
+
+.gm-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gm-settings {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  margin-top: 10px;
 }
 
 .gm-item {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 36px;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 6px;
 }
@@ -5584,12 +5700,16 @@ input[type="checkbox"]:disabled {
   border-bottom: 1px solid var(--line-soft);
 }
 
+/* where a curve begins, ends or goes by: each on a line of its own */
 .gm-ends {
-  display: flex;
-  flex: 1 1 100%;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
   align-items: center;
-  gap: 4px;
-  min-width: 0;
+  gap: 4px 8px;
+}
+
+.gm-ends > .ctl-check {
+  grid-column: 1 / -1;
 }
 
 .gm-template {
@@ -5635,6 +5755,11 @@ input[type="checkbox"]:disabled {
   border-radius: 999px;
   background: var(--warn);
   vertical-align: middle;
+}
+
+/* a folder model whose specimen frame is to be checked */
+.ws-frame {
+  flex: none;
 }
 
 /* a folder model whose IGES file is to be aligned */
@@ -6114,8 +6239,8 @@ input[type="checkbox"]:disabled {
   color: var(--ink-2);
 }
 
-/* RMS and 95 %: folded away */
-.symmetry-more > summary {
+/* part of a card, folded away */
+.fold > summary {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -6126,11 +6251,11 @@ input[type="checkbox"]:disabled {
   border-radius: var(--radius);
 }
 
-.symmetry-more > summary::-webkit-details-marker {
+.fold > summary::-webkit-details-marker {
   display: none;
 }
 
-.symmetry-more > summary::before {
+.fold > summary::before {
   content: "";
   border-left: 4px solid currentColor;
   border-top: 3.5px solid transparent;
@@ -6138,21 +6263,25 @@ input[type="checkbox"]:disabled {
   transition: transform 160ms var(--ease);
 }
 
-.symmetry-more[open] > summary::before {
+.fold[open] > summary::before {
   transform: rotate(90deg);
 }
 
-.symmetry-more > summary:hover {
+.fold > summary:hover {
   color: var(--ink-2);
 }
 
-.symmetry-more > summary:focus-visible {
+.fold > summary:focus-visible {
   outline: 2px solid var(--line-strong);
   outline-offset: 2px;
 }
 
-.symmetry-more[open] > .num-grid {
+.fold[open] > .num-grid {
   margin-top: 3px;
+}
+
+.fold[open] > .frame-rows {
+  margin-top: 10px;
 }
 
 

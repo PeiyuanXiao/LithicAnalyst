@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { boxPly, boxPoint } from './fixtures/meshes';
-import { addPlane, dragArrow, expect, loadMesh, nextFrames, openApp, state, test } from './helpers';
+import { addPlane, dragArrow, expect, loadMesh, nextFrames, openApp, state, test, unfold } from './helpers';
 
 type V = [number, number, number];
 const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -24,7 +24,9 @@ test('sets the specimen frame from the view, a plane and an arrow; turns it; len
 
   await page.keyboard.press('Shift+M');
   await expect(page.locator('#sec-orientation')).toBeVisible();
-  await expect(page.locator('#frame-status')).toHaveText('Not set');
+  await expect(page.locator('#frame-none')).toHaveText('Not set');
+  await expect(page.locator('#frame-checked')).toBeHidden();
+  await unfold(page, 'frame-turning');
   await expect(page.locator('#frame-rot-cw')).toBeDisabled();
 
   // looking at the top face from the front-left, up = +Y on screen
@@ -32,6 +34,10 @@ test('sets the specimen frame from the view, a plane and an arrow; turns it; len
   await nextFrames(page);
   await page.locator('#frame-from-view').click();
   await expect(page.locator('#frame-status')).toHaveText('Current view');
+  await expect(page.locator('#frame-none')).toBeHidden();
+  // by hand: nothing to check
+  await expect(page.locator('#frame-checked')).toHaveText('Checked');
+  await expect(page.locator('#frame-confirm')).toBeDisabled();
   let f = (await frame(page))!;
   expect(dot(row(f.matrix, 2), [0, 0, 1])).toBeCloseTo(1, 6);
   expect(dot(row(f.matrix, 1), [0, 1, 0])).toBeCloseTo(1, 6);
@@ -70,10 +76,12 @@ test('sets the specimen frame from the view, a plane and an arrow; turns it; len
   await expect(fine).toHaveValue('0');
 
   await page.locator('#frame-clear').click();
-  await expect(page.locator('#frame-status')).toHaveText('Not set');
+  await expect(page.locator('#frame-none')).toBeVisible();
+  await expect(page.locator('#frame-status')).toBeHidden();
   expect(await auto(page)).toEqual(before);
   await page.keyboard.press('ControlOrMeta+z');
-  await expect(page.locator('#frame-status')).not.toHaveText('Not set');
+  await expect(page.locator('#frame-none')).toBeHidden();
+  await expect(page.locator('#frame-status')).toBeVisible();
 
   // the frame is saved; the model and the annotations keep their coordinates
   const saved = await page.evaluate(() => window.lithicanalyst.projectJson());

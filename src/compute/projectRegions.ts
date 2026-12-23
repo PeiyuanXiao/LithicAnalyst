@@ -1,13 +1,14 @@
 import { backRidges, isBoundaryCurve, isUpperRegion, layerCurves, PLATFORM_OUTLINE, regionsInUse } from '../core/fields';
 import type { Curve, ProjectState, Vec3 } from '../core/types';
-import { buildAdjacency } from './curvature';
-import { gmSteps, type GmRegionSource, type GmResult } from './gm';
+import { buildAdjacency, signedVolume } from './curvature';
+import { gmSteps, ticked, type GmMesh, type GmRegionSource, type GmResult } from './gm';
+import { usesTemplate } from './gmTemplate';
 import { buildEdgesSteps, type EdgeTable } from './meshGeometry';
 import { regionPlaneSteps, type RegionFit } from './planes';
 import { assignBands, bandPiecesSteps, mergePieces, retouchSideSteps } from './retouchBand';
 import type { RetouchPiece } from './retouchAngle';
 import { faceCodeOf } from './retouchIndex';
-import { backPiece, facesByPieceSteps, facesOfPiecesSteps, flakeFacePieces, joinOpenEndsSteps, JOIN_REACH_EDGES, overPiecesSteps, piecesBesideSteps, polylineEdgesSteps, regionsSteps, smallerPieceSteps, type ArrowEnds, type Partition } from './regions';
+import { backPiece, facesAlongSteps, facesByPieceSteps, facesOfPiecesSteps, flakeFacePieces, joinOpenEndsSteps, JOIN_REACH_EDGES, overPiecesSteps, piecesBesideSteps, polylineEdgesSteps, regionsSteps, smallerPieceSteps, type ArrowEnds, type FaceAtCurve, type Partition } from './regions';
 import { distanceAt } from './sampling';
 import { runSync, type Steps } from './steps';
 import { PathSearch } from './surfacePath';
@@ -87,25 +88,54 @@ export interface RegionLayers {
   upperComponent: readonly number[];
 }
 
+/** The pieces the regions of a type lie in, in that type's layer. A flake's dorsal face takes its backs with it: the same points whether a back is told apart or not (`withIt`). */
+function piecesOfType(st: Pick<ProjectState, 'regions' | 'specimen'>, layers: RegionLayers, type: string): { part: Partition | null; upper: boolean; pieces: Set<number>; withIt: Set<number> } {
+  const upper = isUpperRegion(type, st.specimen.type);
+  const along = type === 'dorsal' && st.specimen.type === 'flake' ? 'back' : null;
+  const pieces = new Set<number>(), withIt = new Set<number>();
+  st.regions.forEach((r, i) => {
+    if (r.type !== type && r.type !== along) return;
+    const c = upper ? layers.upperComponent[i] : layers.lowerComponent[i];
+    if (c >= 0) (r.type === type ? pieces : withIt).add(c);
+  });
+  return { part: upper ? layers.upper : layers.lower, upper, pieces, withIt };
+}
+
+/** The curves of a specimen on its mesh: the mesh edges of each, as vertex pairs in the order it runs, by the curve's id. */
+export interface CurvesOnMesh {
+  positions: ArrayLike<number>;
+  index: ArrayLike<number>;
+  edges: EdgeTable;
+  /** −1 when the mesh's triangles are wound inward. */
+  sign: 1 | -1;
+  chains: ReadonlyMap<string, readonly number[]>;
+}
+
+/** How much of a curve has a region of a type directly on its left, and how much on its right, as it runs, seen from outside (`GmMesh.sides`). */
+export function curveSidesOf(st: Pick<ProjectState, 'regions' | 'specimen'>, layers: RegionLayers, mesh: CurvesOnMesh): NonNullable<GmMesh['sides']> {
+  const beside = new Map<string, { left: FaceAtCurve[]; right: FaceAtCurve[] }>();
+  return function* (curve, type) {
+    let faces = beside.get(curve.id);
+    if (!faces) {
+      faces = yield* facesAlongSteps(mesh.positions, mesh.index, mesh.edges, mesh.chains.get(curve.id) ?? [], mesh.sign);
+      beside.set(curve.id, faces);
+    }
+    const { part, pieces, withIt } = piecesOfType(st, layers, type);
+    const length = (side: readonly FaceAtCurve[]) => (part && pieces.size ? side.reduce((s, x) => s + (pieces.has(part.region[x.face]) || withIt.has(part.region[x.face]) ? x.length : 0), 0) : 0);
+    return { left: length(faces.left), right: length(faces.right) };
+  };
+}
+
 /** The one region of a type, on these layers; a tree of its own for each, kept in `trees` (the caller says how long). */
 export function regionSourceOf(st: Pick<ProjectState, 'regions' | 'specimen'>, layers: RegionLayers, positions: ArrayLike<number>, index: ArrayLike<number>, trees: Map<string, TriangleBvh>): GmRegionSource {
   return {
     find(type) {
-      const up = isUpperRegion(type, st.specimen.type);
-      const part = up ? layers.upper : layers.lower;
-      // a flake's dorsal face takes its backs with it: the same points whether a back is told apart or not
-      const along = type === 'dorsal' && st.specimen.type === 'flake' ? 'back' : null;
-      const pieces = new Set<number>(), withIt = new Set<number>();
-      st.regions.forEach((r, i) => {
-        if (r.type !== type && r.type !== along) return;
-        const c = up ? layers.upperComponent[i] : layers.lowerComponent[i];
-        if (c >= 0) (r.type === type ? pieces : withIt).add(c);
-      });
+      const { part, upper, pieces, withIt } = piecesOfType(st, layers, type);
       if (!part || !pieces.size) return { reason: 'region_missing' };
       if (pieces.size > 1) return { reason: 'region_ambiguous' };
       const all = new Set([...pieces, ...withIt]);
       const faces = runSync(facesOfPiecesSteps(part, all));
-      const key = `${up ? 'u' : 'l'}${[...all].sort((a, b) => a - b).join('+')}`;
+      const key = `${upper ? 'u' : 'l'}${[...all].sort((a, b) => a - b).join('+')}`;
       let area = 0;
       for (const c of all) area += part.areas[c];
       return {
@@ -131,7 +161,7 @@ export interface RegionMesh {
   offset: Vec3;
 }
 
-/** What finds an annotation's place on a mesh without the view: the face nearest a point, the vertex of it, and the way between two vertices along the edges. */
+/** What finds an annotation's place on a mesh without the view: the triangle a point lies on (as on the page: `faceNearest`), the vertex of it, and the way between two vertices along the edges. */
 export interface MeshFinder {
   edges: EdgeTable;
   meanEdge: number;
@@ -153,7 +183,7 @@ export function* meshFinderSteps(mesh: RegionMesh): Steps<MeshFinder> {
   yield;
   const whole = yield* triangleBvhSteps(pos, idx);
   const local = (p: Vec3): Vec3 => [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
-  const faceAt = (p: Vec3): number => whole.closest(local(p))?.face ?? -1;
+  const faceAt = (p: Vec3): number => whole.faceAt(local(p));
   const nearestVertex = (p: Vec3): number => {
     const f = faceAt(p);
     if (f < 0) return 0;
@@ -178,8 +208,8 @@ export function* meshFinderSteps(mesh: RegionMesh): Steps<MeshFinder> {
   return { edges, meanEdge, faceAt, nearestVertex, path };
 }
 
-/** A project's layers on its mesh, the upper piece each lower one lies in, and the vertices of the curves that part the upper layer. */
-export type ProjectLayers = RegionLayers & { upper: Partition; over: Int32Array; upperBoundary: ReadonlySet<number> };
+/** A project's layers on its mesh, the upper piece each lower one lies in, the vertices of the curves that part the upper layer, and each curve's mesh edges by its id. */
+export type ProjectLayers = RegionLayers & { upper: Partition; over: Int32Array; upperBoundary: ReadonlySet<number>; chains: ReadonlyMap<string, readonly number[]> };
 
 /** A project's regions on a mesh, as the app finds them: its curves as mesh edges, cut into two layers, its retouch bands one piece each, and each region's piece. */
 export function* projectLayersSteps(st: RegionInput, mesh: RegionMesh, finder: MeshFinder | null = null): Steps<ProjectLayers> {
@@ -234,6 +264,7 @@ export function* projectLayersSteps(st: RegionInput, mesh: RegionMesh, finder: M
     upper,
     over,
     upperBoundary: new Set(boundary),
+    chains: new Map(st.curves.map((c, i) => [c.id, chains[i]])),
     lowerComponent: st.regions.map((r) => (!inLowerLayer(st, r) ? -1 : r.curveId ? (bandPiece.get(r.id) ?? -1) : pieceAt(lower, r.seed))),
     upperComponent: upperComponentsOf(st, upper, platformSeed, pieceAt, ridges),
   };
@@ -329,11 +360,23 @@ export function* regionFitsSteps(st: Pick<ProjectState, 'planes' | 'regions' | '
   return out;
 }
 
-/** A specimen's points on its mesh, from the project alone, by the template (no surface semilandmarks by a grid: those look for the mesh along lines, with the view's tree). */
+/** A specimen's points on its mesh, from the project alone: by the lists and the template, or by the grid in its frame (none by a flake's own grids: those look for the mesh along lines, with the view's tree). */
 export function* gmOfProjectSteps(st: ProjectState, mesh: RegionMesh, templateAvailable: boolean): Steps<GmResult> {
+  const { positions, index, offset } = mesh;
   const t = st.gm.template;
-  // only what is carried needs the regions
-  const carried = st.gm.patches.length > 0 && !!t && st.mesh?.sha256 !== t.sha256;
-  const layers = carried ? yield* projectLayersSteps(st, mesh) : null;
-  return yield* gmSteps(st, { positions: mesh.positions, index: mesh.index, offset: mesh.offset, platformFaces: null, templateAvailable, regions: layers ? regionSourceOf(st, layers, mesh.positions, mesh.index, new Map()) : null });
+  const byLists = usesTemplate(st.gm, st.specimen.type);
+  // only what is carried, and which way a closed curve runs, needs the regions
+  const carried = byLists && ticked(st.gm.patches).length > 0 && !!t && st.mesh?.sha256 !== t.sha256;
+  const directed = byLists && ticked(st.gm.curves).some((q) => q.closed && !!q.leftRegion);
+  const finder = carried || directed ? yield* meshFinderSteps(mesh) : null;
+  const layers = finder && (yield* projectLayersSteps(st, mesh, finder));
+  return yield* gmSteps(st, {
+    positions,
+    index,
+    offset,
+    platformFaces: null,
+    templateAvailable,
+    regions: layers && regionSourceOf(st, layers, positions, index, new Map()),
+    sides: finder && layers && curveSidesOf(st, layers, { positions, index, edges: finder.edges, sign: signedVolume(positions, index) < 0 ? -1 : 1, chains: layers.chains }),
+  });
 }

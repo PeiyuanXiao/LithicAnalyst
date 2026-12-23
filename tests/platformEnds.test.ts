@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { platformEndsOf } from '../src/compute/measuredLine';
-import { addCurve, addCurveOfType, addLandmark, addSemilandmarkSet, deleteCurve, deleteLandmark, moveLandmark, placePlatformEnd, setCurveAttribute, setCurveShape, setSpecimenType, updateSemilandmarkSet, withPlatformEnds } from '../src/core/actions';
+import { addCurve, addCurveOfType, addLandmark, deleteCurve, deleteLandmark, moveLandmark, placePlatformEnd, setCurveAttribute, setCurveShape, setSpecimenType, withPlatformEnds } from '../src/core/actions';
 import { parseProjectFile, serializeProject } from '../src/core/schema';
 import { emptyProject, ProjectStore } from '../src/core/store';
 import type { ProjectState, SpecimenInfo, Vec3 } from '../src/core/types';
@@ -194,18 +194,6 @@ describe('a flake\'s platform ends follow its curves', () => {
     expect(endsOf(s)).toHaveLength(2);
     s.history.undo();
     expect(s.landmark(left.id)!.point).toEqual([-12, 0, 0]);
-  });
-
-  it('what refers to one that goes loses it, one that moves keeps it', () => {
-    const { s, e } = withBoth();
-    const end = endsOf(s)[0];
-    const set = addSemilandmarkSet(s, e.id);
-    updateSemilandmarkSet(s, set.id, { startLandmarkId: end.id });
-    setCurveShape(s, e.id, shape(through([[-10, 0, 0], [-10, 60, 0], [10, 60, 0], [10, 0, 0]], false), false));
-    expect(s.state.semilandmarks[0].startLandmarkId).toBe(end.id);
-    setCurveShape(s, e.id, shape(through([[-10, 30, 0], [-10, 60, 0], [10, 60, 0], [10, 30, 0]], false), false));
-    expect(endsOf(s)).toEqual([]);
-    expect(s.state.semilandmarks[0].startLandmarkId).toBeNull();
   });
 
   it('ends placed by hand, as in an earlier file, are not touched, and none is added beside them', () => {
