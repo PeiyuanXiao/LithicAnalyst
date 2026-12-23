@@ -182,6 +182,8 @@ export interface LithicApi {
     contours: { thin: number; thick: number; shown: boolean } | null;
   };
   exportRegionsCsvText(): string;
+  exportCoreFacesCsvText(): string;
+  coreFaces(): { faces: import('../src/compute/projectRegions').FaceContent[]; free: import('../src/compute/projectRegions').FreeFace[]; shown: number | null };
   figure(format: 'png' | 'svg'): Promise<{ layout: import('../src/render/figure').FigureLayout; data: string } | null>;
   axisGizmo(): { shown: boolean; letters: string[]; caption: string; frame: string; ends: Array<[number, number]> } | null;
   /** The figure's preview: how many made, and the faces and the time (ms) of the last. */

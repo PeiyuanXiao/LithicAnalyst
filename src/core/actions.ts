@@ -42,7 +42,7 @@ import { autoRetouchCurves } from '../compute/retouchBand';
 import { parsePct, SAMPLING_MAX_VALUES } from '../compute/sampling';
 import { IGES_IMPORT } from '../compute/igesAlign';
 import { edgeAxis, refusalOf, retouchRunEdges, type WorkingEdgeRefusal } from '../compute/workingEdge';
-import { backRidges, curveFieldByKey, defaultAttributes, defaultCurveAttributes, fieldByKey, PLATFORM_OUTLINE, takesWorkingEdges, withAttribute, type BiconeRole, type BiconeSide, type ConfigFace, type ConfigModel, type ConfigRole, type Polarity, type SpecimenType } from './fields';
+import { backRidges, curveFieldByKey, defaultAttributes, defaultCurveAttributes, FACE_OUTLINE, faceOutlines, fieldByKey, followsOutline, isFace, PLATFORM_OUTLINE, REGION_TYPES, takesWorkingEdges, withAttribute, type BiconeRole, type BiconeSide, type ConfigFace, type ConfigModel, type ConfigRole, type Polarity, type SpecimenType } from './fields';
 import { curveLabelForNumber, labelForNumber, nowIso, uuid } from './ids';
 import { landmarkData, symmetryData, type LandmarkData, type ProjectStore, type SymmetryData } from './store';
 import { retouchSettingsOf, type RetouchAxisChoice, type RetouchSettings } from './types';
@@ -239,9 +239,10 @@ export function addCurveOfType(store: ProjectStore, input: NewCurveInput, type: 
 }
 
 /**
- * The commands that bring a flake's regions that follow other annotations in line with `after`: the platform comes with a
+ * The commands that bring the regions that follow other annotations in line with `after`. A flake's: the platform comes with a
  * platform outline, the ventral and dorsal faces with an edge and a technological frame, a retouch region with a retouch curve that has
- * both ends on an edge, a back with each back ridge. `seed`: any point, for those that are new (their pieces are worked out from what they follow).
+ * both ends on an edge, a back with each back ridge. A core's: a face with each closed outline of one (while the specimen is called something else, it stays).
+ * `seed`: any point, for those that are new (their pieces are worked out from what they follow).
  */
 function autoRegionChanges(store: ProjectStore, after: { curves: readonly Curve[]; axis: TechnologicalAxis | null }, seed: Vec3): Command[] {
   const st = store.state;
@@ -252,8 +253,9 @@ function autoRegionChanges(store: ProjectStore, after: { curves: readonly Curve[
   }
   const bands = st.specimen.type === 'flake' ? autoRetouchCurves(after.curves) : [];
   const ridges = backRidges(st, after.curves);
+  const outlines = faceOutlines(after.curves).filter((c) => c.retouchSide !== 'off');
   /** A region following a curve stays while its curve is still one of that kind. */
-  const followed = (r: Region) => (r.type === 'back' ? ridges : bands).some((c) => c.id === r.curveId);
+  const followed = (r: Region) => (followsOutline(r) ? outlines : r.type === 'back' ? ridges : bands).some((c) => c.id === r.curveId);
   const parts: Command[] = st.regions.filter((r) => r.auto && (r.curveId ? !followed(r) : !wanted.includes(r.type))).map((r) => new DeleteRegionCommand(r.id));
   let n = st.nextRegionNumber;
   const t = nowIso();
@@ -270,6 +272,11 @@ function autoRegionChanges(store: ProjectStore, after: { curves: readonly Curve[
   for (const c of ridges) {
     if (st.regions.some((r) => r.auto && r.type === 'back' && r.curveId === c.id)) continue;
     parts.push(new AddRegionCommand({ id: uuid(), label: `R${n}`, seed: copy(c.points[0]), type: 'back', scarId: null, auto: true, curveId: c.id, note: '', createdAt: t, modifiedAt: t }, n));
+    n++;
+  }
+  for (const c of st.specimen.type === 'core' ? outlines : []) {
+    if (st.regions.some((r) => followsOutline(r) && r.curveId === c.id)) continue;
+    parts.push(new AddRegionCommand({ id: uuid(), label: `R${n}`, seed: copy(c.points[0]), type: 'flaking_surface', scarId: null, auto: true, curveId: c.id, note: '', createdAt: t, modifiedAt: t }, n));
     n++;
   }
   return parts;
@@ -379,8 +386,8 @@ function setCurveType(store: ProjectStore, c: Curve, value: AttributeValue): voi
   const after = structuredClone(c);
   after.attributes.type = value;
   after.modifiedAt = nowIso();
-  // (made a retouch curve anew, it starts anew)
-  if (value === 'retouch') delete after.retouchSide;
+  // (made a retouch curve or a face's outline anew, it starts anew)
+  if (value === 'retouch' || value === FACE_OUTLINE) delete after.retouchSide;
   const update = new UpdateCurveCommand('cmd.editField', structuredClone(c), after);
   const curves = store.state.curves.map((x) => (x.id === c.id ? after : x));
   const { replaced, regions } = typeChanges(store, after, curves, 'cmd.editField');
@@ -705,7 +712,7 @@ export function fillRegions(store: ProjectStore, pieces: ReadonlyArray<{ seed: V
 /** A region that has a scar: on a generic specimen "scar" would be the user's own word, with no scar to it. */
 const isScarRegion = (store: ProjectStore, type: RegionType): boolean => type === 'scar' && store.state.specimen.type !== 'generic';
 
-/** A region that follows a retouch curve or a back ridge, given up by the user: the curve has none from now on. */
+/** A region that follows a retouch curve, a back ridge or a face's outline, given up by the user: the curve has none from now on. */
 function bandGivenUp(store: ProjectStore, region: Region): Command[] {
   const c = region.auto && region.curveId ? store.curve(region.curveId) : undefined;
   if (!c) return [];
@@ -726,8 +733,9 @@ function dropAreaScar(store: ProjectStore, region: Region, orUsed = false): Comm
 }
 
 /**
- * Change a region's type; becoming a scar links it to `scarId` or to a new scar without a direction.
- * The region that followed the platform outline is the user's from then on, at `seed` (where it was).
+ * Change a region's type; becoming a scar links it to `scarId` or to a new scar without a direction. A core's face given the user's own
+ * type stays a face. The region that followed the platform outline is the user's from then on, at `seed` (where it was); a face that follows
+ * its outline goes on following it, whatever face it is.
  */
 export function setRegionType(store: ProjectStore, id: string, type: RegionType, scarId: string | null, seed?: Vec3): void {
   const before = store.region(id);
@@ -743,11 +751,15 @@ export function setRegionType(store: ProjectStore, id: string, type: RegionType,
   const after: Region = { ...structuredClone(before), type, scarId: scarRegion ? linked : null, modifiedAt: nowIso() };
   if (type === 'retouch') after.retouchLayer = before.retouchLayer ?? 1;
   else delete after.retouchLayer;
-  parts.push(...bandGivenUp(store, before));
-  if (after.auto) {
-    delete after.auto;
-    delete after.curveId;
-    if (seed) after.seed = copy(seed);
+  if (store.state.specimen.type === 'core' && isFace(before) && !(REGION_TYPES as readonly string[]).includes(type)) after.face = true;
+  else delete after.face;
+  if (!followsOutline(before) || !followsOutline(after)) {
+    parts.push(...bandGivenUp(store, before));
+    if (after.auto) {
+      delete after.auto;
+      delete after.curveId;
+      if (seed) after.seed = copy(seed);
+    }
   }
   parts.push(new UpdateRegionCommand(structuredClone(before), after));
   if (!scarRegion) parts.push(...dropAreaScar(store, before));
@@ -784,7 +796,7 @@ export function deleteRegion(store: ProjectStore, id: string): void {
   store.history.execute(drop.length ? new CompoundCommand('cmd.deleteRegion', [new DeleteRegionCommand(id), ...drop]) : new DeleteRegionCommand(id));
 }
 
-/** The region that follows a retouch curve goes to the curve's other side. */
+/** The region that follows a retouch curve or a face's outline goes to the curve's other side. */
 export function otherRetouchSide(store: ProjectStore, regionId: string): void {
   const r = store.region(regionId);
   if (!r?.auto || !r.curveId) return;

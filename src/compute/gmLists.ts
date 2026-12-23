@@ -1,3 +1,4 @@
+import { FACE_OUTLINE, regionsInUse, regionsOfType } from '../core/fields';
 import type { Curve, GmConfig, ProjectState, Vec3 } from '../core/types';
 import type { GmMesh, GmRegionSource } from './gm';
 import { GM_TEMPLATE_PARAMETERS } from './gmTemplate';
@@ -18,7 +19,7 @@ export const GM_LIST_PARAMETERS = {
 
 export type GmLists = Pick<GmConfig, 'landmarks' | 'curves' | 'patches'>;
 
-type Annotated = Pick<ProjectState, 'landmarks' | 'curves' | 'regions'>;
+type Annotated = Pick<ProjectState, 'specimen' | 'landmarks' | 'curves' | 'regions'>;
 
 const tally = (values: readonly string[]): Map<string, number> => {
   const out = new Map<string, number>();
@@ -28,12 +29,15 @@ const tally = (values: readonly string[]): Map<string, number> => {
 
 const typeOf = (c: Pick<Curve, 'attributes'>): string => (typeof c.attributes.type === 'string' ? c.attributes.type : '');
 
-/** What a specimen has to list, and how often: names of landmarks, types of curves and of regions, in the order they were made. */
-const has = (st: Annotated) => ({
-  landmark: tally(st.landmarks.filter((l) => !l.code).map((l) => l.name)),
-  curve: tally(st.curves.filter((c) => c.points.length > 1).map(typeOf)),
-  region: tally(st.regions.map((r) => r.type)),
-});
+/** What a specimen has to list, and how often: names of landmarks, types of curves (not the outlines of a core's faces, which may be drawn anyhow) and of regions, in the order they were made. */
+const has = (st: Annotated) => {
+  const regions = regionsInUse(st);
+  return {
+    landmark: tally(st.landmarks.filter((l) => !l.code).map((l) => l.name)),
+    curve: tally(st.curves.filter((c) => c.points.length > 1).map(typeOf).filter((type) => type !== FACE_OUTLINE)),
+    region: new Map([...tally(regions.map((r) => r.type)).keys()].map((type) => [type, regionsOfType(regions, type, st.specimen.type).length])),
+  };
+};
 
 /** Whether a specimen has anything that can be listed. */
 export const gmListable = (st: Annotated): boolean => Object.values(has(st)).some((m) => [...m.values()].includes(1));

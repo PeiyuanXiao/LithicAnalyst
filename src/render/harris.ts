@@ -1,4 +1,4 @@
-import type { HarrisLayout } from '../compute/relations';
+import { HARRIS_LABEL, type HarrisLayout } from '../compute/relations';
 
 const NODE_W = 44;
 const NODE_H = 24;
@@ -10,13 +10,13 @@ export interface HarrisPalette {
   /** A direct relation's line, and one in a cycle. */
   line: string;
   cycle: string;
-  /** The sequences' dashed frames and their labels. */
+  /** The frames of the sequences or faces (dashed), their labels and the legend's. */
   box: string;
   /** A scar in no sequence: its fill, outline and label. */
   node: string;
   nodeStroke: string;
   nodeInk: string;
-  /** The selected scar: its outline, and its fill when it has no sequence colour. */
+  /** The selected scar or face: its outline, and its fill (a scar's when it has no sequence colour). */
   selected: string;
   selectedFill: string;
   font: string;
@@ -69,26 +69,32 @@ export interface HarrisStyle {
   labels: Map<string, string>;
   /** Fill of each scar's node (the scars not listed have the palette's node fill). */
   fills: Map<string, string>;
-  /** Selected scar (drawn with a thick outline), or null. */
+  /** Selected scar (drawn with a thick outline) or face, or null. */
   selected: string | null;
+  /** The colour of each sequence in the legend, by its id. */
+  swatches?: ReadonlyMap<string, string>;
 }
 
 /**
- * The Harris matrix as SVG: scars as boxes, later ones higher; lines join the
- * scars of each direct relation (in the cycle colour when in a cycle); dashed
- * frames group the sequences. Nodes carry `data-id` (the scar id), the selected
- * one also the class `is-selected`.
+ * The Harris matrix as SVG: scars as boxes, later ones higher, those without a
+ * relation with a dashed outline; lines join the scars of each direct relation
+ * (in the cycle colour when in a cycle); dashed frames group the sequences or a
+ * core's faces, whose labels carry `data-region` (the region id). Nodes carry
+ * `data-id` (the scar id), the selected one also the class `is-selected`.
  */
 export function harrisSvg(layout: HarrisLayout, style: HarrisStyle, palette: HarrisPalette = HARRIS_PRINT): string {
   const P = palette;
   const pos = new Map(layout.nodes.map((n) => [n.id, n]));
   const parts: string[] = [];
   if (P.background) parts.push(`<rect width="100%" height="100%" fill="${P.background}"/>`);
-  for (const b of layout.boxes)
+  for (const b of layout.boxes) {
+    const face = layout.byFace && !!b.id, sel = face && b.id === style.selected;
     parts.push(
-      `<g class="hm-box"><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="4" fill="none" stroke="${P.box}" stroke-dasharray="4 3"/>` +
-        `<text x="${b.x + 5}" y="${b.y + 12}" font-size="10" fill="${P.box}">${esc(b.label)}</text></g>`,
+      `<g class="hm-box${sel ? ' is-selected' : ''}"><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="4" fill="${sel ? P.selectedFill : 'none'}" stroke="${sel ? P.selected : P.box}" stroke-dasharray="4 3"/>` +
+        (b.divider === null ? '' : `<path class="hm-divider" d="M${b.divider} ${b.y + 18}V${b.y + b.h - 6}" stroke="${P.box}"/>`) +
+        `<text${face ? ` class="hm-face" data-region="${esc(b.id)}"` : ''} x="${b.x + 5}" y="${b.y + 12}" font-size="${HARRIS_LABEL.size}" fill="${sel ? P.selected : P.box}">${esc(b.label)}</text></g>`,
     );
+  }
   for (const e of layout.edges) {
     const a = pos.get(e.from), b = pos.get(e.to);
     if (!a || !b) continue;
@@ -98,16 +104,27 @@ export function harrisSvg(layout: HarrisLayout, style: HarrisStyle, palette: Har
     parts.push(`<line class="hm-edge${e.cycle ? ' hm-cycle' : ''}" x1="${a.x}" y1="${y1}" x2="${b.x}" y2="${y2}" stroke="${e.cycle ? P.cycle : P.line}" stroke-width="${e.cycle ? 2 : 1.4}"/>`);
   }
   const weight = P.weight === null ? '' : ` font-weight="${P.weight}"`;
+  const loose = new Set(layout.unrelated);
   for (const n of layout.nodes) {
     const own = style.fills.get(n.id);
     const sel = n.id === style.selected;
     const fill = own ?? (sel ? P.selectedFill : P.node);
     const ink = own ? textOn(own) : P.nodeInk;
+    const box = (inset: number, look: string) => `<rect x="${n.x - NODE_W / 2 + inset}" y="${n.y - NODE_H / 2 + inset}" width="${NODE_W - 2 * inset}" height="${NODE_H - 2 * inset}" rx="${4 - inset / 2}" ${look}/>`;
+    const outline = `stroke="${sel ? P.selected : loose.has(n.id) ? P.box : P.nodeStroke}" stroke-width="${sel ? 2.5 : 1}"`;
     parts.push(
-      `<g class="hm-node${sel ? ' is-selected' : ''}" data-id="${esc(n.id)}"><rect x="${n.x - NODE_W / 2}" y="${n.y - NODE_H / 2}" width="${NODE_W}" height="${NODE_H}" rx="4" fill="${fill}" stroke="${sel ? P.selected : P.nodeStroke}" stroke-width="${sel ? 2.5 : 1}"/>` +
+      `<g class="hm-node${sel ? ' is-selected' : ''}" data-id="${esc(n.id)}">` +
+        // (the dashes stand off from the fill, to be seen round any colour)
+        (loose.has(n.id) ? box(0, `fill="none" ${outline} stroke-dasharray="3 2"`) + box(sel ? 3 : 2.5, `fill="${fill}"`) : box(0, `fill="${fill}" ${outline}`)) +
         `<text x="${n.x}" y="${n.y + 4}" text-anchor="middle" font-size="12"${weight} fill="${ink}">${esc(style.labels.get(n.id) ?? '')}</text></g>`,
     );
   }
+  const { size, swatch, gap } = HARRIS_LABEL;
+  for (const l of layout.legend)
+    parts.push(
+      `<g class="hm-legend"><rect x="${l.x}" y="${l.y - swatch / 2}" width="${swatch}" height="${swatch}" rx="2" fill="${style.swatches?.get(l.sequence) ?? P.node}"/>` +
+        `<text x="${l.x + swatch + gap}" y="${l.y + 3.5}" font-size="${size}" fill="${P.box}">${esc(l.label)}</text></g>`,
+    );
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" font-family="${esc(P.font)}">` +
     parts.join('') +

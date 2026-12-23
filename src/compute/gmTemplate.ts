@@ -175,7 +175,7 @@ type GmInputs = Pick<ProjectState, 'curves' | 'regions' | 'flake'>;
 
 export const anchorsHashOf = (anchors: readonly Vec3[]): string => hashText(JSON.stringify(anchors));
 
-export const regionsHashOf = (st: GmInputs): string => hashText(JSON.stringify([st.curves.map((c) => [c.points, c.closed, c.attributes.type, c.retouchSide]), st.regions.map((r) => [r.seed, r.type, r.auto, r.curveId]), st.flake.axis?.end]));
+export const regionsHashOf = (st: GmInputs): string => hashText(JSON.stringify([st.curves.map((c) => [c.points, c.closed, c.attributes.type, c.retouchSide]), st.regions.map((r) => [r.seed, r.type, r.auto, r.curveId, ...(r.face ? [true] : [])]), st.flake.axis?.end]));
 
 /** A configuration as a stored result holds it. One of an earlier version may lack fields; it never counts as the same (`sameGmConfig`). */
 export type StoredGmConfig = Omit<GmConfig, 'template'> & { template: { sha256: string; seed: number } | null };

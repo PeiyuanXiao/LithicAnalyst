@@ -3,6 +3,7 @@ import type { CurveRails } from '../compute/curveFollow';
 import type { SnapMode } from '../compute/surfacePath';
 import { addCurve, addCurveOfType } from '../core/actions';
 import { assembleCurve } from '../core/curveGeometry';
+import { FACE_OUTLINE } from '../core/fields';
 import type { Vec3 } from '../core/types';
 import { draftCurveColor } from '../render/curveLayer';
 import type { SurfaceHit } from '../render/viewer';
@@ -179,10 +180,10 @@ export class DrawCurveTool implements Tool {
     return mode === 'off' ? null : this.ctx.rails();
   }
 
-  /** The mesh vertex under the nearest point of an existing curve near (x, y), if any. */
+  /** The mesh vertex under the nearest point of an existing curve near (x, y), if any (not of the outline of a core's face, which no line goes on). */
   private onExistingCurve(x: number, y: number): number | null {
     const snap = this.ctx.snap();
-    const near = this.ctx.curves.pickNearest(x, y, CURVE_SNAP_PX);
+    const near = this.ctx.curves.pickAmong(new Set(this.ctx.store.state.curves.flatMap((c) => (c.attributes.type === FACE_OUTLINE ? [] : [c.id]))), x, y, CURVE_SNAP_PX);
     const c = near ? this.ctx.store.curve(near.id) : undefined;
     if (!snap || !c) return null;
     let best: Vec3 | null = null;

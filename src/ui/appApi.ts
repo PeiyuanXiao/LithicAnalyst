@@ -7,6 +7,7 @@ import type { FrameSize } from '../compute/profile';
 import type { SectionDirection, SectionPlace } from '../compute/sectionPlane';
 import type { FigureLayout, FigureSettings } from '../render/figure';
 import type { FillReason } from '../compute/fillRegions';
+import type { FaceContent, FreeFace } from '../compute/projectRegions';
 import type { RegionResult, RegionTotals } from '../compute/regions';
 import type { AutoMeasurements } from '../core/derived';
 import type { ProjectStore } from '../core/store';
@@ -195,6 +196,14 @@ export interface AppApi {
   showPending(step?: number): void;
   /** Give the one being looked at a region of this type, and go on to the next. */
   setPendingType(type: string): Promise<void>;
+  /** The parts of a core's surface that are no face yet, the largest first (none while no edge and no outline parts it). */
+  freeFaces(): readonly FreeFace[];
+  /** Show one of them on the model as it would be (null: none). */
+  previewFace(piece: number | null): void;
+  /** Make one of them a face, a flaking surface, and select it. */
+  addFace(piece: number): Promise<void>;
+  /** What one of a core's faces is made of, as last found (null: it lies nowhere on the mesh, or is no face). */
+  faceContent(id: string): FaceContent | null;
   /** Whether a region has triangles to export (its seed on the mesh). */
   regionHasFaces(id: string): boolean;
   /** Whether a back ridge parts a back from the dorsal face (null: not known yet, or no back follows it). */

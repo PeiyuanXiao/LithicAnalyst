@@ -12,13 +12,14 @@ import { WORKING_EDGE_PARAMETERS, type WorkingEdgeRow, type WorkingEdgesDerived 
 import { MEASURED_LINE_PARAMETERS, measuredLine } from '../compute/measuredLine';
 import { computePlane, type PlaneResult, type RegionFit } from '../compute/planes';
 import type { FrameSize } from '../compute/profile';
-import type { StartRegion, StationRegions } from '../compute/projectRegions';
+import type { FaceContent, StartRegion, StationRegions } from '../compute/projectRegions';
 import type { RegionResult, RegionTotals } from '../compute/regions';
 import { landmarkTable, type LandmarkTable } from '../compute/landmarks';
 import { relationResults, type RelationResults } from '../compute/relations';
 import { SINUOSITY_PARAMETERS, type EdgeSinuosity } from '../compute/sinuosity';
 import { SYMMETRY_PARAMETERS, type SymmetryDerived, type SymmetryValues } from '../compute/symmetry';
 import type { EdgeRing } from './edgeRings';
+import { facesOf } from './fields';
 import { measurementUnit, measurementValue } from './measurements';
 import type { MeasureType, ProjectState, Vec3 } from './types';
 
@@ -99,8 +100,10 @@ export interface DerivedResults {
   regions: RegionResult[];
   /** Areas by region type and the cortex ratio; null until the mesh is partitioned. */
   regionTotals: RegionTotals | null;
-  /** The region of the upper layer each arrow starts in, of those that start in one (absent until the mesh is partitioned). */
+  /** The region of the upper layer each scar is of, of those that are of one (absent until the mesh is partitioned). */
   startRegions?: StartRegion[];
+  /** What each face of a core on the mesh is made of, unit² (absent for a core without a face, and until the mesh is partitioned). */
+  coreFaces?: FaceContent[];
   /** Each symmetry reference's planes, sides and mirror deviation, and the parameters (null: no references, or not yet computed). */
   symmetry: SymmetryDerived | null;
   /** Checks of the relations and sequences (scar ids), and the direct relations. */
@@ -139,8 +142,10 @@ export interface MeshResults {
   /** Principal axes of all vertices, original coordinates. */
   vertices: PrincipalAxes | null;
   regions?: { results: RegionResult[]; totals: RegionTotals } | null;
-  /** The region each arrow starts in (null: not known, as where the arrows have changed since). */
+  /** The region of the upper layer each scar is of (null: not known, as where the arrows have changed since). */
   startRegions?: readonly StartRegion[] | null;
+  /** What each face of a core is made of (null: not known). */
+  coreFaces?: readonly FaceContent[] | null;
   /** The symmetry references' results, in the order of the references. */
   symmetry?: readonly SymmetryValues[] | null;
   /** The model's box along the specimen frame or the principal axes (volumetric configuration). */
@@ -199,6 +204,7 @@ export function computeDerived(state: Readonly<ProjectState>, mesh: MeshResults 
     regions: mesh?.regions?.results ?? [],
     regionTotals: mesh?.regions?.totals ?? null,
     ...(mesh?.startRegions ? { startRegions: [...mesh.startRegions] } : {}),
+    ...(mesh?.coreFaces && state.specimen.type === 'core' && facesOf(state).length ? { coreFaces: [...mesh.coreFaces] } : {}),
     symmetry: mesh?.symmetry?.length ? { parameters: SYMMETRY_PARAMETERS, refs: structuredClone([...mesh.symmetry]) } : null,
     relations: relationResults(state),
     landmarks: landmarkTable(state),

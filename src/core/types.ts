@@ -124,7 +124,7 @@ export interface Curve {
   completion?: CurveCompletion;
   /** Measure its edge angles; absent: as its type says (edgeAngleByDefault). */
   edgeAngle?: boolean;
-  /** A retouch curve with both ends on an edge: which side of it its region is on. Absent: the smaller; `off`: it has none. */
+  /** A curve a region follows (a retouch curve with both ends on an edge, a back ridge, a closed outline of a core's face): which side of it the region is on. Absent: the smaller; `off`: it has none. */
   retouchSide?: 'larger' | 'off';
   /** Values for the fields in CURVE_FIELDS (src/core/fields.ts). */
   attributes: Record<string, AttributeValue>;
@@ -246,7 +246,7 @@ export interface Section {
   modifiedAt: string;
 }
 
-export type RegionCode = 'scar' | 'cortex' | 'joint' | 'damage' | 'flaking_surface' | 'platform' | 'ventral' | 'dorsal' | 'back' | 'retouch';
+export type RegionCode = 'scar' | 'cortex' | 'joint' | 'damage' | 'flaking_surface' | 'platform' | 'flaking_platform' | 'ventral' | 'dorsal' | 'back' | 'retouch';
 /** One of the codes, or the user's own text. */
 export type RegionType = RegionCode | (string & {});
 
@@ -265,13 +265,16 @@ export interface Region {
   scarId: string | null;
   /** The retouch layer (type retouch): 1 is the nearest the edge. */
   retouchLayer?: number;
+  /** A face of a core whose type is the user's own text: of the upper layer, like the faces whose type is a code (a lower region may have the same text). Absent otherwise. */
+  face?: boolean;
   /**
    * A part of a flake that follows from other annotations (the seed is not used): the platform is the smaller of the two pieces
    * the platform outline makes, the ventral face the piece under the technological axis, the dorsal face the largest other one, and a
-   * retouch region what lies between its curve and the edge. Gone once the user gives it a type.
+   * retouch region what lies between its curve and the edge. Gone once the user gives it a type. Or a core's face that follows its
+   * closed outline, which stays so whatever kind of face it is.
    */
   auto?: boolean;
-  /** The retouch curve a region with `auto` follows. */
+  /** The curve a region with `auto` follows: a retouch curve, a back ridge or the outline of a core's face. */
   curveId?: string;
   /** The annotator's free text; may be empty. */
   note: string;

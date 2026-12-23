@@ -12,7 +12,7 @@ import { measuredLine } from './measuredLine';
 import { surfaceMeasuresSteps } from './measure';
 import { vertexNormalsSteps } from './meshGeometry';
 import { computePlane, type PlaneResult } from './planes';
-import { facePieces, meshFinderSteps, projectLayersSteps, regionFitsSteps, regionPieces, retouchLayerPieces, startRegionsOf, stationRegionsOf, stationSideDistance, type MeshFinder, type RegionMesh, type StartRegion, type StationRegions } from './projectRegions';
+import { faceContentsOf, facePieces, meshFinderSteps, projectLayersSteps, regionFitsSteps, regionPieces, retouchLayerPieces, scarPiecesOf, startRegionsOf, stationRegionsOf, stationSideDistance, type FaceContent, type MeshFinder, type RegionMesh, type StartRegion, type StationRegions } from './projectRegions';
 import { facesOfPiecesSteps, resolveRegions, startPiece, type Partition, type RegionResult, type RegionTotals } from './regions';
 import { retouchSectionsSteps } from './retouchAngle';
 import { faceOfTrianglesSteps, retouchIndexSteps, segmentFrameSteps, type RetouchCurve, type RetouchIndices } from './retouchIndex';
@@ -45,7 +45,7 @@ export interface ProjectResults {
   retouch: { indices: RetouchIndices; angles: RetouchAngleCurve[] } | null;
   /** With the retouch indices, whose columns of these rows go by the fitted length too; on another type of specimen with the regions. */
   workingEdges: WorkingEdgeRow[] | null;
-  regions: { results: RegionResult[]; totals: RegionTotals; planes: PlaneResult[]; symmetry: SymmetryValues[]; startRegions: StartRegion[]; stationRegions: StationRegions[] } | null;
+  regions: { results: RegionResult[]; totals: RegionTotals; planes: PlaneResult[]; symmetry: SymmetryValues[]; startRegions: StartRegion[]; coreFaces: FaceContent[]; stationRegions: StationRegions[] } | null;
   /** The edges' waviness and roughness. */
   sinuosity: RingSinuosity[] | null;
 }
@@ -137,7 +137,7 @@ export function* projectResultsSteps(st: ProjectState, mesh: RegionMesh, asked: 
   if (!angles && !measures && !retouch && !asked.regions) return out;
 
   const finder = yield* meshFinderSteps(mesh);
-  const layers = yield* projectLayersSteps(st, mesh, finder);
+  const layers = yield* projectLayersSteps(st, mesh, finder, size);
   if (asked.regions) {
     const over = type === 'generic' ? null : { component: layers.upperComponent, partition: layers.upper, over: layers.over };
     const resolved = resolveRegions(st.regions, layers.lowerComponent, layers.lower, base.surfaceArea, over, offset);
@@ -145,8 +145,9 @@ export function* projectResultsSteps(st: ProjectState, mesh: RegionMesh, asked: 
     const fits = yield* regionFitsSteps(st, layers, mesh, sign);
     const planes = st.planes.map((p) => computePlane(p, st, vertices, fits.get(p.id) ?? null));
     const pieceAt = (p: Vec3): number => (layers.upperBoundary.has(finder.nearestVertex(p)) ? -1 : (layers.upper.region[finder.faceAt(p)] ?? -1));
-    const startRegions = startRegionsOf(st, layers.upperComponent, (v) => startPiece(v, { meanEdge, size }, pieceAt));
-    out.regions = { ...resolved, planes, symmetry: yield* symmetryOfSteps(st, planes, onMesh, mesh, base.topology.closed, finder), startRegions, stationRegions: stationRegionsOf(st, layers, beside) };
+    const scars = scarPiecesOf(st, { lower: layers.lower, lowerComponent: layers.lowerComponent, upper: layers.faces }, (v) => startPiece(v, { meanEdge, size }, pieceAt));
+    const startRegions = startRegionsOf(st, layers.upperComponent, scars), coreFaces = faceContentsOf(st, layers.lowerComponent, layers.faces, scars);
+    out.regions = { ...resolved, planes, symmetry: yield* symmetryOfSteps(st, planes, onMesh, mesh, base.topology.closed, finder), startRegions, coreFaces, stationRegions: stationRegionsOf(st, layers, beside) };
     // each curve measured as a whole (a flake's working edges come with its retouch indices)
     if (type !== 'flake') out.workingEdges = workingEdgeDetails({ curves: st.curves.filter((c) => measuresEdgeAngle(c, type)).map((c) => ({ id: c.id, ...measuredLine(c, st), stations: stationsOf(c.id) })), edges: [], unit, retouch: null, volume }).map((d) => d.row);
   }

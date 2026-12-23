@@ -325,13 +325,14 @@ describe('curves in the project', () => {
     expect(s.state.curves.map((c) => c.label)).toEqual(['C2']);
     s.history.undo();
     expect(s.state.curves.map((c) => c.id)).toEqual([c1.id, c2.id]);
-    // keys 1–4 the offered types, 5 the user's own text; the older codes are read but not offered
+    // number keys for the offered types, the last the user's own text; the older codes are read but not offered
     const type = numberKeyField(CURVE_FIELDS)!;
-    expect(offeredOptions(type).map((o) => o.value)).toEqual(['scar_boundary', 'core_edge', 'cortex', 'joint', 'retouch']);
+    expect(offeredOptions(type).map((o) => o.value)).toEqual(['scar_boundary', 'core_edge', 'cortex', 'joint', 'face_outline', 'retouch']);
     expect(type.options!.filter((o) => o.legacy).map((o) => o.value)).toEqual(['ridge', 'other']);
     // a flake's: the edge and the platform outline; the user's own text is always the last
     expect(keyedOptions(type, 'flake').map((o) => (o === 'custom' ? o : o.value))).toEqual(['scar_boundary', 'edge', 'cortex', 'joint', 'platform_outline', 'retouch', 'back_ridge', 'custom']);
-    expect(keyedOptions(type, 'core').map((o) => (o === 'custom' ? o : o.value))).toEqual(['scar_boundary', 'core_edge', 'cortex', 'joint', 'retouch', 'custom']);
+    expect(keyedOptions(type, 'core').map((o) => (o === 'custom' ? o : o.value))).toEqual(['scar_boundary', 'core_edge', 'cortex', 'joint', 'face_outline', 'retouch', 'custom']);
+    expect(keyedOptions(type, 'generic').map((o) => (o === 'custom' ? o : o.value))).not.toContain('face_outline');
     expect(type.allowCustom).toBe(true);
     expect(addCurve(s, lineShape()).attributes.type).toBe('');
   });

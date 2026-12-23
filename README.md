@@ -81,8 +81,8 @@ Requires Node.js ≥ 20.
 |:-----------------------|:-----------------------|:-----------------------|
 | Draw arrow | A | Direction of a flake scar, from the point of percussion to the termination; completeness and termination type |
 | Draw curve | P | Polyline on the surface that follows ridges and valleys: scar outlines, edges, platform outlines, back ridges |
-| Region | R | Surfaces bounded by curves: scar, cortex, joint, damage, retouch; a flake’s platform, ventral and dorsal faces and back; the pieces the curves leave can be filled all at once, scars by their arrows; each can be exported as a PLY mesh |
-| Relation, Sequence | B, Q | Which scar cuts which, and removal sequences, with a live Harris matrix |
+| Region | R | Surfaces bounded by curves: scar, cortex, joint, damage, retouch; a core’s faces (flaking surfaces, platforms), parted by its edge or outlined roughly, each scar whole in one of them; a flake’s platform, ventral and dorsal faces and back; the pieces the curves leave can be filled all at once, scars by their arrows; each can be exported as a PLY mesh |
+| Relation, Sequence | B, Q | Which scar cuts which, and removal sequences, with a live Harris matrix, framed by a core’s faces when it has them |
 | Landmark | K | Named landmarks |
 | Technological axis | T | A flake’s axis from the point of percussion, which sets its coordinate system |
 | Working edge | W | Stretches of an edge (E1, E2 …) measured on their own |

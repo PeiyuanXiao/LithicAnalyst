@@ -26,7 +26,7 @@ const plane: FollowSurface = {
 const way = (a: number, b: number): number[] => Array.from(plane.way(a, b)!);
 const row = (y: number, from: number, to: number): number[] => Array.from({ length: Math.abs(to - from) + 1 }, (_, i) => v(from + i * Math.sign(to - from), y));
 const at = (chain: number[]): Vec3[] => chain.map((k) => plane.point(k));
-const curve = (id: string, chain: number[], closed = false) => ({ id, points: at(chain), closed });
+const curve = (id: string, chain: number[], closed = false, type = '') => ({ id, points: at(chain), closed, attributes: { type } });
 const rails = (...curves: ReturnType<typeof curve>[]) => new CurveRails(curves, 1);
 /** The line a chain becomes, as its vertices. */
 const drawn = (chain: number[], on: CurveRails, leave: string | null = null): number[] | null => {

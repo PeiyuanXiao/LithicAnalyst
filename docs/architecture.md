@@ -86,7 +86,8 @@ off the interaction path (after loading, in idle time or a worker), never per po
   hold. So they do on a generic specimen (`railsFor`): engraved lines side by side may lie closer than 3 % of S, and would be drawn into one. `SurfaceSnap.line`
   does this for the segments clicked, the one that follows the cursor (so the preview shows it) and the two traced again while a point is dragged, which do not
   follow their own curve. `App.curveRails` keeps the rails until a curve or the specimen's type changes; there are none on a flake, whose retouch curves run close
-  beside its edge, and with snapping off nothing is followed. On 460,000 triangles that adds a millisecond or two to a segment, 5 at most.
+  beside its edge, and with snapping off nothing is followed. The outline of a core's face is no rail (`railsFor`): it may be drawn roughly and would lead the scars
+  outlined after it astray, while it goes on their outlines itself. On 460,000 triangles that adds a millisecond or two to a segment, 5 at most.
 * `tools/drawCurveTool.ts` places points and shows the live stretch. A click is never dropped unsaid:
   one made while another is placed (the snap getting ready) is queued and placed after it; one that misses
   the model but lies by a curve (along the outline, say) takes that curve's point; one that misses both
@@ -209,10 +210,10 @@ turn and comes back to this one. Planes keep their own `visible`, which is data.
 
 The type is one code in `SPECIMEN_TYPES`, and what it means is said where each thing is decided:
 
-* `core/fields.ts`: `offeredOptions` leaves a field that takes free text with nothing else, so `keyedOptions` gives `['custom']`, and `customValue` keeps what was typed; `isUpperRegion(type, specimen)` and `isBoundaryCurve` say there is no upper layer, `layerCurves` that the lower layer is cut by all the curves. `isCustomValue` knows nothing of the type: a preset code from another type keeps its label and is shown, not offered (`customField`), as older codes are.
+* `core/fields.ts`: `offeredOptions` leaves a field that takes free text with nothing else, so `keyedOptions` gives `['custom']`, and `customValue` keeps what was typed; `isUpperRegion(type, specimen)` and `isBoundaryCurve` say there is no upper layer, `layerCurves` that the lower layer is cut by all the curves (on a core by all but the outlines of its faces). `isCustomValue` knows nothing of the type: a preset code from another type keeps its label and is shown, not offered (`customField`), as older codes are.
 * `hasEdgeAngles` (`core/fields.ts`) is true of all three types, `hasWorkingEdges` of a flake alone. `measuresEdgeAngle` says which curves are measured: as the user said (`curve.edgeAngle`), else a `core_edge` on a core or a flake and an `edge` on a flake; none of a generic specimen's, whose types are free text. `takesWorkingEdges` is narrower: a flake's `edge` curves, while measured. Working edges (the W tool, E1…), the retouch layers and the retouch indices go by it, so ticking another curve gives that curve its angles and nothing else. On a core, a generic specimen and a flake's other curves the tables' `working_edge` is empty (`edgeLabels`). What a type does not have stays in the state and the file (`workingEdges`), and comes back with the type. They are called edge angles, 边缘角度 in Chinese, on every type; EPA is a flake's angle at the platform alone. `batchSpecimen` leaves out what a file stored under another type, so the tables say the same as the open model. The symmetry references are every type's.
 * `core/actions.ts`: `isScarRegion` keeps "scar" a word, with no scar made; `setSpecimenType` moves frames only across `flake`, so `core` and `generic` share one, and `updateSpecimen` clears a core's corrections by face whichever of the two turned it.
-* `App.isCore`, `isGeneric` and the sections' `visible` choose tools, panels and exports (`App.exportables`, `batchOutputs`, whose kinds may name who they are for). `compute/planes.ts` says what planes can be fitted to on each type (`planeChoices`). `arrowColorModeOf` falls back to one colour without changing the user's display setting, which comes back with the type. `App.inLowerLayer` keeps out the regions with `auto: true` that a flake left, which on a core go by being upper.
+* `App.isCore`, `isGeneric` and the sections' `visible` choose tools, panels and exports (`App.exportables`, `batchOutputs`, whose kinds may name who they are for). `compute/planes.ts` says what planes can be fitted to on each type (`planeChoices`). `arrowColorModeOf` falls back to one colour without changing the user's display setting, which comes back with the type. `inLowerLayer` (`compute/projectRegions.ts`) keeps out the regions with `auto: true` that another type left: `regionsInUse` counts those of a flake on a flake, and on a core only the ones that follow a face's outline (`followsOutline`).
 
 Nothing else needs to know the type: flake-only code already stops at `isFlake`. No field definition file: that was the removed "recording scheme".
 
@@ -537,19 +538,36 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
   are located with the BVH (`bvhFaceAt`, the closest triangle). `render/regionLayer.ts` paints the pieces with
   one mesh each, sharing the scan's vertex buffer and its bounding sphere (three.js would work out
   one for each piece, over all the scan's vertices); it sits in the scene (not the annotation
-  overlay), so figures can include the colours.
+  overlay), so figures can include the colours. A piece's geometry stays while the scan and the partition are the same, so that another colour, selection or region costs no pass over the
+  triangles; the lower layer's triangles by piece are made ready with it, in slices (`trianglesOfPiecesSteps`, `App.pieceTriangles`). The pieces are drawn in the order of their numbers.
 * `App.curveChains` finds the mesh edges along all the curves in one sliced job (each curve by itself is too short ever to give way) and joins open curves to others they stop just short of (`joinOpenEndsSteps`), or the two sides would run together through the gap. An end of a boundary curve goes to another boundary curve when one is within reach, whatever lies nearer, or the upper layer would stay open; with none in reach it goes to what is, for the lower layer. Each chain keeps its links, and the lower layer takes them all, so it still holds all that the upper does.
   Three open ends or more (`MEETING_ENDS`) that stop short of the point they should meet in, as where three scars come together, all go to one vertex
   (`meetingEnds`, within the same reach; no two of them more than twice as far apart): the end with the least sum of distances to the others, or the nearest
   vertex of a curve passing there. Joined two by two, they left a hole in the middle, and the pieces round it were one. A path between two vertices is always found
   from the one with the higher number, so that it is the same from either end.
 * **Open ends**: `joinOpenEndsSteps` returns `JoinedCurves`, the chains and, per open curve, its two ends (`CurveEnd`: joined, the distance to the nearest curve it is judged against and which; null for a closed curve). An end is judged against the boundary curves when the curve goes to them (a boundary curve, a flake's retouch curve) and there are any, else against every curve; it is joined when it lies on that curve or was linked to it within `JOIN_REACH_EDGES` mean edges. `App.updatePartition` keeps them by curve id (`curveEndsOf`, view state, never in the file) for `App.curveEnds`, which the curve's details read: a back ridge that parts off no back says per end how far the nearest boundary curve is, the reach and whether it joined (`backWhy`), in the declared unit or coordinate units. In the annotate mode `CurveLayer.setEnds` draws each open curve's ends (`EndRings`: points the anchors' size in the curve's colour, filled joined, hollow not; hidden curves and ends behind the model are left out).
-* **Two layers**: the type says the layer (`isUpperRegion`). `App.updatePartition` cuts twice: the lower layer along all the curves' mesh edges,
-  the upper along those of the boundary curves (`isBoundaryCurve`, by the specimen's type), kept while they do not change. Since one set of edges holds
-  the other, each lower piece lies in one upper piece (`overPiecesSteps`), so a lower region has one parent. `App.seedComponent` and
+* **Two layers**: the region says which it is in (`isFace`): by its type (`isUpperRegion`), or, a core's face with the user's own text, by `face: true`, since a lower region may have
+  the same text. Where only the text is known (planes by type, the GM lists, `leftRegion`) `regionsOfType` takes the faces first. `App.updatePartition` cuts twice (`layerCurves`):
+  the lower layer along the mesh edges of all the curves but the outlines of a core's faces, the upper along those of the boundary curves (`isBoundaryCurve`, by the specimen's type).
+  Since one set of edges holds the other, each lower piece lies in one upper piece (`overPiecesSteps`), so a lower region has one parent. Each layer, with all that goes by it, stays the
+  same object while it is cut as it was (`App.rawLower`, `App.upperCut`, by the edges as a key): what comes after (borders, planes, a flake's and the GM's results) goes by that identity,
+  so drawing a face's outline touches nothing in the lower layer. `App.seedComponent` and
   `App.upperComponent` hold the piece of each region in its own layer, −1 in the other; `resolveRegions` takes the upper layer as `UpperLayer`. A second, fainter
   `RegionLayer` paints the upper layer under the lower one (both under `regionRoot`, which figures show or hide). A click with the region
   tool on a part not divided further selects the part itself.
+* **A core's faces round their outlines** (`compute/projectRegions.ts`; the rules are in `docs/project-format.md`, "The faces of a core"). There are two upper layers. `UpperCut` is the one the core's
+  edges alone cut: filling and the clicks of the region tool go by it (`fillLayersOf`), so that an outline changes neither. `UpperFaces` is the one everything else goes by: areas, parents, paint, planes,
+  GM patches, PLY, `core_faces.csv`, the matrix. It is made in two steps. `faceCutsSteps` (in slices, kept by `App.faceCuts` while the curves stay) cuts the surface once along all the curves
+  and the outlines (`FaceCuts.fine`), and tells each outline's two sides by those pieces (`partsAlong`, `sidesOf`). `upperFacesOf` (at once, as the regions are resolved) says which upper piece each of
+  them is in (`upperPieces`: the outlines smallest first; the rest parted by the core's edges; then each scar whole to where most of it is, `mostOf`) and joins them into the new `Partition`. It goes through the
+  pieces only, and hands on the last partition while none has changed. Scars are the pieces with a scar's region and those `scarsByArrow` (`compute/fillRegions.ts`) finds filling would make one, so a face
+  is the same before and after filling. Areas are sums in the order of the mesh's triangles, which the page's tree changes: two of them are equal within `SAME_AREA`, and a tie goes by the project's
+  order or the model's coordinates, never by a piece's number, or the page and a summary could differ.
+  `scarPiecesOf` gives the upper piece of each scar, `startRegionsOf` its face, `faceContentsOf` what a face is made of (`derived.coreFaces`). `App.resolveRegionsNow` keeps them (`scarFaces`, `coreFaces`) until they are found again.
+  On about two million triangles all of it is there 1.2 s after an outline is closed with 18 scars, 1.6 s with 60, with no stretch longer than 82 ms.
+  An outline's region is `auto` with its `curveId`, made and removed by `autoRegionChanges` like a flake's; `Curve.retouchSide` has its side, or `off`, as for a retouch curve (`otherRetouchSide`, `bandGivenUp`).
+* **"+ Face"** (`#region-face-add`): `freeFacesOf` lists the upper pieces no region has, slivers aside (`isStrip`, by `upperBordersOf`), once the layer is in two parts or more. Pointing at one paints it with
+  the upper layer (`App.previewFace`), at which its place for a seed is looked for (`pieceSeedsSteps`, in slices, for all of them at once); a click makes it a `flaking_surface` (`App.addFace`).
 * Regions with `auto: true` are made and removed in the commands that complete or break their inputs (`autoRegionChanges`); their pieces are
   derived (`upperComponents`, `flakeFacePieces`, `outlineSeed`), so undo cannot set off a new command.
 * A flake's retouch curve reaching the edge (`compute/retouchBand.ts`: `autoRetouchCurves`) has such a region too, with `curveId`. `App.updatePartition` finds each curve's side
@@ -560,7 +578,7 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
   `withRetouchCurvesKept` marks the curves of an older file `off` as it opens, so it gains none.
 * A flake's back ridges (`back_ridge`, 33) are boundary curves: the upper layer is cut along them too. Each has an auto region of type
   `back` with its `curveId` (`backRidges`: those not `off`). `App.updatePartition` finds the upper pieces beside each ridge
-  (`ridgePieces` → `piecesBesideSteps`: the triangles with a side on its chain, by `EdgeTable.ofSide`), kept in `App.upper.ridges`;
+  (`ridgePieces` → `piecesBesideSteps`: the triangles with a side on its chain, by `EdgeTable.ofSide`), kept in `App.upperCut.ridges`;
   `upperComponentsOf` gives the platform, ventral and dorsal faces their pieces first (the dorsal still the largest of the rest), then
   each back the piece beside its ridge that is none of them (`backPiece`). A ridge with no such piece has no back, and
   `App.backCut` says so to the curve's details. The batch (`projectLayersSteps`) and the compare mode (`observerFaces`) do the same.
@@ -593,15 +611,16 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
   through the latter (`App.showPending`: the view turns to it, `pieceView`), and the type chosen there makes that region and goes on to the next (`setPendingType`;
   of several arrows, once the scar is chosen).
 * **Where an arrow starts**: `startPiece` (`compute/regions.ts`) says which piece of a layer an arrow counts to, for all that ask: the arrow a scar region takes and
-  filling in the lower layer, and in the upper one `startRegionsOf` (`compute/projectRegions.ts`), the region each arrow starts in, for `derived.startRegions` and
-  `scar_vectors.csv`. A point is in the piece of the triangle nearest it, in none when its nearest vertex lies on a curve that divides the layer (`App.lowerBarrier`,
+  filling in the lower layer, and in the upper one `scarPiecesOf` (`compute/projectRegions.ts`), of a flake's scars and of a core's that have no region and would get none by filling, for
+  `derived.startRegions` and `scar_vectors.csv`. A point is in the piece of the triangle nearest it, in none when its nearest vertex lies on a curve that divides the layer (`App.lowerBarrier`,
   `App.upper.boundary`). The piece of the arrow's start comes first; from a start in none, as on a core's edge, the arrow is followed toward its end, at most
   `START_WALK_SHARE` of it and `START_WALK_EDGES` mean edges, to the first piece. The arrow is that piece's when it runs there for at least `ARROW_START_SHARE` (0.1)
   of its length and `ARROW_START_SIZE_PCT` (3) % of S, without S `ARROW_START_EDGES` (2) mean edges. If not, or where there is no such piece, it is of the piece it
   runs in the longest: a curve drawn by hand misses the core's edge by a little, and an arrow drawn from the edge starts in the gap between two outlines or on the
   other face. The longest alone would not do: a later scar across the middle of an older one may have more of the older one's arrow than what is left of it at the
   start. How long it runs in a piece goes by `ARROW_SAMPLES` (80) places along it, no more of which are looked up than settle it. `App.startPieceIn` keeps what it
-  found while the layer stays as it is; when the layers are cut anew every arrow is looked up in both, one a slice, before the pieces are judged (`fillBaseSteps`).
+  found while the layer stays as it is, and the triangle and vertex nearest each place whatever the layers are (`App.places`); when the layers are cut anew every arrow is looked up in both,
+  one a slice, before the pieces are judged (`startsSteps`).
 * **Notes**: regions, fixed landmarks and working edges have a `note` (`setRegionNote`, `setLandmarkNote`, `setWorkingEdgeNote`;
   typing merges into one step by a merge key, as scars' and curves' notes do: `UpdateRegionCommand`, `SetLandmarksCommand`,
   `SetWorkingEdgesCommand`). A generic specimen's arrows show the note field alone. `landmarks.csv` takes the fixed landmarks' notes by
@@ -621,9 +640,12 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
 * `compute/relations.ts` is pure and works on ids: `checkRelations` (cycles by Tarjan's strongly
   connected components, contradictions with the order of the sequences and within ordered
   ones, scars in no sequence), `directRelations` (transitive reduction) and `harrisLayout`
-  (rows by the longest chain of earlier scars, columns grouped by sequence; scars without a
-  "cuts" relation go to a last column of their own, `unrelated`). The app recomputes them on
-  every change (cheap) and stores the checks under `derived.relations`.
+  (rows by the longest chain of earlier scars, columns grouped by what the frames are: the sequences, or, with
+  `faces`, a core's faces in the order of `faceRank`, each scar once, those of one sequence side by side in a row, and a `legend` of the sequences;
+  scars without a "cuts" relation at the right of their own frame behind a line, `divider`, in columns of at most as many as there are rows, four at least,
+  and those of no frame in a last column of their own, `unrelated`). Without faces nothing else in it differs. The app recomputes them on
+  every change (cheap) and stores the checks under `derived.relations`. A core's matrix is drawn again when its faces are known
+  (`App.resolveRegionsNow`), and until then the one there stays.
 * **Order from the relations** (`compute/relations.ts`): `stratigraphy` is the transitive closure
   of the "cuts" relations (`later`, `before` — later one way and not also the other —, `chain` for
   the relations behind an order, `sequenceBefore`); `stableOrder` sorts so that constraints hold
@@ -655,7 +677,7 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
   with any relation on every change; `chainEdges` joins a pair's edges into polylines, which
   `render/borderLayer.ts` draws dashed (white core, dark outline) while the relation tool is in
   use. "Next pair" turns the camera to the shared edge nearest the middle of a border.
-* `render/harris.ts` draws the matrix as SVG (shown in a floating viewport panel,
+* `render/harris.ts` draws the matrix as SVG, the legend and the frames' names in it (a click on a face's name selects it: `.hm-face`), scars without a relation with a dashed outline (shown in a floating viewport panel,
   `ui/floatingPanel.ts`: moved by its title bar, resized from its corner and folded, its place kept
   in the `harrisPanel` pref and fitted into the view). One drawing, two palettes: the panel uses
   `HARRIS_SCREEN` (the shell's variables, so it follows the theme, with the selected scar in pale
@@ -948,7 +970,7 @@ on one side, or a mesh too coarse for the surface average (with the mean edge le
 
 ## An edge as a ring
 
-An edge is a closed curve, or the open curves of one type together (`core/edgeRings.ts`, which needs the state alone: `edgeRings`, `measuredRings` for the ones with waviness and roughness, `ringOf` a curve, `ringLabel`; an edge goes by its first curve's id). `compute/edgeRing.ts` (pure, `Steps`) puts it on the mesh, `edgeOnMeshSteps`: `ringSteps` lays the open curves round the vertices' mean and fills the gaps with the model's outline (`outlineSteps`, shared with Complete loop), twice, the second time in the plane of the ring found first; `edgePlaces` lays the 1000 places; `sharpPlacesSteps` and `bluntShiftSteps` go once each over the mesh's vertices, in slices, and find those near a place by a grid over the places (whether a vertex lies on the rim is asked only of one near a blunt place). The result, `EdgeOnMesh`, is what both the waviness and the symmetry go by, so the two always have the same ring. The steps, the constants (`EDGE_RING_PARAMETERS`) and their source are in `docs/project-format.md`.
+An edge is a closed curve, or the open curves of one type together (`core/edgeRings.ts`, which needs the state alone: `mayBeEdge`, which keeps the outline of a core's face out unless its edge angles are ticked, for these, the symmetry references and `soleEdgeCurve` alike; `edgeRings`, `measuredRings` for the ones with waviness and roughness, `ringOf` a curve, `ringLabel`; an edge goes by its first curve's id). `compute/edgeRing.ts` (pure, `Steps`) puts it on the mesh, `edgeOnMeshSteps`: `ringSteps` lays the open curves round the vertices' mean and fills the gaps with the model's outline (`outlineSteps`, shared with Complete loop), twice, the second time in the plane of the ring found first; `edgePlaces` lays the 1000 places; `sharpPlacesSteps` and `bluntShiftSteps` go once each over the mesh's vertices, in slices, and find those near a place by a grid over the places (whether a vertex lies on the rim is asked only of one near a blunt place). The result, `EdgeOnMesh`, is what both the waviness and the symmetry go by, so the two always have the same ring. The steps, the constants (`EDGE_RING_PARAMETERS`) and their source are in `docs/project-format.md`.
 
 ## Edge sinuosity
 
@@ -991,7 +1013,7 @@ Nothing is cut or fitted again for them: `workingEdgeDetails` shares out what th
 
 **By the grid in the specimen frame** (`compute/frameGrid.ts`, `gmOfFrameSteps`): `frameGridSteps` cuts the model across Y at each row and across X at the columns of the uppermost and the lowest row, with `sectionByPlane`. The triangles each cut may cross are found for all the cuts in one pass over the mesh (`trianglesAcross`), which needs no tree, so the worker can do it as the page does; 50 × 50 on two million triangles take 0.9 s, in slices. A column's line that meets the cut an odd number of times goes through a hole: `facesFront` says by the triangle's winding which face is there. The definition is in `project-format.md`.
 
-**One specimen as the template** (`compute/gmLists.ts`, `App.useAsGmTemplate`): `gmListsSteps` makes the lists from a specimen's own annotations, `gmLeftOut` says what it has more than one of, `curveLacks` what keeps a curve unticked. `App.layGmTemplate(true)` lays the points by those lists and sets lists and template as one Command; when nothing can be laid the lists are set without a template, and a toast says why.
+**One specimen as the template** (`compute/gmLists.ts`, `App.useAsGmTemplate`): `gmListsSteps` makes the lists from a specimen's own annotations (its faces among the regions, their outlines not among the curves), `gmLeftOut` says what it has more than one of, `curveLacks` what keeps a curve unticked. `App.layGmTemplate(true)` lays the points by those lists and sets lists and template as one Command; when nothing can be laid the lists are set without a template, and a toast says why.
 
 **Which way round a closed curve runs**: `curveSidesOf` (`compute/projectRegions.ts`) takes the mesh edges the curve cuts the surface along (`chains`, those the regions are parted by) and gives the length along which each region lies on its left and on its right, as seen from outside (the sign of the volume tells the winding). By a landmark opposite the start instead, 28 of 60 generated handaxes went the other way than the rest.
 
@@ -1104,7 +1126,7 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   slices. The open model uses what is on screen. What goes by the settings of the measurements and was stored with others than the
   folder's now is measured again after that, with every sweep (`App.resultsOfFolder`, see "Settings of the measurements"). So is what goes by the
   regions (`ResultsAsked.regions`) where a file has a region plane without its `rms`, or arrows and regions of the upper layer but not which of these the arrows
-  start in (`derived.startRegions`), or a region without its centroid: one written before they were stored, or after an IGES import into a folder's files, whose models are not opened.
+  start in (`derived.startRegions`), or a core's face but not what it is made of (`derived.coreFaces`), or a region without its centroid: one written before they were stored, or after an IGES import into a folder's files, whose models are not opened.
   The waviness and roughness of an edge that has none stored, or has them by other rules than the present ones (the stored `parameters` differ), are measured by themselves (`ResultsAsked.sinuosity`), which needs no regions; a symmetry reference on open curves without values goes with the regions.
   The tables are written in slices too (`batchOutputsSteps`, a turn after each specimen's part of a table).
 * **Figures for the whole folder** (`App.batchFigures`, "whole folder" in the figure section)
@@ -1138,8 +1160,8 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   from them (fitted planes, the automatic measurements, a flake's measures, region areas) is not, in
   the comparison or in `icc.csv`: the summary export has each project file's rows (`annotator`
   column) for comparing those in R.
-* `App.updateAgreement` gathers what needs the mesh — the region type of every triangle
-  (`partitionFor` with the observer's curves, cached by curves and seeds) — and hands it to
+* `App.updateAgreement` gathers what needs the mesh — the region type of every triangle in both layers
+  (`App.observerFaces`: `projectLayersSteps` on the observer's own project, kept until its curves, its regions, a core's arrows or the type change) — and hands it to
   `compute/agreement.ts`: `assign` (Hungarian method with a distance limit), `cohenKappa`,
   `fleissKappa`, `icc21`, `curveDistance` (resampled to `AGREEMENT_CURVE_SAMPLES`, and to
   `AGREEMENT_CURVE_MATCH_SAMPLES` for the pairing), `compareObservers` (the long table) and

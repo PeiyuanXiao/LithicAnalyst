@@ -52,7 +52,7 @@ import {
 import { curveLength } from '../core/curveGeometry';
 import { measuredLine } from '../compute/measuredLine';
 import { onCoreEdge, planeChoices, referencePlane, type PlaneChoice } from '../compute/planes';
-import { BACK_RIDGE, BICONE_ROLES, CONFIG_MODELS, CONFIG_ROLES, CURVE_FIELDS, customValue, fieldLock, hasEdgeAngles, hasWorkingEdges, isCustomValue, isUpperRegion, regionsInUse, measuresEdgeAngle, offeredOptions, optionKey, PLATFORM_OUTLINE, POLARITIES, REGION_FIELDS, RETOUCH_LAYERS, UPPER_REGION_TYPES, SCAR_FIELDS, SPECIMEN_TYPES, takesWorkingEdges, type BiconeRole, type ConfigFace, type ConfigModel, type ConfigRole, type FieldDef, type Polarity, type SpecimenType } from '../core/fields';
+import { BACK_RIDGE, BICONE_ROLES, CONFIG_MODELS, CONFIG_ROLES, CURVE_FIELDS, customValue, faceOptions, faceRank, fieldLock, followsOutline, hasEdgeAngles, hasWorkingEdges, isCustomValue, isFace, isUpperRegion, regionsInUse, regionsOfType, measuresEdgeAngle, offeredOptions, optionKey, PLATFORM_OUTLINE, POLARITIES, REGION_FIELDS, RETOUCH_LAYERS, SCAR_FIELDS, SPECIMEN_TYPES, takesWorkingEdges, type BiconeRole, type ConfigFace, type ConfigModel, type ConfigRole, type FieldDef, type Polarity, type SpecimenType } from '../core/fields';
 import { biconeRefOf, edgeCurves, isBicone, soleEdgeCurve, type BiconeResult } from '../compute/bicone';
 import { symmetryRing, type SymmetryReason, type SymmetryValues } from '../compute/symmetry';
 import { edgeRings, measuredRings, ringLabel, type EdgeRing } from '../core/edgeRings';
@@ -72,7 +72,7 @@ import { fmtCount, fmtDuration, fmtNum, fmtPct, fmtQuantity, fmtSampling, fmtSha
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { vectorLength } from '../core/store';
 import { deleteWorkingEdge, updateWorkingEdge } from '../core/actions';
-import { ORIGINAL_FIT_DEFAULT_PCT, scarsToCheck, type AttributeValue, type Curve, type DefaultFrame, type Measurement, type Plane, type Scar, type SymmetryRef, type SymmetrySource, type Vec3 } from '../core/types';
+import { ORIGINAL_FIT_DEFAULT_PCT, scarsToCheck, type AttributeValue, type Curve, type DefaultFrame, type Measurement, type Plane, type Region, type Scar, type SymmetryRef, type SymmetrySource, type Vec3 } from '../core/types';
 import { readPref, writePref } from '../io/autosave';
 import { ARROW_COLORS, arrowColor, arrowColorModeOf, type ArrowColorMode } from '../render/arrowLayer';
 import { CURVE_COLORS, curveColor } from '../render/curveLayer';
@@ -731,10 +731,9 @@ const CUSTOM = 'custom';
  * An enum field that also takes the user's own text: its offered options with
  * number keys, then Custom (the next key), which opens a text box suggesting the
  * custom values used so far (Enter keeps the text, Esc lets it go). An older
- * code no longer offered is shown while the item has it.
+ * code no longer offered is shown while the item has it. `offered`: those of its options that are on offer, when not all of them are.
  */
-function customField(api: AppApi, f: FieldDef, id: string, current: string, specimenType: SpecimenType, onPick: (v: string) => void): { el: HTMLElement; set: (x: { attributes: Record<string, AttributeValue> }) => void } {
-  const offered = offeredOptions(f, specimenType);
+function customField(api: AppApi, f: FieldDef, id: string, current: string, specimenType: SpecimenType, onPick: (v: string) => void, offered = offeredOptions(f, specimenType)): { el: HTMLElement; set: (x: { attributes: Record<string, AttributeValue> }) => void } {
   // a code not offered on this type of specimen is shown while the item has it
   const legacy = f.options?.find((o) => o.value === current && !offered.includes(o));
   const shown = (v: string) => (isCustomValue(f, v) ? CUSTOM : v);
@@ -756,7 +755,7 @@ function customField(api: AppApi, f: FieldDef, id: string, current: string, spec
   );
   // a region's upper types (parts the boundary curves cut out) set apart by a thin line before and after; order and keys unchanged
   const upper = [...ctl.el.querySelectorAll<HTMLElement>('.opt-btn')].filter((b) => REGION_FIELDS.includes(f) && isUpperRegion(b.dataset.value ?? '', specimenType));
-  if (upper.length) {
+  if (upper.length && upper.length < offered.length) {
     const line = () => h('div', { class: 'opt-sep', role: 'separator' });
     if (upper[0].previousElementSibling) upper[0].before(line());
     if (upper[upper.length - 1].nextElementSibling) upper[upper.length - 1].after(line());
@@ -1892,7 +1891,7 @@ const planeChoiceText = (c: PlaneChoice): string | HTMLElement =>
       : t(c.key === 'curves' || c.key === 'region' ? `plane.choose.${c.key}` : `plane.short.${c.key}`);
 
 /** A name and how many there are ("Scar · 18"): a long name is cut, never the number. */
-const nameCount = (name: string, n: number): HTMLElement => h('span', { class: 'name-count' }, h('span', {}, name), ` · ${n}`);
+const nameCount = (name: string, n: number | string): HTMLElement => h('span', { class: 'name-count' }, h('span', { title: name }, name), ` · ${n}`);
 
 function planesSection(api: AppApi): Section {
   const badge = h('span', { class: 'badge mono' }, '0');
@@ -1997,7 +1996,7 @@ function planesSection(api: AppApi): Section {
           { class: 'arrow-row plane-row', role: 'option', 'aria-selected': String(isSel), 'data-id': p.id, onclick: () => api.selection.set(p.id), ondblclick: () => api.viewAlongPlane(p.id) },
           h('span', { class: 'chip', style: `--chip:${planeColor(p.label)}` }),
           h('span', { class: 'arrow-id mono' }, p.label),
-          h('span', { class: 'arrow-meta' }, group ? nameCount(planeText(p, st.curves), regionsInUse(st).filter((x) => x.type === p.regionType).length) : planeText(p, st.curves)),
+          h('span', { class: 'arrow-meta' }, group ? nameCount(planeText(p, st.curves), regionsOfType(regionsInUse(st), p.regionType ?? '', st.specimen.type).length) : planeText(p, st.curves)),
           h('span', { class: 'arrow-len' }, r && !group && !r.valid ? t('plane.invalid') : ''),
           eye,
         ),
@@ -2287,7 +2286,41 @@ function regionsSection(api: AppApi, setType: (id: string, type: string) => void
     clear(pendingType);
     if (key) pendingType.append(customField(api, REGION_FIELDS[0], 'pending-type', '', type, (v) => void api.setPendingType(v)).el);
   };
-  body.append(fillRow, pendingBox, list, inspector, totals, facesOpen);
+  // the parts of a core that are no face yet, each made one from a menu: the largest first
+  const faceMenu = h('div', { class: 'popover menu menu-left face-menu', id: 'region-face-menu', role: 'menu', hidden: true });
+  const fillFaceMenu = () => {
+    clear(faceMenu);
+    for (const f of api.freeFaces()) {
+      const item = h('button', {
+        type: 'button', class: 'menu-item', role: 'menuitem', 'data-piece': String(f.piece),
+        onclick: () => {
+          api.popovers.close();
+          void api.addFace(f.piece);
+        },
+      }, h('span', {}, t('region.scars', { n: f.scars })), ...valueCells(quantity('area', f.area, api.store.state.specimen.unit)));
+      for (const on of ['mouseenter', 'focus']) item.addEventListener(on, () => api.previewFace(f.piece));
+      for (const off of ['mouseleave', 'blur']) item.addEventListener(off, () => api.previewFace(null));
+      faceMenu.append(item);
+    }
+  };
+  const addFace = addButton(t('region.addFace'), () => {
+    fillFaceMenu();
+    api.popovers.toggle(addFace, faceMenu, () => api.previewFace(null));
+    if (!faceMenu.hidden) faceMenu.scrollIntoView({ block: 'nearest' });
+  }, 'region-face-add');
+  addFace.setAttribute('aria-haspopup', 'menu');
+  const faceRow = h('div', { class: 'menu-wrap', hidden: true }, addFace, faceMenu);
+  let facesListed = '';
+  const refreshFaces = () => {
+    const free = api.freeFaces(), listed = JSON.stringify(free);
+    faceRow.hidden = !free.length;
+    if (api.popovers.open === faceMenu && listed !== facesListed) {
+      if (free.length) fillFaceMenu();
+      else api.popovers.close();
+    }
+    facesListed = listed;
+  };
+  body.append(fillRow, pendingBox, list, faceRow, inspector, totals, facesOpen);
   const typeField = REGION_FIELDS[0];
   let builtFor = '';
   let noteInput: HTMLInputElement | HTMLTextAreaElement | null = null;
@@ -2304,28 +2337,29 @@ function regionsSection(api: AppApi, setType: (id: string, type: string) => void
     // those that follow a flake's annotations belong to the flake
     const shownRegions = regionsInUse(st);
     const generic = st.specimen.type === 'generic';
-    const upperRegion = (x: { type: string }) => isUpperRegion(x.type, st.specimen.type);
+    const upperRegion = (x: Region) => isFace(x, st.specimen.type);
     setCount(badge, shownRegions.length);
     hiddenCount.set(shownRegions.map((x) => x.id));
     list.hidden = shownRegions.length === 0;
     clear(list);
     const sel = api.selection.id;
     const seq = arrowColorModeOf(api.display.arrows.colorMode, st.specimen.type) === 'sequence' ? sequenceColors(st.sequences) : null;
-    // the parts of the specimen first, then what lies in them
-    // (the parts in their order: platform, ventral, dorsal, back)
-    const rank = (x: { type: string }) => UPPER_REGION_TYPES.indexOf(x.type);
-    for (const r of [...shownRegions.filter(upperRegion).sort((a, b) => rank(a) - rank(b)), ...shownRegions.filter((x) => !upperRegion(x))]) {
+    // the parts of the specimen first, in their order, then what lies in them
+    for (const r of [...shownRegions.filter(upperRegion).sort((a, b) => faceRank(a) - faceRank(b)), ...shownRegions.filter((x) => !upperRegion(x))]) {
       const res = info?.results.find((x) => x.id === r.id);
       const scar = r.scarId ? st.scars.find((s) => s.id === r.scarId)?.label ?? null : null;
       const isSel = r.id === sel;
       const parent = res?.parent ? st.regions.find((x) => x.id === res.parent)?.label ?? null : null;
+      const conflict = res?.conflict ? ` · ${t('region.conflict')}` : '';
+      // a core's face: how many scars are of it
+      const content = api.faceContent(r.id);
       list.append(
         h(
           'li',
           { class: `arrow-row region-row${api.isHidden(r.id) ? ' is-hidden' : ''}`, role: 'option', 'aria-selected': String(isSel), 'data-id': r.id, onclick: () => api.selection.set(r.id) },
           h('span', { class: 'chip', style: `--chip:${regionColorOf(r, st.scars, seq)}` }),
           h('span', { class: 'arrow-id mono' }, r.label),
-          h('span', { class: 'arrow-meta' }, `${fieldText(typeField, r.type)}${r.type === 'retouch' && !generic ? ` · ${t('edge.layer', { n: r.retouchLayer ?? 1 })}` : ''}${scar ? ` · ${scar}` : ''}${parent ? ` · ${parent}` : ''}${res?.conflict ? ` · ${t('region.conflict')}` : ''}`),
+          h('span', { class: 'arrow-meta' }, content ? nameCount(fieldText(typeField, r.type), `${t('region.scars', { n: content.n_scars })}${conflict}`) : `${fieldText(typeField, r.type)}${r.type === 'retouch' && !generic ? ` · ${t('edge.layer', { n: r.retouchLayer ?? 1 })}` : ''}${scar ? ` · ${scar}` : ''}${parent ? ` · ${parent}` : ''}${conflict}`),
           ...valueCells(area(res?.area ?? null)),
           rowEye(api, r.id, r.label),
         ),
@@ -2333,14 +2367,16 @@ function regionsSection(api: AppApi, setType: (id: string, type: string) => void
     }
     const r = sel ? api.store.region(sel) : undefined;
     // (built anew only for another region or type: a box being typed in stays)
-    const key = r ? `${r.id}|${r.type}|${r.scarId}|${r.retouchLayer}|${r.curveId}|${st.specimen.type}|${st.scars.map((s) => s.label).join()}` : '';
+    const key = r ? `${r.id}|${r.type}|${!!r.face}|${r.scarId}|${r.retouchLayer}|${r.curveId}|${st.specimen.type}|${st.scars.map((s) => s.label).join()}` : '';
     if (key !== builtFor) {
       builtFor = key;
       clear(inspector);
       noteInput = null;
       plyButton = null;
       if (r) {
-        inspector.append(customField(api, typeField, 'region-type', r.type, st.specimen.type, (v) => setType(r.id, v)).el);
+        // (a face of a core: what a face can be)
+        const types = st.specimen.type === 'core' && isFace(r) ? faceOptions(typeField).filter((o) => o !== 'custom') : undefined;
+        inspector.append(customField(api, typeField, 'region-type', r.type, st.specimen.type, (v) => setType(r.id, v), types).el);
         if (r.type === 'scar' && !generic) {
           // the scars whose arrows start in this piece first, then the others
           const near = new Set(api.regionScarCandidates(r.id));
@@ -2361,8 +2397,8 @@ function regionsSection(api: AppApi, setType: (id: string, type: string) => void
         // its triangles as a mesh of their own
         const id = r.id;
         plyButton = h('button', { type: 'button', class: 'btn btn-quiet btn-sm', id: 'region-ply', onclick: () => api.exportRegionPly(id) }, 'PLY') as HTMLButtonElement;
-        // one that follows a retouch curve may lie on the wrong side of it
-        inspector.append(h('div', { class: 'btn-row' }, plyButton, r.curveId && r.type === 'retouch' ? iconButton(ICONS.swap, t('region.otherSide'), () => otherRetouchSide(api.store, r.id), { id: 'region-other-side' }) : null, deleteButton('region-delete', () => deleteRegion(api.store, r.id))));
+        // one that follows a retouch curve or a face's outline may lie on the wrong side of it
+        inspector.append(h('div', { class: 'btn-row' }, plyButton, r.curveId && (r.type === 'retouch' || followsOutline(r)) ? iconButton(ICONS.swap, t('region.otherSide'), () => otherRetouchSide(api.store, r.id), { id: 'region-other-side' }) : null, deleteButton('region-delete', () => deleteRegion(api.store, r.id))));
       }
     }
     if (r && noteInput) softSet(noteInput, r.note);
@@ -2374,13 +2410,14 @@ function regionsSection(api: AppApi, setType: (id: string, type: string) => void
     if (info && shownRegions.length && !generic) {
       // a type with one region in the list: its row says its area already
       const rows = (k: string) => shownRegions.filter((x) => x.type === k).length;
-      for (const k of ['scar', 'cortex', 'joint', 'damage', 'retouch', 'flaking_surface', 'platform', 'ventral', 'dorsal', 'back'] as const) if (info.totals[k] > 0 && rows(k) !== 1) totals.append(numRow(t(`region.area.${k}`), ...area(info.totals[k]), `region-total-${k}`));
+      for (const k of ['scar', 'cortex', 'joint', 'damage', 'retouch', 'flaking_surface', 'platform', 'flaking_platform', 'ventral', 'dorsal', 'back'] as const) if (info.totals[k] > 0 && rows(k) !== 1) totals.append(numRow(t(`region.area.${k}`), ...area(info.totals[k]), `region-total-${k}`));
       if (info.totals.cortex > 0) totals.append(numRow(t('region.cortexRatio'), fmtQuantity('ratio', info.totals.cortexRatio), '', 'region-cortex-ratio'));
       totals.hidden = !totals.childElementCount;
     }
     facesOpen.hidden = !api.facesOpen();
     if (kind === 'all') pendingFor = '';
     refreshFill();
+    refreshFaces();
   };
   refresh('all');
   return { el, refresh };
@@ -2410,7 +2447,7 @@ function configurationPanel(api: AppApi): Section & { pill: HTMLElement } {
   const body = el;
   /** Bicone was asked for and which curve it stands on cannot be told: the choice is open. */
   let choosing = false;
-  const noCurve = () => !api.store.state.curves.some((c) => c.closed) && api.store.state.configuration.model !== 'bicone';
+  const noCurve = () => !edgeCurves(api.store.state.curves).length && api.store.state.configuration.model !== 'bicone';
   const chooseModel = (v: ConfigModel) => {
     const st = api.store.state;
     choosing = false;

@@ -6,7 +6,7 @@ import { storedBox, type ConfigBox } from '../compute/configuration';
 import { landmarkTable } from '../compute/landmarks';
 import type { PrincipalAxes } from '../compute/meshGeometry';
 import { computePlane, type PlaneFit, type PlaneResult, type RegionFit } from '../compute/planes';
-import type { StartRegion, StationRegions } from '../compute/projectRegions';
+import type { FaceContent, StartRegion, StationRegions } from '../compute/projectRegions';
 import type { RegionResult, RegionTotals } from '../compute/regions';
 import { BULB_LEVEL_MEASURES, flakeAngles, type FlakeAngles, type FlakeMeasures, type FlakeResult } from '../compute/flake';
 import type { AlongFrames, FrameSize, ProfileRow } from '../compute/profile';
@@ -19,11 +19,11 @@ import { gmAnchorRows, gmMissingInputs, gmTotal, type GmMissing } from '../compu
 import { gmInUse, usesTemplate, type GmManifest } from '../compute/gmTemplate';
 import { sinuosityOf, type AutoMeasurements, type EdgeAngleCurve, type FlakeDerived, type GmDerived, type MeshResults, type RetouchAngleCurve, type RingSinuosity } from '../core/derived';
 import { measuredRings } from '../core/edgeRings';
-import { hasWorkingEdges, isUpperRegion, measuresEdgeAngle, regionsInUse, type SpecimenType } from '../core/fields';
+import { facesOf, hasWorkingEdges, measuresEdgeAngle, type SpecimenType } from '../core/fields';
 import { mmPerUnit } from '../core/format';
 import { measurementValue } from '../core/measurements';
 import { hasVector, type GmConfig, type ProjectState, type Sampling, type Vec3 } from '../core/types';
-import { configurationCsv, csvCell, curveCsv, edgeAnglesCsv, edgeSinuosityCsv, flakeAnglesCsv, invasivenessCsv, retouchAnglesCsv, retouchRegionsCsv, retouchStationsCsv, flakesCsv, flakingSurfacesCsv, fmt, framesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, profileCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv, type CsvOptions } from './csv';
+import { configurationCsv, coreFacesCsv, csvCell, curveCsv, edgeAnglesCsv, edgeSinuosityCsv, flakeAnglesCsv, invasivenessCsv, retouchAnglesCsv, retouchRegionsCsv, retouchStationsCsv, flakesCsv, flakingSurfacesCsv, fmt, framesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, profileCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv, type CsvOptions } from './csv';
 import { gmDefinitions, gmLandmarksCsv, gmModelsCsv, landmarksCsv, landmarksFcsv, landmarksTps, type GmKinds } from './landmarks';
 import { fileStem } from './saveFile';
 
@@ -45,8 +45,10 @@ export interface BatchSpecimen {
   /** From the project file's derived results (the values the app last computed). */
   regions: RegionResult[];
   regionTotals: RegionTotals | null;
-  /** The region of the upper layer each arrow starts in (null: the file does not say). */
+  /** The region of the upper layer each scar is of (null: the file does not say). */
   startRegions?: readonly StartRegion[] | null;
+  /** What each face of a core is made of (null: the file does not say). */
+  coreFaces?: readonly FaceContent[] | null;
   /** The symmetry references' results, from the project file's derived results. */
   symmetry: SymmetryValues[];
   /** A flake's measurements (null for a core): from the project file's derived results, like what follows, or measured for the export when those were with other settings (`resultsToMeasure`). */
@@ -296,6 +298,7 @@ function specimenOf(file: string, project: BatchProject, measures: ModelMeasures
     regions: (derived.regions as BatchSpecimen['regions']) ?? [],
     regionTotals: (derived.regionTotals as BatchSpecimen['regionTotals']) ?? null,
     startRegions: Array.isArray(derived.startRegions) ? (derived.startRegions as StartRegion[]) : null,
+    coreFaces: Array.isArray(derived.coreFaces) ? (derived.coreFaces as FaceContent[]) : null,
     symmetry,
     flake: state.specimen.type === 'flake' ? ((derived.flake as FlakeDerived | null | undefined)?.measures ?? null) : null,
     bsaLevel: (derived.flake as Partial<FlakeDerived> | null | undefined)?.bsaLevel ?? null,
@@ -337,8 +340,8 @@ const retouched = (st: Pick<ProjectState, 'regions'>): boolean => st.regions.som
  * Which of a specimen's stored results were measured with other settings than its state's (or do not say with which): they are measured on
  * its model for the export, as is every sweep, which no file stores. All of them where they were not all out when the file was written; and
  * the retouch indices where there is a retouch region but no station (a file may hold them as they were before the stations were out: 0);
- * and what goes by the regions where the file does not say how far they lie from the plane fitted to them, which of them the arrows
- * start in, or where their centroids are (one that does not has not the regions beside the stations either), or where a symmetry reference
+ * and what goes by the regions where the file does not say how far they lie from the plane fitted to them, which of them the scars are
+ * of, what a core's faces are made of, or where their centroids are (one that does not has not the regions beside the stations either), or where a symmetry reference
  * on open curves has no values; and the waviness and roughness of an edge that has none. Null: all of them stand.
  */
 export function resultsToMeasure(s: BatchSpecimen): ResultsAsked | null {
@@ -357,7 +360,7 @@ export function resultsToMeasure(s: BatchSpecimen): ResultsAsked | null {
     retouch: isFlake && (s.retouchIndices?.fitPct !== sampling.retouch_fit_pct || (retouched(s.state) && !s.retouchIndices.stations.length)),
     regions:
       s.planes.some((p) => p.method === 'region' && p.valid && p.rms === null) ||
-      (!s.startRegions && s.state.scars.some(hasVector) && regionsInUse(s.state).some((r) => isUpperRegion(r.type, specimen.type))) ||
+      (((!s.startRegions && s.state.scars.some(hasVector)) || (!s.coreFaces && specimen.type === 'core')) && facesOf(s.state).length > 0) ||
       s.regions.some((r) => r.area !== null && !r.centroid) ||
       s.state.symmetry.some((ref) => symmetryRing(ref, s.state)?.closed === false && !s.symmetry.some((v) => v.id === ref.id)),
     sinuosity: measuredRings(s.state).some((ring) => !sinuosityOf(ring, s.edgeSinuosity ?? [])),
@@ -383,12 +386,13 @@ export function withResults(s: BatchSpecimen, asked: ResultsAsked, got: ProjectR
     out.workingEdges = got?.workingEdges ?? s.workingEdges?.map((e) => ({ ...e, ...Object.fromEntries(EDGE_RETOUCH_KEYS.map((k) => [k, null])) }));
   }
   if (asked.regions && got?.regions) {
-    const { results, totals, planes, symmetry, startRegions, stationRegions } = got.regions;
+    const { results, totals, planes, symmetry, startRegions, coreFaces, stationRegions } = got.regions;
     out.regions = results;
     out.regionTotals = totals;
     out.planes = planes;
     out.symmetry = symmetry;
     out.startRegions = startRegions;
+    out.coreFaces = coreFaces;
     out.stationRegions = stationRegions;
     if (got.workingEdges) out.workingEdges = got.workingEdges;
     // the bicone's volumes are those of its symmetry reference (the box model has no part in them)
@@ -632,6 +636,7 @@ export function* batchOutputsSteps(specimens: readonly BatchSpecimen[], opts: Cs
     ['planes.csv', (s) => planesCsv(s.state, s.planes, plain)],
     ['symmetry.csv', (s) => symmetryCsv(s.state, s.symmetry, plain)],
     ['regions.csv', (s) => regionsCsv(s.state, s.regions, plain)],
+    ['core_faces.csv', (s) => coreFacesCsv(s.state, s.regions, s.coreFaces ?? [], plain)],
     ['edge_angles.csv', (s) => edgeAnglesCsv(s.state, s.edgeAngles, plain, s.stationRegions)],
     ['edge_sinuosity.csv', (s) => edgeSinuosityCsv(s.state, s.edgeSinuosity ?? [], plain)],
     ['flake_angles.csv', (s) => flakeAnglesCsv(s.state, s.flakeAngles ?? null, plain)],

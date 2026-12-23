@@ -4,7 +4,7 @@
  * A press on the 3D view that closes a panel goes no further (no tool acts on it).
  */
 export class Popovers {
-  private current: { panel: HTMLElement; button: HTMLElement } | null = null;
+  private current: { panel: HTMLElement; button: HTMLElement; closed?: () => void } | null = null;
 
   constructor() {
     document.addEventListener(
@@ -24,7 +24,8 @@ export class Popovers {
     return this.current?.panel ?? null;
   }
 
-  toggle(button: HTMLElement, panel: HTMLElement): void {
+  /** `closed`: once it is closed again, whatever closed it. */
+  toggle(button: HTMLElement, panel: HTMLElement, closed?: () => void): void {
     if (this.current?.panel === panel) {
       this.close();
       return;
@@ -32,7 +33,7 @@ export class Popovers {
     this.close();
     panel.hidden = false;
     button.setAttribute('aria-expanded', 'true');
-    this.current = { panel, button };
+    this.current = { panel, button, closed };
   }
 
   /** True if something was open. */
@@ -43,6 +44,7 @@ export class Popovers {
     c.panel.hidden = true;
     c.button.setAttribute('aria-expanded', 'false');
     if (c.panel.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+    c.closed?.();
     return true;
   }
 }

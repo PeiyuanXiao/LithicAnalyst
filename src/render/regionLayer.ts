@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { trianglesOfPiecesSteps } from '../compute/regions';
 import type { SimplifiedMesh } from '../compute/simplify';
+import { runSync } from '../compute/steps';
 import type { Region, RegionCode, RegionType, Scar, Vec3 } from '../core/types';
 import { UNASSIGNED_COLOR } from './sequenceColor';
 
@@ -10,6 +12,8 @@ export const REGION_COLORS: Record<Exclude<RegionCode, 'scar'>, string> = {
   damage: '#9a9a9a',
   flaking_surface: '#7a8f3c',
   platform: '#3f8f8a',
+  // both at once: apart from either
+  flaking_platform: '#7d6bc0',
   ventral: '#6a86c9',
   dorsal: '#a97ab5',
   // a core-edge flake's back: a leaf green, apart from the platform's teal, the ventral blue and the dorsal mauve
@@ -63,7 +67,8 @@ export class RegionLayer {
   readonly group = new THREE.Group();
   private meshes: THREE.Mesh[] = [];
   private figureStyle = false;
-  /** Each triangle's piece, as last synced. */
+  /** The scan and each triangle's piece, as last synced. */
+  private scan: THREE.BufferGeometry | null = null;
   private region: Uint32Array | null = null;
   /** The lighter model the pieces' lighter triangles were taken from (null: none since the last sync). */
   private lightOf: SimplifiedMesh | null = null;
@@ -79,31 +84,39 @@ export class RegionLayer {
     parent.add(this.group);
   }
 
-  /** `region[t]` is the piece of the scan's triangle t; its vertices are re-centred, at `offset`. */
-  sync(scan: THREE.BufferGeometry | null, region: Uint32Array | null, paints: RegionPaint[], offset: Vec3): void {
+  /** `region[t]` is the piece of the scan's triangle t (never written to again); its vertices are re-centred, at `offset`. `triangles`: those of its pieces, where they are at hand (otherwise all of `region` is gone through for the pieces not painted yet). */
+  sync(scan: THREE.BufferGeometry | null, region: Uint32Array | null, paints: RegionPaint[], offset: Vec3, triangles: ReadonlyMap<number, Uint32Array> | null = null): void {
+    const wanted = new Map(paints.map((p) => [p.component, p]));
+    // while the surface is parted as it was, a piece painted before keeps its triangles, whatever its colour now
+    const built = new Map<number, THREE.BufferGeometry>();
+    if (scan && scan === this.scan && region === this.region) {
+      for (const m of this.meshes) {
+        if (!wanted.has(m.userData.piece as number)) continue;
+        built.set(m.userData.piece as number, m.userData.full as THREE.BufferGeometry);
+        m.userData.full = undefined;
+      }
+    }
     this.clear();
-    const index = scan?.index?.array;
-    if (!scan || !index || !region || !paints.length) return;
+    if (!scan?.index || !region || !paints.length) return;
     // the pieces share the scan's vertices, and so its sphere: three.js would go through all the vertices for it, once for each piece
     if (!scan.boundingSphere) scan.computeBoundingSphere();
+    this.scan = scan;
     this.region = region;
     this.group.position.set(offset[0], offset[1], offset[2]);
     this.group.updateMatrixWorld(true);
-    const wanted = new Map(paints.map((p) => [p.component, p]));
-    const lists = new Map<number, number[]>();
-    for (let t = 0; t < region.length; t++) {
-      const c = region[t];
-      if (!wanted.has(c)) continue;
-      let l = lists.get(c);
-      if (!l) lists.set(c, (l = []));
-      l.push(index[3 * t], index[3 * t + 1], index[3 * t + 2]);
-    }
-    for (const [c, idx] of lists) {
-      const p = wanted.get(c)!;
+    const missing = [...wanted.keys()].filter((c) => !built.has(c)), found = triangles ?? runSync(trianglesOfPiecesSteps(scan.index.array, region, missing));
+    for (const c of missing) {
+      const its = found.get(c);
+      if (!its?.length) continue;
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', scan.getAttribute('position'));
-      g.setIndex(idx);
+      g.setIndex(new THREE.BufferAttribute(its, 1));
       g.boundingSphere = scan.boundingSphere;
+      built.set(c, g);
+    }
+    // (always in the same order: where two pieces meet, a pixel goes by which is drawn first)
+    for (const [c, g] of [...built].sort((a, b) => a[0] - b[0])) {
+      const p = wanted.get(c)!;
       const common = { depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 };
       // in the view the colour multiplies the shading, so the relief of the scars shows through
       const tint = new THREE.Color(1, 1, 1).lerp(new THREE.Color(p.color), p.selected ? 0.72 : this.dimmed || p.faded ? 0.2 : this.faint ? 0.3 : 0.5);
@@ -150,6 +163,7 @@ export class RegionLayer {
 
   clear(): void {
     this.lightOf = null;
+    this.scan = null;
     this.region = null;
     for (const m of this.meshes) {
       for (const g of [m.userData.full, m.userData.light] as Array<THREE.BufferGeometry | undefined>) {

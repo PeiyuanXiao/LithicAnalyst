@@ -848,6 +848,30 @@ export function discoid(up: number, down: number, depth = 0, bulb = 0, steps = D
   return { ...welded(tris), rim: corners.flatMap((p, i) => line(p, corners[(i + 1) % scarsASide])), scars };
 }
 
+/** A place on a discoid of plane scars: `deg` round the core's axis, `d` from the core's edge along the scar it lies on. `tilt`: how far that side's scars are inclined, in degrees. */
+export function onDiscoid(side: DiscoidScar['side'], tilt: number, deg: number, d: number): Vec3 {
+  const half = Math.PI / DISCOID.scars, a = (deg * Math.PI) / 180, t = (tilt * Math.PI) / 180;
+  const off = (((a % (2 * half)) + 2 * half) % (2 * half)) - half;
+  const r = (DISCOID.r * Math.cos(half) - d * Math.cos(t)) / Math.cos(off);
+  return [r * Math.cos(a), r * Math.sin(a), (side === 'up' ? 1 : -1) * d * Math.sin(t)];
+}
+
+/** A line drawn roughly round a whole side of it: 1 to 3 mm within the core's edge, along no ridge. */
+export const roundSide = (side: DiscoidScar['side'], tilt: number): Vec3[] => Array.from({ length: 120 }, (_, i) => onDiscoid(side, tilt, 3 * i, 2 + Math.sin((7 * 3 * i * Math.PI) / 180)));
+
+/** A line drawn roughly round `count` scars of a side, from the `from`-th on: out along the ridge before them, up to 1.5 mm to either side of it, round within the core's edge, back along the ridge after them, and over their tips. */
+export function roundScars(side: DiscoidScar['side'], tilt: number, from: number, count: number): Vec3[] {
+  const one = 360 / DISCOID.scars, a = from * one, b = (from + count) * one, cos = Math.cos((tilt * Math.PI) / 180);
+  const high = (DISCOID.r * Math.cos(Math.PI / DISCOID.scars)) / cos;
+  const beside = (deg: number, d: number): Vec3 => {
+    const r = (high - d) * cos;
+    return onDiscoid(side, tilt, deg + (((1.5 * Math.min(1, r / 12) * Math.sin(d / 2)) / r) * 180) / Math.PI, d);
+  };
+  const along = Array.from({ length: Math.floor(high - 4) }, (_, i) => 2 + i), last = along[along.length - 1];
+  const round = (p: number, q: number, step: number, d: (deg: number) => number) => Array.from({ length: Math.floor(Math.abs(q - p) / step) - 1 }, (_, i) => p + Math.sign(q - p) * step * (i + 1)).map((deg) => onDiscoid(side, tilt, deg, d(deg)));
+  return [...[...along].reverse().map((d) => beside(a, d)), ...round(a, b, 3, (deg) => 2 + Math.sin((7 * deg * Math.PI) / 180)), ...along.map((d) => beside(b, d)), ...round(b, a, 20, () => last)];
+}
+
 /** A generated specimen moved: its mesh and every point given with it. */
 export function movedDiscoid(c: Discoid, f: (p: Vec3) => Vec3): Discoid {
   const scar = (k: DiscoidScar): DiscoidScar => ({ side: k.side, outline: k.outline.map(f), ridge: k.ridge.map(f), seed: f(k.seed), start: f(k.start), end: f(k.end) });

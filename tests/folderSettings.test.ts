@@ -66,7 +66,7 @@ function savedProject({ store, mesh }: { store: ProjectStore; mesh: Mesh }): { p
   const base = surfaceMeasures(mesh.positions, mesh.index), { auto } = autoMeasurements(mesh.positions, base);
   const r = resultsOf(store.state, mesh);
   const file = JSON.parse(JSON.stringify(serializeProject(store.state, 'test', {
-    measurements: auto, vertices: base.vertices, regions: r.regions, startRegions: r.regions!.startRegions, symmetry: r.regions!.symmetry, edgeAngles: r.angles!.edge, stationRegions: r.regions!.stationRegions, edgeSinuosity: r.sinuosity, flakeAngles: r.angles!.flake,
+    measurements: auto, vertices: base.vertices, regions: r.regions, startRegions: r.regions!.startRegions, coreFaces: r.regions!.coreFaces, symmetry: r.regions!.symmetry, edgeAngles: r.angles!.edge, stationRegions: r.regions!.stationRegions, edgeSinuosity: r.sinuosity, flakeAngles: r.angles!.flake,
     flake: { measures: r.measures, geometry: {}, ipaBand: null, bsaReference: null, bsaLevel: store.state.sampling.bsa_level_mm } as unknown as FlakeResult,
     retouchIndices: r.retouch?.indices, retouchAngles: r.retouch?.angles, workingEdges: r.workingEdges,
     regionFits: new Map(r.regions!.planes.map((p) => [p.id, p.regions ? p.regions.map((f) => fitOf(f, f.regionId)) : p.method === 'region' ? [fitOf(p, null)] : []])),
@@ -288,6 +288,8 @@ describe('a project file written before its results were out', { timeout: 30_000
     const rows = (f: string) => table([specimen], f);
     expect(rows('regions.csv').map((r) => [r.type, r.area !== ''])).toEqual([['cortex', true], ['joint', true], ['flaking_surface', true]]);
     expect(rows('scar_vectors.csv').map((r) => r.start_region)).toEqual(['R3', 'R3']);
+    // the scars have an arrow alone: two on the face, whose surface is cortex inside the outline of a scar and nothing yet round it
+    expect(rows('core_faces.csv').map((r) => [r.region_id, r.type, r.n_scars, r.area_scar, Number(r.area_cortex) > 400, Number(r.area_cortex) + Number(r.area_unfilled) - Number(r.area)].slice(0, 5))).toEqual([['R3', 'flaking_surface', '2', '0', true]]);
     expect(rows('planes.csv').map((r) => [r.method, r.region_type, r.region_id, r.curve_ids, r.reference_plane, r.reference_side])).toEqual([
       ['region', '', 'R1', '', 'P3', 'positive'],
       // (the flat underside lies in the plane of the edge: on neither side of it)
@@ -300,7 +302,7 @@ describe('a project file written before its results were out', { timeout: 30_000
     expect(rows('working_edges.csv')).toHaveLength(1);
   });
 
-  it('a core\'s file of before, without the distance from a region\'s plane or the regions the arrows start in: its regions are measured again', () => {
+  it('a core\'s file of before, without the distance from a region\'s plane, the regions the scars are of or what the faces are made of: its regions are measured again', () => {
     const C = coreOf(), whole = savedProject(C), finished = texts(batchSpecimen('x.ply', whole, []));
     expect(resultsToMeasure(batchSpecimen('x.ply', whole, []))).toBeNull();
     const before = (change: (d: any) => void): BatchSpecimen => { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -311,6 +313,7 @@ describe('a project file written before its results were out', { timeout: 30_000
     const cases: Array<(d: any) => void> = [ // eslint-disable-line @typescript-eslint/no-explicit-any
       (d) => d.planes.forEach((p: Record<string, unknown>) => { delete p.rms; delete p.area; }),
       (d) => { delete d.startRegions; },
+      (d) => { delete d.coreFaces; },
     ];
     for (const change of cases) {
       const old = before(change), { asked, specimen } = inFolder(old, C.mesh, C.store.state.sampling);
@@ -319,10 +322,14 @@ describe('a project file written before its results were out', { timeout: 30_000
       // it cannot be: what the file has, the rest empty
       expect(texts(withResults(old, asked!, null))['regions.csv']).toBe(finished['regions.csv']);
     }
-    // without arrows, or without a region they could start in, there is nothing to say
+    // without arrows no face has a scar, without a face there is nothing to say of either
     const none = structuredClone(whole.project);
     none.state.scars = [];
     delete none.derived.startRegions;
+    expect(resultsToMeasure(batchSpecimen('x.ply', { project: none, measures: whole.measures }, []))).toBeNull();
+    delete none.derived.coreFaces;
+    expect(resultsToMeasure(batchSpecimen('x.ply', { project: none, measures: whole.measures }, []))).toMatchObject({ regions: true });
+    none.state.regions = none.state.regions.filter((r) => r.type !== 'flaking_surface');
     expect(resultsToMeasure(batchSpecimen('x.ply', { project: none, measures: whole.measures }, []))).toBeNull();
   });
 

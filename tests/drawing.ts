@@ -4,7 +4,7 @@ import { buildAdjacency } from '../src/compute/curvature';
 import { fillPlan, pieceBordersSteps, pieceSeedsSteps, piecesLeftOut, surfaceOutlines, type FillPiece, type PieceBorders } from '../src/compute/fillRegions';
 import { surfaceMeasures } from '../src/compute/measure';
 import type { EdgeTable } from '../src/compute/meshGeometry';
-import { meshFinderSteps, projectLayersSteps, type ProjectLayers } from '../src/compute/projectRegions';
+import { fillLayersOf, meshFinderSteps, projectLayersSteps, type ProjectLayers } from '../src/compute/projectRegions';
 import { polylineEdgesSteps, startPiece, type ArrowEnds } from '../src/compute/regions';
 import { specimenSize } from '../src/compute/sampling';
 import { runSync } from '../src/compute/steps';
@@ -81,14 +81,14 @@ export interface Pieces {
 export function piecesOf(s: ProjectStore, m: Mesh, size = lengthsOf(m).size): Pieces {
   const mesh = { positions: m.positions, index: m.index, offset: [0, 0, 0] as Vec3 };
   const st = s.state, finder = runSync(meshFinderSteps(mesh)), { edges, meanEdge } = finder;
-  const layers = runSync(projectLayersSteps(st, mesh, finder));
+  const layers = runSync(projectLayersSteps(st, mesh, finder, size));
   const borders = runSync(pieceBordersSteps(layers.lower, edges, m.positions));
   const chains = st.curves.map((c) => runSync(polylineEdgesSteps(c.points, c.closed, finder.nearestVertex, edges, finder.path)));
   const on = new Set<number>([...borders.edge].flatMap((e) => [edges.v0[e], edges.v1[e]]));
   const at = (p: Vec3): number => layers.lower.region[finder.faceAt(p)];
   const startOf = (v: ArrowEnds): number => startPiece(v, { meanEdge, size }, (p) => (on.has(finder.nearestVertex(p)) ? -1 : at(p)));
   const plan = (scars: ProjectState['scars'] = st.scars) => {
-    const skip = piecesLeftOut(st.regions, layers, st.specimen.type);
+    const skip = piecesLeftOut(st.regions, fillLayersOf(layers, layers.faces.cut), st.specimen.type);
     return fillPlan({ specimen: st.specimen.type, partition: layers.lower, borders, edges, meanEdge, size, skip, outlines: surfaceOutlines(st.curves, chains), scars, linked: new Set(st.regions.map((r) => r.scarId)), pieceOf: startOf });
   };
   return { layers, borders, edges, at, startOf, plan };

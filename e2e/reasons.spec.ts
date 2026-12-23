@@ -152,7 +152,7 @@ test('a region takes the arrow that starts on its border and points into it; a s
   expect(pageErrors).toEqual([]);
 });
 
-test('a core: its whole face, cut out by the edge alone, is a flaking surface without a scar; the upper types set apart in the list', async ({ page, pageErrors }) => {
+test('a core: its whole face, cut out by the edge alone, is a flaking surface without a scar; only what a face can be is offered for it', async ({ page, pageErrors }) => {
   await openApp(page);
   await loadMesh(page, t4Ply());
   await page.evaluate(() => window.lithicanalyst.view([0, 0, 1], [0, 1, 0]));
@@ -172,13 +172,12 @@ test('a core: its whole face, cut out by the edge alone, is a flaking surface wi
   await expect.poll(async () => (await state(page)).regions.length).toBe(1);
   expect((await state(page)).regions[0]).toMatchObject({ type: 'flaking_surface', scarId: null });
   expect((await counts(page)).arrows).toBe(0);
-  // a number key still makes it the platform
-  await page.keyboard.press('6');
+  // a number key makes it the platform
+  await page.keyboard.press('2');
   await expect.poll(async () => (await state(page)).regions[0].type).toBe('platform');
-  // the list: a thin line before and after the upper types; the keys as they were
   await openSection(page, 'regions');
   const list = await page.locator('#region-inspector .opt-list').first().evaluate((l) => [...l.children].map((c) => (c.classList.contains('opt-sep') ? '|' : (c.textContent ?? ''))));
-  expect(list).toEqual(['1Scar', '2Cortex', '3Joint surface', '4Damage', '|', '5Flaking surface', '6Platform', '|', '7Retouch', '8Custom']);
+  expect(list).toEqual(['1Flaking surface', '2Platform', '3Flaking surface and platform', '4Custom']);
   expect(pageErrors).toEqual([]);
 });
 

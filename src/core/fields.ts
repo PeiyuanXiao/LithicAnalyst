@@ -133,6 +133,7 @@ export const CURVE_FIELDS: FieldDef[] = [
       { value: 'edge', label: { zh: '石片边缘', en: 'Flake edge', it: 'Margine della scheggia', fr: 'Bord de l’éclat', de: 'Abschlagkante', es: 'Borde de la lasca', vi: 'Rìa mảnh tước' }, types: ['flake'] },
       { value: 'cortex', label: { zh: '石皮', en: 'Cortex', it: 'Cortice', fr: 'Cortex', de: 'Kortex', es: 'Córtex', vi: 'Vỏ tự nhiên' } },
       { value: 'joint', label: { zh: '节理面', en: 'Joint surface', it: 'Superficie di diaclasi', fr: 'Surface de diaclase', de: 'Kluftfläche', es: 'Superficie de diaclasa', vi: 'Mặt nứt tự nhiên' } },
+      { value: 'face_outline', label: { zh: '面的轮廓', en: 'Face outline' }, types: ['core'] },
       { value: 'platform_outline', label: { zh: '台面轮廓', en: 'Platform outline', it: 'Contorno del tallone', fr: 'Contour du talon', de: 'Schlagflächenumriss', es: 'Contorno del talón', vi: 'Đường viền diện ghè' }, types: ['flake'] },
       { value: 'retouch', label: { zh: '修理', en: 'Retouch', it: 'Ritocco', fr: 'Retouche', de: 'Retusche', es: 'Retoque', vi: 'Tu chỉnh' } },
       { value: 'back_ridge', label: { zh: '核缘棱线', en: 'Back ridge' }, types: ['flake'] },
@@ -155,7 +156,10 @@ export const PLATFORM_OUTLINE = 'platform_outline';
 /** The ridge between a core-edge flake's back and its dorsal face (open, its ends on the edge or the platform outline; one or more). */
 export const BACK_RIDGE = 'back_ridge';
 
-/** Whether a curve of this type bounds the upper layer of regions: a flake's edge, platform outline and back ridges, a core's edges; a generic specimen has no upper layer. */
+/** The line drawn round a face of a core (closed; any number, which may overlap): a face follows it (`compute/projectRegions.ts`), and no lower region is cut by it. It may be drawn roughly. */
+export const FACE_OUTLINE = 'face_outline';
+
+/** Whether a curve of this type bounds the upper layer of regions: a flake's edge, platform outline and back ridges, a core's edges (its faces' outlines come on top: they bound a face, not the layer); a generic specimen has no upper layer. */
 export const isBoundaryCurve = (type: AttributeValue | undefined, specimen: SpecimenType): boolean =>
   specimen === 'flake' ? type === 'edge' || type === PLATFORM_OUTLINE || type === BACK_RIDGE : specimen === 'core' && type === 'core_edge';
 
@@ -163,9 +167,17 @@ export const isBoundaryCurve = (type: AttributeValue | undefined, specimen: Spec
 export const backRidges = <T extends { attributes: Readonly<Record<string, AttributeValue>>; retouchSide?: string }>(st: { specimen: { type: SpecimenType } }, curves: readonly T[]): T[] =>
   st.specimen.type === 'flake' ? curves.filter((c) => c.attributes.type === BACK_RIDGE && c.retouchSide !== 'off') : [];
 
-/** The regions that count on a project's type of specimen: those that follow a flake's annotations belong to the flake, and on another type stay in the file unseen. */
-export const regionsInUse = <T extends { auto?: boolean }>(st: { specimen: { type: SpecimenType }; regions: readonly T[] }): readonly T[] =>
-  st.specimen.type === 'flake' ? st.regions : st.regions.filter((r) => !r.auto);
+/** What tells a region's layer, and what it follows. */
+type RegionAsked = { type: string; face?: boolean; auto?: boolean; curveId?: string };
+
+/** Whether a region counts on this type of specimen: one that follows other annotations is a flake's or, a face following its outline, a core's, and on another type stays in the file unseen. */
+export const inUse = (r: RegionAsked, specimen: SpecimenType): boolean => (followsOutline(r) ? specimen === 'core' : !r.auto || specimen === 'flake');
+
+/** The regions that count on a project's type of specimen. */
+export const regionsInUse = <T extends RegionAsked>(st: { specimen: { type: SpecimenType }; regions: readonly T[] }): readonly T[] => {
+  const used = st.regions.filter((r) => inUse(r, st.specimen.type));
+  return used.length === st.regions.length ? st.regions : used;
+};
 
 /** The number key of the i-th choice (from 0): 1 to 9, then 0 for the tenth; none after that. */
 export const optionKey = (i: number): string | undefined => (i < 9 ? String(i + 1) : i === 9 ? '0' : undefined);
@@ -173,16 +185,16 @@ export const optionKey = (i: number): string | undefined => (i < 9 ? String(i + 
 /** Which choice (from 0) a number key picks: 1 to 9, and 0 the tenth. */
 export const keyIndex = (digit: string): number => (digit === '0' ? 9 : Number(digit) - 1);
 
-/** Which curves cut each layer of regions: the lower layer along all of them, the upper along the boundary curves alone. */
+/** Which curves cut each layer of regions: the lower layer along all of them but the outlines of a core's faces, the upper along the boundary curves alone. */
 export const layerCurves = <T extends { attributes: Readonly<Record<string, AttributeValue>> }>(curves: readonly T[], specimen: SpecimenType): { lower: T[]; upper: T[] } => ({
-  lower: [...curves],
+  lower: curves.filter((c) => c.attributes.type !== FACE_OUTLINE),
   upper: curves.filter((c) => isBoundaryCurve(c.attributes.type, specimen)),
 });
 
 /**
  * Surface region types. The lower layer: scar (worked), cortex and joint surfaces (unworked), damage, retouch, or the
- * user's own text. The upper layer, parts of the specimen that lower regions lie in: a core's flaking surfaces
- * and platforms; a flake's platform, ventral and dorsal faces and back. The user's own text is always the last choice.
+ * user's own text. The upper layer, parts of the specimen that lower regions lie in: a core's faces (flaking surfaces, platforms,
+ * those that are both, or, with `face`, the user's own text); a flake's platform, ventral and dorsal faces and back. The user's own text is always the last choice.
  */
 export const REGION_FIELDS: FieldDef[] = [
   {
@@ -200,6 +212,7 @@ export const REGION_FIELDS: FieldDef[] = [
       { value: 'damage', label: { zh: '破损', en: 'Damage', it: 'Danneggiamento', fr: 'Endommagement', de: 'Beschädigung', es: 'Daño', vi: 'Hư hại' } },
       { value: 'flaking_surface', label: { zh: '剥片面', en: 'Flaking surface', it: 'Superficie di scheggiatura', fr: 'Surface de débitage', de: 'Abbaufläche', es: 'Superficie de lascado', vi: 'Mặt tách mảnh' }, types: ['core'] },
       { value: 'platform', label: { zh: '台面', en: 'Platform', it: 'Piano di percussione / tallone', fr: 'Plan de frappe / talon', de: 'Schlagfläche', es: 'Plataforma / talón', vi: 'Diện ghè' } },
+      { value: 'flaking_platform', label: { zh: '剥片面兼台面', en: 'Flaking surface and platform' }, types: ['core'] },
       { value: 'ventral', label: { zh: '腹面', en: 'Ventral face', it: 'Faccia ventrale', fr: 'Face ventrale', de: 'Ventralfläche', es: 'Cara ventral', vi: 'Mặt bụng' }, types: ['flake'] },
       { value: 'dorsal', label: { zh: '背面', en: 'Dorsal face', it: 'Faccia dorsale', fr: 'Face dorsale', de: 'Dorsalfläche', es: 'Cara dorsal', vi: 'Mặt lưng' }, types: ['flake'] },
       { value: 'back', label: { zh: '核缘面', en: 'Back' }, types: ['flake'] },
@@ -208,7 +221,7 @@ export const REGION_FIELDS: FieldDef[] = [
   },
 ];
 
-export const REGION_TYPES = ['scar', 'cortex', 'joint', 'damage', 'flaking_surface', 'platform', 'ventral', 'dorsal', 'back', 'retouch'] as const;
+export const REGION_TYPES = ['scar', 'cortex', 'joint', 'damage', 'flaking_surface', 'platform', 'flaking_platform', 'ventral', 'dorsal', 'back', 'retouch'] as const;
 
 /** What a new region of a generic specimen is until the user says: free text like any other, since a region has a type. */
 export const GENERIC_REGION_TYPE = 'region';
@@ -216,9 +229,33 @@ export const GENERIC_REGION_TYPE = 'region';
 /** The retouch layers on offer; 1 is the nearest the edge. */
 export const RETOUCH_LAYERS = [1, 2, 3, 4, 5] as const;
 
-/** The region types of the upper layer (bounded by the boundary curves alone, so lower regions lie inside them). */
-export const UPPER_REGION_TYPES: readonly string[] = ['flaking_surface', 'platform', 'ventral', 'dorsal', 'back'];
+/** The region types of the upper layer (lower regions lie inside them), in the order they are listed; a core's faces of the user's own type come after them. */
+export const UPPER_REGION_TYPES: readonly string[] = ['flaking_surface', 'flaking_platform', 'platform', 'ventral', 'dorsal', 'back'];
 export const isUpperRegion = (type: string, specimen: SpecimenType = 'core'): boolean => specimen !== 'generic' && UPPER_REGION_TYPES.includes(type);
+
+/** Whether a region is of the upper layer: by its type, or, one of the user's own type, by itself (`face`): a lower region may have the same text. */
+export const isFace = (r: RegionAsked, specimen: SpecimenType = 'core'): boolean => isUpperRegion(r.type, specimen) || (specimen !== 'generic' && !!r.face);
+
+/** The faces of a project: the regions of its upper layer that belong to its specimen's type. */
+export const facesOf = <T extends RegionAsked>(st: { specimen: { type: SpecimenType }; regions: readonly T[] }): T[] => regionsInUse(st).filter((r) => isFace(r, st.specimen.type));
+
+/** The place of a face among the others: in the order of `UPPER_REGION_TYPES`, one of the user's own type after them. */
+export const faceRank = (r: { type: string }): number => (UPPER_REGION_TYPES.includes(r.type) ? UPPER_REGION_TYPES.indexOf(r.type) : UPPER_REGION_TYPES.length);
+
+/** What a face of a core can be, in the order of the number keys; the user's own text comes after them. */
+export const CORE_FACE_TYPES: readonly string[] = ['flaking_surface', 'platform', 'flaking_platform'];
+
+/** Whether a region is a core's face that follows its outline (the other regions that follow a curve are a flake's: its retouch and its backs). */
+export const followsOutline = (r: RegionAsked): boolean => !!r.auto && !!r.curveId && (!!r.face || CORE_FACE_TYPES.includes(r.type));
+
+/** The closed outlines of a core's faces: those a face can follow. */
+export const faceOutlines = <T extends { closed: boolean; attributes: Readonly<Record<string, AttributeValue>> }>(curves: readonly T[]): T[] => curves.filter((c) => c.closed && c.attributes.type === FACE_OUTLINE);
+
+/** Of the regions of a type, by its text alone: a core's faces when there are any, else the lower regions of the same text (the types the software knows are all of one layer). */
+export const regionsOfType = <T extends RegionAsked>(regions: readonly T[], type: string, specimen: SpecimenType): T[] => {
+  const same = regions.filter((r) => r.type === type), faces = same.filter((r) => isFace(r, specimen));
+  return faces.length ? faces : same;
+};
 
 /** Edge angles are every type's; a core's and a generic specimen's are called edge angles on screen, never EPA, and are angles alone. */
 export const hasEdgeAngles = (specimen: SpecimenType): boolean => specimen === 'flake' || specimen === 'core' || specimen === 'generic';
@@ -227,6 +264,9 @@ export const hasEdgeAngles = (specimen: SpecimenType): boolean => specimen === '
 export const hasWorkingEdges = (specimen: SpecimenType): boolean => specimen === 'flake';
 
 type CurveAsked = { edgeAngle?: boolean; attributes: Readonly<Record<string, AttributeValue>> };
+
+/** Whether a closed curve may be an edge that goes all round the specimen: the outline of a core's face is one only where the user has its edge angles measured. */
+export const mayBeEdge = (c: CurveAsked): boolean => c.attributes.type !== FACE_OUTLINE || !!c.edgeAngle;
 
 /** Whether a curve's edge angles are measured: as the user said; else a core's edge is, and on a flake its own edge too (what a core measured still shows on a flake). A generic specimen's curves have types of the user's own: none is by itself. */
 export const measuresEdgeAngle = (c: CurveAsked, specimen: SpecimenType): boolean =>
@@ -295,6 +335,9 @@ export function keyedOptions(f: FieldDef, type: SpecimenType = 'core'): Array<Fi
   const offered = offeredOptions(f, type);
   return f.allowCustom ? [...offered, 'custom'] : offered;
 }
+
+/** What the number keys pick for a face of a core that is selected: what a face can be, and nothing of the lower layer. */
+export const faceOptions = (f: FieldDef): Array<FieldOption | 'custom'> => [...CORE_FACE_TYPES.map((v) => f.options!.find((o) => o.value === v)!), 'custom'];
 
 /** A value of a field that takes the user's own text, as that text: not empty and none of its codes. */
 export const isCustomValue = (f: FieldDef, v: AttributeValue | undefined): v is string =>

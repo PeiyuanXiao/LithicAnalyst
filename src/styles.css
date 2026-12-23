@@ -456,6 +456,15 @@ kbd {
   text-overflow: ellipsis;
 }
 
+/* how many scars, and how much surface: the numbers one under the other */
+.face-menu .menu-item > .arrow-len {
+  margin-left: auto;
+}
+
+.face-menu .menu-item > .unit {
+  margin-left: -6px;
+}
+
 #plane-add-menu {
   max-width: 100%;
   scroll-margin-block: 8px;
@@ -4025,6 +4034,14 @@ input[type="checkbox"]:disabled {
 
 .harris-body .hm-node:not(.is-selected):hover > rect {
   stroke: var(--ink);
+}
+
+.harris-body .hm-face {
+  cursor: pointer;
+}
+
+.harris-body .hm-box:not(.is-selected) > .hm-face:hover {
+  fill: var(--ink);
 }
 
 /* ------------------------------------------------------------ landmarks */

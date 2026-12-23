@@ -1,4 +1,4 @@
-import { REGION_TYPES, regionsInUse } from '../core/fields';
+import { REGION_TYPES, regionsInUse, regionsOfType } from '../core/fields';
 import type { Curve, Plane, PlaneMethod, ProjectState, RegionType, Vec3 } from '../core/types';
 import { planarHullSteps } from './convexHull';
 import { symmetricEigen3 } from './linalg';
@@ -25,15 +25,13 @@ export function planeChoices(st: Pick<ProjectState, 'specimen' | 'curves' | 'reg
   const { type } = st.specimen;
   const edges = type === 'core' ? st.curves.filter(isCoreEdge).map((c) => c.id) : [];
   const regions = regionsInUse(st);
-  const counts = new Map<RegionType, number>();
-  for (const r of regions) counts.set(r.type, (counts.get(r.type) ?? 0) + 1);
   const rank = (t: RegionType) => ((REGION_TYPES as readonly string[]).indexOf(t) + 1 || REGION_TYPES.length + 1);
-  const types = [...counts.keys()].sort((a, b) => rank(a) - rank(b));
+  const types = [...new Set(regions.map((r) => r.type))].sort((a, b) => rank(a) - rank(b));
   const scars = type === 'core' && st.scars.some((s) => s.vector);
   return [
     ...(edges.length ? [{ key: 'core_edge', method: 'curves', curveIds: edges } as const] : []),
     ...(type !== 'flake' ? [{ key: 'all_vertices', method: 'all_vertices' } as const] : []),
-    ...types.map((t): PlaneChoice => ({ key: 'each_region', method: 'each_region', regionType: t, count: counts.get(t) })),
+    ...types.map((t): PlaneChoice => ({ key: 'each_region', method: 'each_region', regionType: t, count: regionsOfType(regions, t, type).length })),
     ...(st.curves.length ? [{ key: 'curves', method: 'curves' } as const] : []),
     ...(regions.length ? [{ key: 'region', method: 'region' } as const] : []),
     ...(scars ? [{ key: 'scar_directions', method: 'scar_directions' } as const, { key: 'scar_starts', method: 'scar_starts' } as const] : []),
@@ -328,7 +326,7 @@ export function computePlane(plane: Plane, state: Readonly<ProjectState>, vertic
       return fit ? result(fit.centroid, fit.normal, fit.count, fit.rms, fit.area) : result(null, null, 0);
     }
     case 'each_region': {
-      const regions = regionsInUse(state).filter((r) => r.type === plane.regionType).map((r): RegionPlane => {
+      const regions = regionsOfType(regionsInUse(state), plane.regionType ?? '', state.specimen.type).map((r): RegionPlane => {
         const fit = fits?.find((f) => f.regionId === r.id);
         return { regionId: r.id, ...(fit ? at(fit.centroid, fit.normal, fit.count, fit.rms, fit.area) : none(0)) };
       });

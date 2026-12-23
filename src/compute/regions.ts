@@ -1,4 +1,4 @@
-import { isUpperRegion } from '../core/fields';
+import { isFace } from '../core/fields';
 import type { Region, RegionType, ScarVector, Vec3 } from '../core/types';
 import { edgeId, partitionFacesSteps, type EdgeTable } from './meshGeometry';
 import { distanceAt } from './sampling';
@@ -387,6 +387,32 @@ export function* overPiecesSteps(lower: Partition, upper: Partition): Steps<Int3
   return over;
 }
 
+/** The triangles of these pieces, each piece's by themselves as three vertices each (none: an empty list). `region`: the piece of each triangle. */
+export function* trianglesOfPiecesSteps(index: ArrayLike<number>, region: Uint32Array, pieces: readonly number[]): Steps<Map<number, Uint32Array>> {
+  if (!pieces.length) return new Map();
+  const slot = new Int32Array(pieces.reduce((a, b) => Math.max(a, b)) + 1).fill(-1);
+  pieces.forEach((c, i) => (slot[c] = i));
+  const at = new Uint32Array(pieces.length);
+  for (let t = 0; t < region.length; t++) {
+    if (t % YIELD_EVERY === 0) yield;
+    const c = region[t];
+    if (c < slot.length && slot[c] >= 0) at[slot[c]] += 3;
+  }
+  const lists = Array.from(at, (n) => new Uint32Array(n));
+  at.fill(0);
+  for (let t = 0; t < region.length; t++) {
+    if (t % YIELD_EVERY === 0) yield;
+    const c = region[t], i = c < slot.length ? slot[c] : -1;
+    if (i < 0) continue;
+    const list = lists[i], k = at[i];
+    list[k] = index[3 * t];
+    list[k + 1] = index[3 * t + 1];
+    list[k + 2] = index[3 * t + 2];
+    at[i] = k + 3;
+  }
+  return new Map(pieces.map((c, i) => [c, lists[i]]));
+}
+
 /**
  * A flake's faces among the pieces of the upper layer: the ventral face is the piece under the technological axis
  * (`ventral`), the dorsal face the largest other than it and the platform. None when the two are not apart: the edge and
@@ -505,6 +531,7 @@ export interface RegionTotals {
   damage: number;
   flaking_surface: number;
   platform: number;
+  flaking_platform: number;
   ventral: number;
   dorsal: number;
   back: number;
@@ -528,7 +555,7 @@ export interface UpperLayer {
  * from the positions' coordinates to the original ones.
  */
 export function resolveRegions(regions: readonly Region[], component: readonly number[], partition: Partition, totalArea: number, upper: UpperLayer | null = null, offset: Vec3 = [0, 0, 0]): { results: RegionResult[]; totals: RegionTotals } {
-  const isUp = (r: Region) => !!upper && isUpperRegion(r.type);
+  const isUp = (r: Region) => !!upper && isFace(r);
   const piece = (i: number) => (isUp(regions[i]) ? upper!.component[i] : component[i]);
   const owner = new Map<number, number>();
   const ownerUp = new Map<number, number>();
@@ -555,7 +582,7 @@ export function resolveRegions(regions: readonly Region[], component: readonly n
       retouchLayer: r.type === 'retouch' ? r.retouchLayer ?? 1 : null,
     };
   });
-  const totals: RegionTotals = { scar: 0, cortex: 0, joint: 0, damage: 0, flaking_surface: 0, platform: 0, ventral: 0, dorsal: 0, back: 0, retouch: 0, cortexRatio: 0 };
+  const totals: RegionTotals = { scar: 0, cortex: 0, joint: 0, damage: 0, flaking_surface: 0, platform: 0, flaking_platform: 0, ventral: 0, dorsal: 0, back: 0, retouch: 0, cortexRatio: 0 };
   const add = (type: string, area: number) => {
     if (type in totals && type !== 'cortexRatio') totals[type as Exclude<keyof RegionTotals, 'cortexRatio'>] += area;
   };

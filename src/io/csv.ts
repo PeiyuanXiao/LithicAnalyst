@@ -5,7 +5,7 @@ import { techAngleDeg } from '../compute/technologicalFrame';
 import { againstReference, referencePlane, type PlaneFit, type PlaneResult } from '../compute/planes';
 import { curveLength } from '../core/curveGeometry';
 import { profileFrame, type FrameSize, type ProfileRow } from '../compute/profile';
-import type { StartRegion, StationRegions } from '../compute/projectRegions';
+import type { FaceContent, StartRegion, StationRegions } from '../compute/projectRegions';
 import type { RegionResult, RegionTotals } from '../compute/regions';
 import type { AgreementRow, SummaryRow } from '../compute/agreement';
 import { EDGE_ANGLE_METHODS } from '../compute/edgeAngle';
@@ -16,7 +16,7 @@ import { symmetrySourceCode, type SymmetryValues } from '../compute/symmetry';
 import { edgeLabels, type WorkingEdgeRow } from '../compute/workingEdge';
 import { frameSource, sinuosityOf, type AutoMeasurements, type EdgeAngleCurve, type RingSinuosity } from '../core/derived';
 import { measuredRings, ringLabel } from '../core/edgeRings';
-import { CURVE_FIELDS, SCAR_FIELDS } from '../core/fields';
+import { CURVE_FIELDS, facesOf, inUse, SCAR_FIELDS } from '../core/fields';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { frameAxes } from '../core/frame';
 import { vectorLength } from '../core/store';
@@ -46,7 +46,7 @@ export const csvCell = (v: unknown): string => {
  * stay the same in every interface language. `platform_face` and
  * `flaking_surface` come from the volumetric configuration (empty without it,
  * or for a scar on a face or cone that is no flaking surface; the bicone has no
- * platforms). `start_region`: the label of the region of the upper layer (a platform, a flaking surface, a flake's faces) the arrow starts in,
+ * platforms). `start_region`: the label of the region of the upper layer the scar is of (a core's face; on a flake the face the arrow starts in),
  * empty for none and on a generic specimen. `source` says where an imported arrow came from (`iges:<file name>`), empty for one drawn here.
  */
 export function scarVectorCsv(state: Readonly<ProjectState>, opts: CsvOptions, config: CoreConfiguration | null = null, starts: readonly StartRegion[] | null = null): string {
@@ -489,16 +489,40 @@ export function planesCsv(state: Readonly<ProjectState>, planes: readonly PlaneR
   return (opts.excelBom ? '\uFEFF' : '') + [header.join(','), ...rows].join('\n') + '\n';
 }
 
-/** One row per surface region; `scar_id` is the label of the scar it belongs to; area in unit²; `centroid_x` …: the mean place of its triangles by area, which need not lie on the surface (empty for one without any); `note`: the annotator's. */
+/** Where each scar stands in the sequences: the sequence's label, `series_order` (the sequences count from the earliest, 1) and `order_in_series` (its scars from the earliest; empty when their order is not set). */
+function seriesOf(state: Readonly<ProjectState>): Map<string, [string, string, string]> {
+  const all = new Set(state.scars.map((s) => s.id));
+  return new Map(state.sequences.flatMap((q, i) => q.scarIds.filter((id) => all.has(id)).map((id, k): [string, [string, string, string]] => [id, [csvCell(q.label), String(i + 1), q.ordered ? String(k + 1) : '']])));
+}
+
+/**
+ * One row per surface region; `scar_id` is the label of the scar it belongs to, and `series_id` … where that scar stands in the sequences (empty: in none, as in `seriesCsv`); area in unit²;
+ * `centroid_x` …: the mean place of its triangles by area, which need not lie on the surface (empty for one without any); `note`: the annotator's.
+ */
 export function regionsCsv(state: Readonly<ProjectState>, regions: RegionResult[], opts: CsvOptions): string {
-  const header = ['specimen_id', 'region_id', 'type', 'scar_id', 'area', 'unit', 'centroid_x', 'centroid_y', 'centroid_z', 'parent_region', 'retouch_layer', 'note'];
-  // those that follow a flake's annotations belong to the flake
-  const hidden = state.specimen.type === 'flake' ? [] : state.regions.filter((r) => r.auto).map((r) => r.id);
-  const rows = regions.filter((r) => !hidden.includes(r.id)).map((r) => {
+  const header = ['specimen_id', 'region_id', 'type', 'scar_id', 'series_id', 'series_order', 'order_in_series', 'area', 'unit', 'centroid_x', 'centroid_y', 'centroid_z', 'parent_region', 'retouch_layer', 'note'];
+  // those that follow another type's annotations are not of this specimen
+  const hidden = new Set(state.regions.filter((r) => !inUse(r, state.specimen.type)).map((r) => r.id));
+  const series = state.specimen.type === 'generic' ? null : seriesOf(state);
+  const rows = regions.filter((r) => !hidden.has(r.id)).map((r) => {
     const scar = r.scarId ? state.scars.find((s) => s.id === r.scarId)?.label ?? '' : '';
     const parent = r.parent ? regions.find((x) => x.id === r.parent)?.label ?? '' : '';
     const note = state.regions.find((x) => x.id === r.id)?.note ?? '';
-    return [csvCell(state.specimen.id), csvCell(r.label), csvCell(r.type), csvCell(scar), cell(r.area), csvCell(state.specimen.unit), ...(r.centroid ? r.centroid.map(fmt) : ['', '', '']), csvCell(parent), cell(r.retouchLayer ?? null), csvCell(note)].join(',');
+    return [csvCell(state.specimen.id), csvCell(r.label), csvCell(r.type), csvCell(scar), ...((r.scarId && series?.get(r.scarId)) || ['', '', '']), cell(r.area), csvCell(state.specimen.unit), ...(r.centroid ? r.centroid.map(fmt) : ['', '', '']), csvCell(parent), cell(r.retouchLayer ?? null), csvCell(note)].join(',');
+  });
+  return (opts.excelBom ? '\uFEFF' : '') + [header.join(','), ...rows].join('\n') + '\n';
+}
+
+/**
+ * One row per face of a core: how many scars are of it (with those that have an arrow alone), and its area by what lies in it, unit²; `area_scar` … `area_unfilled` add up to `area`.
+ * A piece of cortex may lie in two faces: `regionsCsv` has it once, with the face that has the most of it; here each face has its part. Empty numbers: the face lies nowhere on the mesh.
+ */
+export function coreFacesCsv(state: Readonly<ProjectState>, regions: readonly RegionResult[], contents: readonly FaceContent[], opts: CsvOptions): string {
+  const header = ['specimen_id', 'region_id', 'type', 'area', 'unit', 'n_scars', 'area_scar', 'area_cortex', 'area_joint', 'area_damage', 'area_other', 'area_unfilled', 'note'];
+  const rows = (state.specimen.type === 'core' ? facesOf(state) : []).map((r) => {
+    const f = contents.find((x) => x.regionId === r.id);
+    const area = regions.find((x) => x.id === r.id)?.area ?? null;
+    return [csvCell(state.specimen.id), csvCell(r.label), csvCell(r.type), cell(area), csvCell(state.specimen.unit), ...(f ? [String(f.n_scars), ...[f.scar, f.cortex, f.joint, f.damage, f.other, f.unfilled].map(fmt)] : new Array<string>(7).fill('')), csvCell(r.note)].join(',');
   });
   return (opts.excelBom ? '\uFEFF' : '') + [header.join(','), ...rows].join('\n') + '\n';
 }
@@ -519,12 +543,7 @@ export function relationsCsv(state: Readonly<ProjectState>, opts: CsvOptions): s
  */
 export function seriesCsv(state: Readonly<ProjectState>, opts: CsvOptions): string {
   const label = new Map(state.scars.map((s) => [s.id, s.label]));
-  const rows: string[] = [];
-  state.sequences.forEach((q, i) => {
-    q.scarIds
-      .filter((id) => label.has(id))
-      .forEach((id, k) => rows.push([csvCell(state.specimen.id), csvCell(q.label), String(i + 1), csvCell(label.get(id)), q.ordered ? String(k + 1) : ''].join(',')));
-  });
+  const rows = [...seriesOf(state)].map(([id, [series, order, within]]) => [csvCell(state.specimen.id), series, order, csvCell(label.get(id)), within].join(','));
   return (opts.excelBom ? '﻿' : '') + [['specimen_id', 'series_id', 'series_order', 'scar_id', 'order_in_series'].join(','), ...rows].join('\n') + '\n';
 }
 

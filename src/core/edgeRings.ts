@@ -1,4 +1,4 @@
-import { measuresEdgeAngle, type SpecimenType } from './fields';
+import { mayBeEdge, measuresEdgeAngle, type SpecimenType } from './fields';
 import type { Curve, ProjectState } from './types';
 
 /**
@@ -17,12 +17,13 @@ type WithCurves = { curves: readonly Curve[]; specimen: Pick<ProjectState['speci
 /** Whether an open curve is a piece of an edge: its type is one whose edge angles are measured unless the user says otherwise (then it is one whatever the user says), or the user has them measured. */
 const isPiece = (c: Curve, specimen: SpecimenType): boolean => measuresEdgeAngle(c, specimen) || measuresEdgeAngle({ attributes: c.attributes }, specimen);
 
-/** The edges among a project's curves: each closed curve by itself, and the open pieces of the same type together. */
+/** The edges among a project's curves: each closed curve by itself (not the outline of a core's face, unless its edge angles are measured), and the open pieces of the same type together. */
 export function edgeRings({ curves, specimen }: WithCurves): EdgeRing[] {
   const rings: EdgeRing[] = [];
   for (const c of curves) {
-    if (c.closed) rings.push({ id: c.id, curves: [c], closed: true });
-    else if (isPiece(c, specimen.type)) {
+    if (c.closed) {
+      if (mayBeEdge(c)) rings.push({ id: c.id, curves: [c], closed: true });
+    } else if (isPiece(c, specimen.type)) {
       const ring = rings.find((r) => !r.closed && r.curves[0].attributes.type === c.attributes.type);
       if (ring) ring.curves.push(c);
       else rings.push({ id: c.id, curves: [c], closed: false });

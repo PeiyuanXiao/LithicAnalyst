@@ -124,9 +124,9 @@ describe('two layers of regions', () => {
       { id: 'b', label: 'R2', type: 'retouch, fine', scarId: null, area: null, centroid: null, conflict: false, parent: 'a', retouchLayer: null },
     ];
     const rows = regionsCsv(s.state, results, { excelBom: false }).trim().split('\n');
-    expect(rows[0]).toBe('specimen_id,region_id,type,scar_id,area,unit,centroid_x,centroid_y,centroid_z,parent_region,retouch_layer,note');
-    expect(rows[1]).toBe(',R1,dorsal,,100,mm,10,-2.5,0,,,');
-    expect(rows[2]).toBe(',R2,"retouch, fine",,,mm,,,,R1,,');
+    expect(rows[0]).toBe('specimen_id,region_id,type,scar_id,series_id,series_order,order_in_series,area,unit,centroid_x,centroid_y,centroid_z,parent_region,retouch_layer,note');
+    expect(rows[1]).toBe(',R1,dorsal,,,,,100,mm,10,-2.5,0,,,');
+    expect(rows[2]).toBe(',R2,"retouch, fine",,,,,,mm,,,,R1,,');
   });
 });
 
@@ -144,7 +144,7 @@ describe('region types', () => {
   it('the user\'s own text is always the last choice', () => {
     const f = numberKeyField(REGION_FIELDS)!;
     const codes = (type: 'core' | 'flake') => keyedOptions(f, type).map((o) => (o === 'custom' ? o : o.value));
-    expect(codes('core')).toEqual(['scar', 'cortex', 'joint', 'damage', 'flaking_surface', 'platform', 'retouch', 'custom']);
+    expect(codes('core')).toEqual(['scar', 'cortex', 'joint', 'damage', 'flaking_surface', 'platform', 'flaking_platform', 'retouch', 'custom']);
     expect(codes('flake')).toEqual(['scar', 'cortex', 'joint', 'damage', 'platform', 'ventral', 'dorsal', 'back', 'retouch', 'custom']);
     expect(customValue(f, ' Dorsal face ', 'flake')).toBe('dorsal');
     expect(customValue(f, 'Dorsal face', 'core')).toBe('Dorsal face');

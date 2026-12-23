@@ -142,7 +142,7 @@ unless the user reversed them all before confirming. Undoing the import removes 
   and exports the specimen has, nothing else: the other types' data stay in the file. Edge angles are every type's; working edges and retouch layers a flake's alone: `workingEdges` is kept as it is on any type and read again when the type has them. On a core and a generic specimen `derived.retouchAngles` is empty, `retouch_angles.csv` has no rows for it, and `derived.workingEdges` has the whole of each curve measured (no label). The symmetry references are every type's. On a `generic` specimen curve and region types
   are the annotator's own text (a preset code from another type stays as it is); a new region's type is `region` until changed, its `scarId` is
   null and it makes no scar, whatever its text says; all regions lie in one layer, cut by all the curves (a region typed `platform` is that word, not
-  an upper region, and has `parent: null`), and those with `auto: true` are left aside as on a core. `derived.configuration`, `derived.flake` and `derived.retouchAngles` are empty. Arrows keep
+  an upper region, and has `parent: null`), and those with `auto: true` are left aside, as a flake's are on a core. `derived.configuration`, `derived.flake` and `derived.retouchAngles` are empty. Arrows keep
   their `attributes` in the file; `scar_vectors.csv` leaves those columns empty.
 
 ## Derived results
@@ -193,8 +193,9 @@ and the compare mode are not stored, so they do not count.
 * `regions`: each region as found on the mesh: `{ id, label, type, scarId, area, centroid, conflict, parent, retouchLayer }`
   (area in unit², null when the seed is off the mesh; `centroid`: that of its triangles weighted by their areas, `[x, y, z]` in original
   coordinates, null with the area; `conflict` when another seed lies in the
-  same piece of its layer; `parent`: the id of the upper region a lower region lies in, else null; `retouchLayer`: of a retouch region, else null).
-  `regionTotals`: `{ scar, cortex, joint, damage, retouch, flaking_surface, platform, ventral, dorsal, cortexRatio }` — areas
+  same piece of its layer; `parent`: the id of the upper region a lower region lies in, of several (cortex may lie in two faces of a core) the one with the
+  most of it, else null; `retouchLayer`: of a retouch region, else null).
+  `regionTotals`: `{ scar, cortex, joint, damage, retouch, flaking_surface, platform, flaking_platform, ventral, dorsal, back, cortexRatio }` — areas
   by type (in each layer, each piece counted once, for the first region in it; the layers overlap, so the sum means nothing; the annotator's
   own types have no total) and cortex area / total surface area.
 * `symmetry`: `{ parameters, refs }`, each symmetry reference's plane, its three symmetries, sides and mirror deviation, see "Symmetry"
@@ -220,8 +221,10 @@ and the compare mode are not stored, so they do not count.
   for `scar_directions`; `area`: of the regions it was fitted to, in unit², null for the other methods. A group (`each_region`) has no plane
   of its own (`valid` false; `inputCount` how many regions) but `regions`, one for each of its regions in the order of `annotations.regions`:
   `{ regionId, valid, center, normal, matrix, inputCount, rms, area }`.
-* `startRegions`: `[{ scarId, regionId }]`, the region of the upper layer (a core's platforms and flaking surfaces, a flake's faces) each
-  arrow starts in (as `start_region` in "CSV export"), of the arrows that start in one; absent when not known.
+* `startRegions`: `[{ scarId, regionId }]`, the region of the upper layer each scar is of, of the scars that are of one: a core's face (see "The faces of a
+  core"), on a flake the face its arrow starts in (as `start_region` in "CSV export"); absent when not known.
+* `coreFaces`: `[{ regionId, n_scars, scar, cortex, joint, damage, other, unfilled }]`, what each face of a core that lies on the mesh is made of, areas in
+  unit² (as `core_faces.csv` in "CSV export"); absent for a core without a face, on another type of specimen, and when not known.
 * `stationRegions`: `[{ curveId, left, right }]`, of each curve of `edgeAngles` the region on either side of each of its stations, by id, in
   their order, null for none (as `region_left` and `region_right` in "CSV export"); `[]` when no region lies on the mesh, absent when not known.
 
@@ -657,7 +660,7 @@ Two results need an edge that goes all round the specimen: its waviness and roug
 
 **How to draw it.** Draw where there is an edge, and end the curve where the edge ends: cortex and blunt stretches are left out. Where they part the edge, draw a curve for each piece, all of the same type (`core_edge`, on a flake `edge`): they are taken together. Where the edge is said to end still makes a difference: of the 19 handaxes tried, in the worst case ends 2.5 % of the way round apart changed the waviness by 10 %. An edge that is sharp all round, as on most discoidal cores, is drawn closed, or in part and finished with "Complete loop". "Complete loop" is not for an edge with cortex or a blunt stretch in it: it draws the line onto the ridges nearby, which there are the upper or the lower rim of the blunt side, and what it adds is part of the edge from then on, with edge angles and a length.
 
-**Which curves.** A closed curve: itself. Open curves: those of one type together, of these: type `core_edge`, and on a flake `edge`, whether their edge angles are measured or not; of any other type, a generic specimen's too, those whose edge angles are measured. An open curve of another type (a scar's outline) is part of no edge.
+**Which curves.** A closed curve: itself, but the outline of a core's face (`face_outline`) only when its edge angles are measured. Open curves: those of one type together, of these: type `core_edge`, and on a flake `edge`, whether their edge angles are measured or not; of any other type, a generic specimen's too, those whose edge angles are measured. An open curve of another type (a scar's outline) is part of no edge.
 
 **The ring** of open curves:
 
@@ -834,8 +837,8 @@ In a folder the configuration is the folder's: `LithicAnalyst/gm-config.json` ho
   * `landmarks`: matched by name to the specimen's landmarks. A landmark that is in no list is in no table of these points.
   * `curves`: of `curveType`, `count` points equally spaced by arc length, both ends among them. Open: the stretch between the points nearest the landmarks `start` and `end`. `closed`: from the point nearest `start` once round; its end is its start, which `count` holds twice. An end that is a listed landmark is that one point; any other is written once, where it is first needed. On a flake `start`, `end` and `via` may also be `pop`, `platform_left` or `platform_right`.
   * **The way round a closed curve**: the one that has the region of type `leftRegion` on its left, seen from outside the model. The triangles beside the curve tell it, each side by the length of the curve they lie along. Where `leftRegion` is empty, or no such region lies along the curve on this specimen, the way that reaches the landmark `via` sooner. When the two ways to `via` differ by less than 10 % of the curve's length, or the region lies along the two sides by lengths less than 10 % apart (`GM_WAY_ROUND_SHARE`), the points are made and the curve is to be looked at (`uncertain`): a landmark about half-way round is reached sooner one way on one specimen and the other way on the next. With neither, the curve lacks its ends (`curve_ends`).
-  * `patches`: by the template. `count`: 10 to 2000.
-* **The lists by one specimen's own annotations** ("Use this specimen as the template"; `GM_LIST_PARAMETERS`), on a core or a generic specimen: its landmarks whose names are given once; the curves and regions that are the only ones of their type, with 20 and 100 points. An open curve goes between the landmarks nearest its two ends, a closed one from the landmark nearest it, none of them further than 10 % of the curve's length. `leftRegion` is the first region of the list that lies along the closed curve on one side only; without one, `via` is the next nearest landmark. A curve that lacks a landmark, or a way round, is listed with `on` false. The template's points are then laid. All of it is one step.
+  * `patches`: by the template. `count`: 10 to 2000. `regionType`, like `leftRegion`, is a text alone: where a core has a face and a lower region of the same text, the face is meant.
+* **The lists by one specimen's own annotations** ("Use this specimen as the template"; `GM_LIST_PARAMETERS`), on a core or a generic specimen: its landmarks whose names are given once; the curves and regions that are the only ones of their type, with 20 and 100 points (the outline of a core's face is left out, since it may be drawn roughly; it can be listed by hand). An open curve goes between the landmarks nearest its two ends, a closed one from the landmark nearest it, none of them further than 10 % of the curve's length. `leftRegion` is the first region of the list that lies along the closed curve on one side only; without one, `via` is the next nearest landmark. A curve that lacks a landmark, or a way round, is listed with `on` false. The template's points are then laid. All of it is one step.
 * `template`: the specimen the points were laid on, by the model's path and checksum, and the `seed` they were laid by. `patches`: per item of `patches`, in order, each point's triangle and barycentric coordinates and its place in original coordinates (`point`; `face` is the triangle's number in the app's mesh, whose order may not be the file's). `anchors`: its fixed and curve points in order. The two hashes: of those anchors, and of the annotations the regions come from.
 
 A landmark, curve or region type that a specimen lacks, or has more than one of, makes the specimen incomplete, with its reason.
@@ -890,12 +893,53 @@ Where the line at a column meets the mesh an odd number of times one of the face
   at a corner of the mesh is as near to several triangles: of these the one counts whose vertex numbers,
   sorted by size, come first (vertices are numbered as a PLY file lists them, and as the triangles of an
   STL or OBJ file first use them). The same goes for a seed.
-* `type`, in two layers. **Lower** (the pieces between all the curves): `scar` (worked), `cortex`, `joint` (unworked surfaces), `damage`, `retouch` (see "Retouch layers"); **a value that is none of the codes is the annotator's own text**, a type of the lower layer. **Upper** (the pieces between the boundary curves alone): `flaking_surface` and `platform` on a core, whose boundary curves are its `core_edge` curves; `platform`, `ventral`, `dorsal` and `back` on a flake, whose boundary curves are its `edge`, `platform_outline` and `back_ridge` curves. The lower layer is cut along every curve the upper one is, so a lower region lies wholly in one upper piece; a scar crossing a boundary is two pieces (two regions, which may name the same `scarId`). Two regions in one piece of the same layer are a conflict; a region and the part it lies in are not. A scar region links
+* `type`, in two layers. **Lower** (the pieces between all the curves): `scar` (worked), `cortex`, `joint` (unworked surfaces), `damage`, `retouch` (see "Retouch layers"); **a value that is none of the codes is the annotator's own text**, a type of the lower layer unless the region has `face`. **Upper** (the pieces between the boundary curves alone): `flaking_surface`, `platform` and `flaking_platform` (one that is both) on a core, whose boundary curves are its `core_edge` curves, with what the outlines of its faces hold (see "The faces of a core"); `platform`, `ventral`, `dorsal` and `back` on a flake, whose boundary curves are its `edge`, `platform_outline` and `back_ridge` curves. The lower layer is cut along every curve the upper one is, so a lower region lies wholly in one upper piece (where a core's face has an outline, only its scars do); a scar crossing a boundary is two pieces (two regions, which may name the same `scarId`). Two regions in one piece of the same layer are a conflict; a region and the part it lies in are not. A scar region links
   to a scar (`scarId`): the one whose arrow starts in it, or a scar without a direction created
   with the region.
+* `face` (a core's, optional): `true` on a region of the upper layer whose type is the annotator's own text. A lower region may have the same text, so the text alone
+  does not say the layer. On reading it is dropped from a region whose type is a code, which says its layer itself.
+* `auto` (optional): `true` on a region that follows other annotations; its `seed` then says nothing. `curveId`: the curve it follows. On a core that is a face with an
+  outline (see "The faces of a core"), on a flake see "Flakes" and "Retouch layers". One that belongs to the other type of specimen stays in the file and is left aside.
 * The interface offers the types in this order, a number key each: 1 to 9, then 0 for a tenth; the annotator's own text is always the
-  last. A flake's regions: 1 `scar`, 2 `cortex`, 3 `joint`, 4 `damage`, 5 `platform`, 6 `ventral`, 7 `dorsal`, 8 `back`, 9 `retouch`,
+  last. A core's regions: 1 `scar`, 2 `cortex`, 3 `joint`, 4 `damage`, 5 `flaking_surface`, 6 `platform`, 7 `flaking_platform`, 8 `retouch`, 9 own text; those of a
+  face, while one is selected: 1 `flaking_surface`, 2 `platform`, 3 `flaking_platform`, 4 own text; its curves: 1 `scar_boundary`, 2 `core_edge`, 3 `cortex`, 4 `joint`,
+  5 `face_outline`, 6 `retouch`, 7 own text. A flake's regions: 1 `scar`, 2 `cortex`, 3 `joint`, 4 `damage`, 5 `platform`, 6 `ventral`, 7 `dorsal`, 8 `back`, 9 `retouch`,
   0 own text; its curves: 1 `scar_boundary`, 2 `edge`, 3 `cortex`, 4 `joint`, 5 `platform_outline`, 6 `retouch`, 7 `back_ridge`, 8 own text.
+
+### The faces of a core
+
+A core's scars are grouped in two ways that have nothing to do with each other. Its **faces** say where a scar lies, its **sequences** (see "Relation and sequence") which round
+of flaking it belongs to. A face may hold scars of several sequences, and a sequence may go over several faces. What share of a face or a sequence a scar has is not shown in the
+app; it is worked out from the tables ("Shares of area").
+
+A face is a region of the upper layer, made in one of two ways:
+
+* **A part the core's edge cuts out**, by a seed. "+ Face" lists the parts that are no face yet, and what the faces with an outline leave; a click with the region tool on a part not
+  divided further makes one too.
+* **What an outline holds**: a closed `face_outline` curve has a region with `auto: true` and its `curveId`, a `flaking_surface` until it is given another type; it goes on following the
+  curve whatever its type. It comes and goes with the curve (closed, deleted, given another type) in the same undo step.
+
+An outline parts the surface in two. The face is on the smaller side, as the line cuts them, or on the larger when the curve has `retouchSide: "larger"`; with `"off"` it has none
+(the face was deleted and the curve kept) and parts nothing. Of two sides as large as each other (to 1e-9) the one that lies lower in the model file's coordinates counts as the larger:
+by the z of their centroids, then y, then x. The line may be drawn roughly: it cuts no lower region, so that scars, cortex and the rest keep their pieces, areas and labels, and no line
+drawn after it goes onto it (it does go onto theirs).
+
+What a face holds:
+
+1. The lower layer is cut along all the curves but the outlines, the upper one along the core's edges and the outlines that have a face.
+2. **A scar goes to one face whole**, never cut by an outline: to the one with the most of it (as much in two: the smaller), or to none when more of it lies outside them all. A piece that
+   has no region yet is taken for a scar when filling would make it one by its arrow: a single arrow starts in it, of a scar without a region, and it is no larger than 4 times the square of
+   that arrow's length.
+3. **Everything else is cut along the outline**: of cortex, joints, damage, retouch, the annotator's own regions and pieces that are not filled, a face has what lies within.
+4. Where outlines overlap, or one lies in another, the face whose outline holds the least has the surface.
+5. What an outline holds is one face, even where a core's edge runs through it.
+6. A face with a seed has the whole piece of the upper layer its seed lies in. Where that is the face of an outline, the two are a conflict.
+
+The area of a face with an outline is thus that of its whole scars and of its part of all the rest. Its centroid, the planes fitted to it, the points laid on it, its PLY and `core_faces.csv` go by the
+same pieces. Filling, and where a click makes a region, go by the core's edges alone.
+
+**The face a scar is of**: the one its region lies in (its `parent`; of several regions the largest's). A scar without a region: the one it would be in once filled (2), else the one its arrow
+starts in (see "The region an arrow starts in" under "CSV export").
 
 ## Relation and sequence
 
@@ -920,6 +964,13 @@ Where the line at a column meets the mesh an odd number of times one of the face
   not decide keeps the order it had (set by hand), and scars or sequences in a cycle keep theirs.
   Files written otherwise (by hand, or by earlier versions) are read as they are.
 * Deleting a scar removes its relations and takes it out of its sequence.
+
+**The Harris matrix**, in the app and as `<specimen>_harris.svg` (the "SVG" of its panel), has each scar once, the later ones higher, and a line for each relation of
+`derived.relations.direct`. The rows go by the relations alone. When a scar of the core is of a face, the dashed frames are its faces, one for each that has a scar, all of one height: flaking
+surfaces, those that are platforms too, platforms, then the annotator's own types, by their numbers, with the label after the name where there are several of a type ("Flaking surface
+R19"). The colours then tell the sequences, which a legend under the matrix names; within a row the scars of a sequence stand side by side, and the scars of no face stand last, without a
+frame. On a core without a face, and on a flake, the frames are the sequences. A scar without an `a_cuts_b` relation has a dashed outline, since nothing says how early or late it is: it stands
+in its own frame on the right of a thin line, or, when no frame has it, in a last column of its own.
 
 ## Landmarks
 
@@ -970,7 +1021,7 @@ A core offers them all, a flake `curves`, `region` and `each_region`, a generic 
   created; flipping the plane negates it.
 * **A group** is one item, with one label and one `visible`. Its planes follow the regions: one added, deleted or given another type
   adds or takes away a plane; a region without a place on the mesh is in the group without one. `regionType` is a code or the
-  annotator's own text, null for the other methods. Each normal faces out of the model (the way the region's triangles face on average, each
+  annotator's own text (where a core has a face and a lower region of the same text, the faces are meant), null for the other methods. Each normal faces out of the model (the way the region's triangles face on average, each
   by its area; turned round where the mesh's triangles are wound inward), whatever `upHint` says, and is not flipped. A group is no source of a specimen frame or
   a symmetry reference.
 
@@ -1073,6 +1124,8 @@ Defined in `src/core/fields.ts`.
   then pulled taut along the surface; points on the snapped feature are held in place.
 * `anchorIndex[i]` is the position of `anchors[i]` in `points`.
 * `closed`: the last point connects back to the first, which is not repeated.
+* `retouchSide` (optional, on a curve a region follows: a closed `face_outline` of a core, a `retouch` or `back_ridge` curve of a flake): `larger`, the region is on the larger of
+  the curve's two sides; `off`, it has none. Without it, on the smaller.
 * Coordinates are stored to 6 decimals.
 * `points` are kept as traced: later versions of the tracing method do not change saved curves
   until an anchor is moved.
@@ -1098,7 +1151,7 @@ Defined in `src/core/fields.ts`.
 
 | key | values |
 |---|---|
-| `type` | `scar_boundary` 片疤轮廓 / Scar outline · `core_edge` 石核边缘 / Core edge (offered for cores; bounds the upper layer of regions) · `edge` 边缘 / Edge (flakes; bounds it too) · `cortex` 石皮 / Cortex · `joint` 节理面 / Joint surface · `platform_outline` 台面轮廓 / Platform outline (flakes; closed, one per flake; bounds it too) · `retouch` 修理 / Retouch · `back_ridge` 核缘棱线 / Back ridge (flakes; open, between a back and the dorsal face; bounds it too); empty: not filled in (new curves). Older codes `ridge` 棱脊 and `other` 其他 are read and written as they are but no longer offered; a code of the other type of specimen is shown but not offered. **A value that is none of these codes is the annotator's own text** (a custom type) |
+| `type` | `scar_boundary` 片疤轮廓 / Scar outline · `core_edge` 石核边缘 / Core edge (offered for cores; bounds the upper layer of regions) · `edge` 边缘 / Edge (flakes; bounds it too) · `cortex` 石皮 / Cortex · `joint` 节理面 / Joint surface · `face_outline` 面的轮廓 / Face outline (cores; closed, any number; a face follows it, and it cuts no lower region, see "The faces of a core") · `platform_outline` 台面轮廓 / Platform outline (flakes; closed, one per flake; bounds it too) · `retouch` 修理 / Retouch · `back_ridge` 核缘棱线 / Back ridge (flakes; open, between a back and the dorsal face; bounds it too); empty: not filled in (new curves). Older codes `ridge` 棱脊 and `other` 其他 are read and written as they are but no longer offered; a code of the other type of specimen is shown but not offered. **A value that is none of these codes is the annotator's own text** (a custom type) |
 | `note` | free text |
 
 `edgeAngle` (optional, on the curve, on any type of specimen): whether its edge angles are measured; without it, as its type says (see "Edge angles").
@@ -1115,15 +1168,18 @@ configuration, a face code, and `flaking_surface` its flaking surface, e.g. `F1`
 scar's face is no flaking surface, and both empty before the mesh is measured or for a flake;
 `tech_angle_deg`, for a flake with a technological frame: the arrow projected onto the frame's XY plane, +Y
 being 0° and counter-clockwise as seen from the dorsal side positive, in (−180°, 180°]; else empty;
-`start_region` the region of the upper layer the arrow starts in, by its `region_id` in `regions.csv`, which has its type: a core's platform or flaking surface, a
-flake's face (see below); empty for none and on a generic specimen;
+`start_region` the region of the upper layer the scar is of, by its `region_id` in `regions.csv`, which has its type: a core's face, on a flake the face the arrow
+starts in (see below); empty for none and on a generic specimen;
 `source`: where an imported arrow came from, `iges:<file name>` (see "Imports"), empty for one drawn in the app):
 
 ```
 specimen_id,scar_id,start_x,start_y,start_z,end_x,end_y,end_z,length,completeness,termination,certainty,note,platform_face,flaking_surface,start_region,unit,tech_angle_deg,source
 ```
 
-**The region an arrow starts in** (`start_region`) is that of the piece of the upper layer its start lies in. An arrow whose start lies on a curve that parts the layer, as
+**`start_region`** of a core's scar is the face its region lies in, or would lie in once it is filled (see "The faces of a core"). Of a core's other scars, and on a flake, it is the
+region the arrow starts in:
+
+**The region an arrow starts in** is that of the piece of the upper layer its start lies in. An arrow whose start lies on a curve that parts the layer, as
 on a core's edge, is followed toward its end, at most a tenth of its length and 4 mean edge lengths, to the first piece beyond the curve. When it runs in that piece for
 less than a tenth of its length or for less than 3 % of the specimen's size S (2 mean edge lengths for a mesh that is not closed, which has no S), or when no piece is that
 near, it is the piece the arrow runs in the longest, the first of them along the arrow where two are as long: an edge curve drawn by hand misses the edge by a little, and
@@ -1319,10 +1375,11 @@ scars <- subset(planes, method == "each_region" & region_type == "scar" & area >
 aggregate(reference_angle_deg ~ specimen_id + reference_side, data = scars, FUN = median)
 ```
 
-Surface regions (`<specimen>_regions.csv`, one row each; `type` a code or the annotator's own text; `parent_region`: the upper region a lower one lies in, by its `region_id`, else empty):
+Surface regions (`<specimen>_regions.csv`, one row each; `type` a code or the annotator's own text; `series_id`, `series_order`, `order_in_series`: of a scar in a sequence what `series.csv` says of it, else
+empty; `parent_region`: the upper region a lower one lies in, by its `region_id`, of several the one with the most of it, else empty):
 
 ```
-specimen_id,region_id,type,scar_id,area,unit,centroid_x,centroid_y,centroid_z,parent_region,retouch_layer,note
+specimen_id,region_id,type,scar_id,series_id,series_order,order_in_series,area,unit,centroid_x,centroid_y,centroid_z,parent_region,retouch_layer,note
 ```
 
 `centroid_x`, `centroid_y`, `centroid_z`: the centroid of the region's triangles, each weighted by its area, in the model file's coordinates; empty for a region off the mesh. **It need not lie on the
@@ -1354,6 +1411,16 @@ where <- do.call(rbind, lapply(split(cortex, cortex$specimen_id), function(d) {
 }))
 # (in a summary with several annotators, match annotator as well as specimen_id)
 ```
+
+A core's faces (`<specimen>_core_faces.csv`, one row per face; written only when there is one; areas in `unit`²; see "The faces of a core"):
+
+```
+specimen_id,region_id,type,area,unit,n_scars,area_scar,area_cortex,area_joint,area_damage,area_other,area_unfilled,note
+```
+
+`region_id`, `type`, `area` and `note` are those of `regions.csv`. `n_scars`: how many scars are of the face, with those that have an arrow and no region. `area_scar` to `area_unfilled`: how much of the face lies
+in regions of each type, `area_other` in retouch and the annotator's own types, `area_unfilled` in no region yet; together they are `area`. A piece of cortex may lie in two faces: `regions.csv` has it in one row,
+with its whole area and the face that has the most of it, and here each face has its own part. A face that lies nowhere on the mesh has no numbers. "Shares of area" has examples in R.
 
 Retouch layers (`<specimen>_retouch_angles.csv`, long format: one row per station, layer and method; see "Retouch layers"; `retouch_region`: where the layer begins; `distance`: from the edge to the layer's outer end, along the section; `method` `three_points`, `two_lines` or `layer_face`; `working_edge` that of the station):
 
@@ -1622,7 +1689,7 @@ either way. A project file marked `unfinished` (see "Derived results") is never 
 anew by its annotations: the measurements, the regions and their areas, the fitted planes, symmetry, the configuration, a flake's
 measures and angles, the edge angles, the retouch layers and indices, the working edges and the points of geometric morphometrics.
 What cannot be measured is left empty and listed in `failures`. **The sizes along the frames** (`length`, `width`, `thickness` of `frames.csv`, and `profile.csv`) are always measured on the model, whatever the project files stored, for every model a project file has a frame for. So is what a file written before these did not store: with a plane of `region` and no `rms`, or arrows and
-regions of the upper layer and no `startRegions`, or a region without its `centroid`, the regions are found again on the model with what goes by them; with an edge whose angles are measured and no `edgeSinuosity` by the present
+regions of the upper layer and no `startRegions`, or a core's face and no `coreFaces`, or a region without its `centroid`, the regions are found again on the model with what goes by them; with an edge whose angles are measured and no `edgeSinuosity` by the present
 `parameters`, that is measured, and so are the symmetry references on open curves of a file that has not the present ones for them. **What goes by the settings of the measurements** is always by the folder's as they are now (a folder without its file: each project's own): the angles, the BSA, the VI and
 IPA, the reduction with its stations, and the columns of `working_edges.csv` that come from it. What a project file stored of them with other settings, or without saying
 which, is measured again on the model, as is every sweep, and the reduction of a flake that has retouch regions but no retouched station stored; where that fails the specimen is listed in `failures` and keeps its other values, and those are empty.
@@ -1651,9 +1718,78 @@ Enumerated fields are written as their codes, which are the same in every interf
 Numbers use `.` as the decimal separator and up to six decimals (`frames.csv`: nine). Text is quoted per RFC 4180.
 The optional UTF-8 byte-order mark helps Excel read non-ASCII notes.
 
-Notes on regions, landmarks and working edges (`note`) came without a new format version: a file without them reads as one with empty notes, and a reader that ignores unknown keys reads the new files.
+Notes on regions, landmarks and working edges (`note`) came without a new format version: a file without them reads as one with empty notes, and a reader that ignores unknown keys reads the new files. So did the outlines
+of a core's faces: the codes `face_outline` and `flaking_platform`, a region's `face` and `derived.coreFaces`.
 
 A region exported as a mesh (the region's details, "PLY"; a download, not part of the project or of a folder's exports): `<specimen>_<region>_<type>.ply`, binary little-endian PLY with `element vertex` (`float x, y, z`, the model file's own coordinates; the vertices the region's triangles use, each once) and `element face` (`list uchar int vertex_indices`), no colours or normals. Its header comments: `LithicAnalyst <version>`, `specimen <id>`, `region <label> <type>`, `unit <unit>` (`unit unspecified` without one), `source <model file> sha256 <checksum>`.
+
+## Shares of area
+
+How much of a core is flaked, and what share a scar has of its face or of its sequence: which scars are set against what is the analyst's choice, and each share is one column over another, so the app shows
+none of them. In R, from the tables of a folder's summary (for one specimen its own files, `<specimen>_regions.csv` and so on), the blocks one after another. Two things to keep in mind:
+
+* **A scar's area is what is left of it.** Only the last removal still has its whole scar. Every earlier one has lost what the later ones took, and a small share does not mean a small flake.
+* **`order_in_series` rests on the relations only where there are some.** Scars that no relation orders stand in the order they were clicked. `relations.csv` says which pairs were judged.
+
+A scar with an arrow and no region has no area and takes no part; `area_unfilled` in `core_faces.csv` says how much of a face has no region yet.
+
+The flaked area index (FAI; Li, Kuman & Li 2015), the flaked part of the whole surface, needs a region for every scar. Where only what is not flaked was outlined, cortex, joints and damage, it is all the rest:
+
+```r
+measured <- read.csv("measurements.csv")
+# a core by its name; in a summary with several annotators each one's record of it by itself
+core_of <- function(d) if (is.null(d$annotator)) d$specimen_id else paste(d$specimen_id, d$annotator)
+measured$core <- core_of(measured)
+
+measured$fai <- measured$area_scar / measured$surface_area
+measured$fai_by_rest <- 1 - (measured$area_cortex + measured$area_joint + measured$area_damage) / measured$surface_area
+```
+
+Each scar's share of the face it lies in and of its sequence, and what each sequence has of a face:
+
+```r
+regions <- read.csv("regions.csv", colClasses = c(scar_id = "character", series_id = "character", parent_region = "character", note = "character"))
+faces <- read.csv("core_faces.csv")
+regions$core <- core_of(regions)
+faces$core <- core_of(faces)
+
+scars <- subset(regions, type == "scar" & !is.na(area))
+scars$last <- grepl("\\blast\\b", scars$note)
+# one row for a scar in a face: a later scar may have cut it into several regions
+scars <- aggregate(cbind(area, last) ~ core + parent_region + scar_id + series_id, data = scars, FUN = sum)
+scars$face_area <- faces$area[match(paste(scars$core, scars$parent_region), paste(faces$core, faces$region_id))]
+scars$of_face <- scars$area / scars$face_area                        # NA: of no face
+scars$of_series <- ifelse(scars$series_id == "", NA, scars$area / ave(scars$area, scars$core, scars$series_id, FUN = sum))
+
+# what the part of a sequence in a face has of that face
+scars$series_of_face <- ifelse(scars$series_id == "", NA, ave(scars$area, scars$core, scars$parent_region, scars$series_id, FUN = sum) / scars$face_area)
+in_faces <- unique(subset(scars, !is.na(series_of_face), c(core, parent_region, series_id, series_of_face)))
+```
+
+Whether one large flake was taken from a face or several alike, by the three ratios Muller & Clarkson (2026) use. Which removal was the last is the analyst's to say: here by the word `last` in the note of its region.
+
+```r
+last <- do.call(rbind, lapply(split(scars, scars[c("core", "parent_region")], drop = TRUE), function(d) {
+  k <- which(d$last > 0)
+  if (length(k) != 1 || is.na(d$face_area[k])) return(NULL)          # no such scar, more than one, or no face
+  sizes <- sort(d$area, decreasing = TRUE)
+  data.frame(d[k, c("core", "parent_region", "scar_id")],
+             last_of_face = d$of_face[k],                            # the last scar, of its face
+             second_of_largest = sizes[2] / sizes[1],                # the second largest scar of the face, of the largest
+             mean_of_last = mean(d$area) / d$area[k])                # the mean scar of the face, the last with it, of the last one
+}))
+```
+
+The faces of each type, of the whole surface:
+
+```r
+by_type <- aggregate(area ~ core + type, data = faces, FUN = sum)
+by_type$of_core <- by_type$area / measured$surface_area[match(by_type$core, measured$core)]
+```
+
+Li, H., Kuman, K., & Li, C. (2015). Quantifying the reduction intensity of handaxes with 3D technology: A pilot study on handaxes in the Danjiangkou Reservoir Region, Central China. *PLoS ONE*, 10(9), e0135613. <https://doi.org/10.1371/journal.pone.0135613>
+
+Muller, A., & Clarkson, C. (2026). Getting into shape: computing continua of Middle Stone Age prepared core technology. *World Archaeology*, 57(4), 401–426. <https://doi.org/10.1080/00438243.2026.2641452>
 
 ## Codes renamed in 34d (format version 3 still)
 

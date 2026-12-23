@@ -281,9 +281,9 @@ describe('retouch in the project', () => {
   it('is offered on both kinds of specimen, with the user\'s own type still last', () => {
     const codes = (f: typeof REGION_FIELDS, type: 'core' | 'flake') => keyedOptions(numberKeyField(f)!, type).map((o) => (o === 'custom' ? o : o.value));
     expect(codes(CURVE_FIELDS, 'flake')).toEqual(['scar_boundary', 'edge', 'cortex', 'joint', 'platform_outline', 'retouch', 'back_ridge', 'custom']);
-    expect(codes(CURVE_FIELDS, 'core')).toEqual(['scar_boundary', 'core_edge', 'cortex', 'joint', 'retouch', 'custom']);
+    expect(codes(CURVE_FIELDS, 'core')).toEqual(['scar_boundary', 'core_edge', 'cortex', 'joint', 'face_outline', 'retouch', 'custom']);
     expect(codes(REGION_FIELDS, 'flake')).toEqual(['scar', 'cortex', 'joint', 'damage', 'platform', 'ventral', 'dorsal', 'back', 'retouch', 'custom']);
-    expect(codes(REGION_FIELDS, 'core')).toEqual(['scar', 'cortex', 'joint', 'damage', 'flaking_surface', 'platform', 'retouch', 'custom']);
+    expect(codes(REGION_FIELDS, 'core')).toEqual(['scar', 'cortex', 'joint', 'damage', 'flaking_surface', 'platform', 'flaking_platform', 'retouch', 'custom']);
   });
 
   it('a retouch region starts in layer 1, keeps its layer through the file, and loses it with its type; one undo step each', () => {
@@ -325,8 +325,8 @@ describe('retouch in the project', () => {
     setRegionType(s, g.id, 'retouch', null);
     setRegionRetouchLayer(s, g.id, 2);
     const rows = regionsCsv(s.state, [{ id: g.id, label: g.label, type: 'retouch', scarId: null, area: 5, centroid: [0, 0, 0], conflict: false, parent: null, retouchLayer: 2 }], { excelBom: false }).trim().split('\n');
-    expect(rows[0]).toBe('specimen_id,region_id,type,scar_id,area,unit,centroid_x,centroid_y,centroid_z,parent_region,retouch_layer,note');
-    expect(rows[1]).toBe(`,${g.label},retouch,,5,mm,0,0,0,,2,`);
+    expect(rows[0]).toBe('specimen_id,region_id,type,scar_id,series_id,series_order,order_in_series,area,unit,centroid_x,centroid_y,centroid_z,parent_region,retouch_layer,note');
+    expect(rows[1]).toBe(`,${g.label},retouch,,,,,5,mm,0,0,0,,2,`);
     const angles = retouchAnglesCsv(s.state, [{ curveId: c.id, stations: [{ position: 0, point: [0, 0, 0], stretches: [{ region: g.id, layer: 2, distance: 4.5, three_points: 30, two_lines: null, layer_face: 12.5 }] }] }], { excelBom: false }).trim().split('\n');
     expect(angles[0]).toBe('specimen_id,curve_id,station,position,retouch_region,retouch_layer,distance,method,angle_deg,working_edge');
     expect(angles.slice(1)).toEqual([`,C1,0,0,${g.label},2,4.5,three_points,30,`, `,C1,0,0,${g.label},2,4.5,two_lines,,`, `,C1,0,0,${g.label},2,4.5,layer_face,12.5,`]);

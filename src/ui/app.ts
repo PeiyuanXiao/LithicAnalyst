@@ -23,12 +23,12 @@ import { measuredRings, ringOf, sameLine, type EdgeRing } from '../core/edgeRing
 import { checkedWhenSet, facedByConvexity, flipFrame, frameAxes, frameFromView, frameMatrix, frameWithVertical, modelFileFrame, rotateFrameAbout, turnedSource, type FrameAxes, type FrameAxis } from '../core/frame';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { annotationStatus, type StatusKey } from '../core/annotationStatus';
-import { backRidges, keyIndex, CURVE_FIELDS, GENERIC_REGION_TYPE, isBoundaryCurve, isCustomValue, isUpperRegion, keyedOptions, layerCurves, measuresEdgeAngle, numberKeyField, PLATFORM_OUTLINE, REGION_FIELDS, RETOUCH_LAYERS, SCAR_FIELDS, shiftNumberKeyField, SPECIMEN_TYPES, takesWorkingEdges, type ConfigFace, type FieldDef, type SpecimenType } from '../core/fields';
+import { backRidges, faceOptions, faceOutlines, faceRank, facesOf, keyIndex, CURVE_FIELDS, GENERIC_REGION_TYPE, isCustomValue, isFace, keyedOptions, layerCurves, measuresEdgeAngle, numberKeyField, PLATFORM_OUTLINE, REGION_FIELDS, RETOUCH_LAYERS, SCAR_FIELDS, shiftNumberKeyField, SPECIMEN_TYPES, takesWorkingEdges, type ConfigFace, type FieldDef, type SpecimenType } from '../core/fields';
 import { parseDefaultFrame, parseGmConfig, parseProjectFile, parseSampling, serializeProject, upgradeDerived, type ProjectFile } from '../core/schema';
 import { emptyProject, ProjectStore, type Change } from '../core/store';
-import { hasVector, retouchSettingsOf, scarsToCheck, type DefaultFrame, type SpecimenFrame, SAMPLING_KINDS, type RetouchAxisChoice, type Curve, type Measurement, type ProjectState, type RegionType, type Sampling, type SamplingKind, type Scar, type Section, type GmConfig, type MeshInfo, type TechnologicalAxis, type Vec3 } from '../core/types';
+import { hasVector, retouchSettingsOf, scarsToCheck, type DefaultFrame, type SpecimenFrame, SAMPLING_KINDS, type RetouchAxisChoice, type Curve, type Measurement, type ProjectState, type Region, type RegionType, type Sampling, type SamplingKind, type Scar, type Section, type GmConfig, type MeshInfo, type TechnologicalAxis, type Vec3 } from '../core/types';
 import { autosaveAvailable, clearAutosave, readAutosave, readPref, writeAutosave, writePref } from '../io/autosave';
-import { configurationCsv, curveCsv, edgeAnglesCsv, edgeSinuosityCsv, flakeAnglesCsv, invasivenessCsv, retouchAnglesCsv, retouchRegionsCsv, retouchStationsCsv, flakesCsv, flakingSurfacesCsv, framesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, profileCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv, type CsvOptions } from '../io/csv';
+import { configurationCsv, coreFacesCsv, curveCsv, edgeAnglesCsv, edgeSinuosityCsv, flakeAnglesCsv, invasivenessCsv, retouchAnglesCsv, retouchRegionsCsv, retouchStationsCsv, flakesCsv, flakingSurfacesCsv, framesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, profileCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv, type CsvOptions } from '../io/csv';
 import { buildLoadedMesh, extensionOf, MeshLoadError, readMeshFile, type LoadedMesh } from '../io/loadMesh';
 import { APP_DIR, baseName, DEFAULT_FRAME_FILE, GM_CONFIG_FILE, SAMPLING_FILE, folderPicker, igesFor, freshFolder, legacyProjectPathFor, projectPathFor, specimenIds, timeStamp, workspaceFromFiles, workspaceFromHandle, type DirectoryHandle, type Workspace } from '../io/workspace';
 import { batchOutputsSteps, framesToCheck, gmExpected, gmOutputs, GM_FOLDER, batchSpecimens, isPrimary, resultsToMeasure, storedMeshResults, failuresCsv, manifestJson, savedMeasures, savedResultsUsable, withResults, withSampling, type BatchFailure, type BatchProject, type BatchSpecimen, type Manifest, type ModelMeasures } from '../io/batch';
@@ -53,7 +53,7 @@ import type { SectionCut, SectionGrip } from '../tools/sectionDrag';
 import { SectionTool } from '../tools/sectionTool';
 import { ClickTool } from '../tools/clickTool';
 import { RegionLayer, regionColorOf, type RegionPaint } from '../render/regionLayer';
-import { checkRelations, harrisLayout, relationInputs, relationProblems, type HarrisLayout, type RelationChecks } from '../compute/relations';
+import { checkRelations, harrisLayout, relationInputs, relationProblems, type HarrisGroup, type HarrisLayout, type RelationChecks } from '../compute/relations';
 import { HARRIS_PRINT, HARRIS_SCREEN, harrisSvg, type HarrisPalette, type HarrisStyle } from '../render/harris';
 import { sequenceColors, sequenceSwatch, UNASSIGNED_COLOR } from '../render/sequenceColor';
 import { RelationTool, type ScarPick } from '../tools/relationTool';
@@ -70,7 +70,7 @@ import { EdgeSectionPage } from './edgeSectionPage';
 import { gmListsSteps } from '../compute/gmLists';
 import { gmAnchorRows, gmAnchorsSteps, gmMissingInputs, gmSteps, ticked, type GmMesh, type GmMissing, type GmResult } from '../compute/gm';
 import { anchorsHashOf, gmCacheKey, gmConfigSummary, gmInUse, gmManifest, gmStanding, GM_TEMPLATE_PARAMETERS, layPatchSteps, regionsHashOf, sameGmConfig, usesTemplate, type GmStanding } from '../compute/gmTemplate';
-import { bandGroupsOf, curveSidesOf, facePieces, inLowerLayer, regionFitsSteps, regionPieces, regionSourceOf, retouchLayerPieces, startRegionsOf, STATION_SIDE_PARAMETERS, stationRegionsOf, stationSideDistance, upperComponentsOf, type RegionLayers, type StartRegion, type StationRegions } from '../compute/projectRegions';
+import { bandGroupsOf, curveSidesOf, faceContentsOf, faceCutsSteps, facePieces, fillLayersOf, freeFacesOf, inLowerLayer, joinedCurvesSteps, projectLayersSteps, regionFitsSteps, regionPieces, regionSourceOf, retouchLayerPieces, scarPiecesOf, startRegionsOf, STATION_SIDE_PARAMETERS, stationRegionsOf, stationSideDistance, upperBordersOf, upperComponentsOf, upperFacesOf, type FaceContent, type FaceCuts, type FreeFace, type MeshFinder, type RegionLayers, type StartRegion, type StationRegions, type UpperFaces } from '../compute/projectRegions';
 import { TPS_PARAMETERS } from '../compute/tps';
 import type { TriangleBvh } from '../compute/triangleBvh';
 import { retouchSectionsSteps, sectionAtStation, type RetouchAngleResult, type RetouchPiece, type StationSection } from '../compute/retouchAngle';
@@ -109,7 +109,7 @@ import { uuid } from '../core/ids';
 import { dot, sub } from '../core/vec';
 import { agreementCsv, agreementSummaryCsv } from '../io/csv';
 import type { HitProvider } from '../tools/tool';
-import { facesOfPiecesSteps, overPiecesSteps, pieceSeedSteps, piecesBesideSteps, joinOpenEndsSteps, JOIN_REACH_EDGES, polylineEdgesSteps, regionsSteps, resolveRegions, scarCandidates, smallerPieceSteps, startPiece, type ArrowEnds, type CurveEnd, type JoinedCurves, type Partition, type RegionResult, type RegionTotals } from '../compute/regions';
+import { facesOfPiecesSteps, overPiecesSteps, pieceSeedSteps, piecesBesideSteps, JOIN_REACH_EDGES, polylineEdgesSteps, regionsSteps, resolveRegions, scarCandidates, smallerPieceSteps, startPiece, trianglesOfPiecesSteps, type ArrowEnds, type CurveEnd, type JoinedCurves, type Partition, type RegionResult, type RegionTotals } from '../compute/regions';
 import { dimensionsHint, flakeAngleHint, flakeHint, frameHint, MEASURE_HINT_PARAMETERS, partingLineHint, sinuosityHint, stationsHint, surfaceAverageHint, symmetryHint, wholeModelHint, type MeasureHint, type SinuosityItem } from '../compute/measureHint';
 import { edgeSinuosity, SINUOSITY_PARAMETERS, type EdgeSinuosity } from '../compute/sinuosity';
 import { HintLayer } from '../render/hintLayer';
@@ -146,7 +146,7 @@ import { Feedback } from './feedback';
 import { BRAND, brandEl, svgFrom } from './brand';
 import { aboutPanel, appInfo } from './about';
 import { dateLocale, getLang, htmlLang, langInfo, LANGS, onLangChange, setLang, t, tl } from './i18n';
-import { buildSidebar, gmToCheck, popOffText, type RefreshKind, type Sidebar } from './sidebar';
+import { buildSidebar, fieldText, gmToCheck, popOffText, type RefreshKind, type Sidebar } from './sidebar';
 import { buildStartPage, RINGS, type StartPage } from './startPage';
 import { getTheme, onThemeChange, toggleThemeFrom } from './theme';
 import { tip, tips } from './tooltip';
@@ -185,6 +185,9 @@ const STATUS_CURVE_TYPES: Partial<Record<StatusKey, string>> = { edge: 'edge', p
 const EDGE_PICK_PX = 12;
 /** How near an end of a working edge a new end goes to that very point. */
 const EDGE_SNAP_PX = 9;
+
+/** How many places along the arrows are remembered (each arrow has some ten looked at, eighty at the most). */
+const MAX_PLACES = 20000;
 
 /** Gloss of the surface (0 = matte, 1 = glossy); fixed, as is the fill light (DEFAULT_LIGHT). */
 const GLOSS = 0.45;
@@ -458,14 +461,30 @@ export class App implements AppApi {
   private regions: { results: RegionResult[]; totals: RegionTotals } | null = null;
   /** The piece of the lower layer holding each region's seed (−1: none, or an upper region). */
   private seedComponent: number[] = [];
-  /** The upper layer: pieces between the boundary curves, the upper piece of each lower piece, and the piece of each upper region (−1: none, or a lower region). */
-  /** The upper layer: its partition, the upper piece of each lower piece, and the pieces beside each back ridge (by its curve's id). */
-  private upper: { key: string; partition: Partition; over: Int32Array; ridges: Map<string, Set<number>>; boundary: ReadonlySet<number> } | null = null;
+  /** The upper layer as the boundary curves cut it: its partition, the upper piece of each lower piece, and the pieces beside each back ridge (by its curve's id). */
+  private upperCut: { key: string; partition: Partition; over: Int32Array; ridges: Map<string, Set<number>>; boundary: ReadonlySet<number> } | null = null;
+  /** What a core's faces that follow an outline are told by (null: no closed one), and the cuts it was found for. */
+  private faceCuts: FaceCuts | null = null;
+  private faceCutsKey = '';
+  /** The upper layer with them, and the piece of each upper region in it (−1: none, or a lower region). */
+  private upper: UpperFaces | null = null;
   private upperComponent: number[] = [];
+  /** A core's scars by the piece of the upper layer and by the face they are of, and what its faces are made of, as last found: while they are being found again these stand. */
+  private scarPieces: ReadonlyMap<string, number> = new Map();
+  private scarFaces: StartRegion[] = [];
+  private coreFaces: FaceContent[] = [];
+  /** The parts of a core that are no face yet, of the upper layer they were found in; where those of that layer meet, and where a face goes in each (found when it is first asked for). */
+  private free: { of: Partition; list: FreeFace[]; borders: PieceBorders; seeds: Promise<Map<number, Vec3>> | null } | null = null;
+  /** The one of them pointed at in the menu that makes it a face: its upper piece. */
+  private facePreview: number | null = null;
   /** The piece of a layer each arrow starts in, by where the arrow runs, while the layer stays as it is. */
   private readonly startPieces = new WeakMap<Partition, Map<string, number>>();
-  /** The lower layer as the curves cut it, before each retouch band is made one piece. */
-  private rawLower: { partition: Partition; over: Int32Array } | null = null;
+  /** The triangle and the mesh vertex nearest each place looked at along the arrows, whatever the layers are. */
+  private readonly places = new Map<string, { face: number; vertex: number }>();
+  /** The lower layer as the curves cut it (`key`), before each retouch band is made one piece; the upper piece each of its pieces lies in, and the vertices of those curves. */
+  private rawLower: { key: string; partition: Partition; over: Int32Array; barrier: ReadonlySet<number> } | null = null;
+  /** The triangles of a layer's pieces, made ready with it for them to be painted at once. */
+  private readonly pieceTriangles = new WeakMap<Partition, Map<number, Uint32Array>>();
   /** Where each retouch curve's band lies in it, by curve id. */
   private retouchBands = new Map<string, { pieces: number[]; area: number }>();
   private retouchSides = new Map<string, { key: string; side: RetouchSide | null }>();
@@ -692,7 +711,7 @@ export class App implements AppApi {
   /** The platform region's faces as the flake's measures last took them (the axis start's distance while it is dragged). */
   private platformFaces: Uint32Array | null = null;
   /** The mesh vertices along the curves the lower layer is divided by (a point on one is in no piece). */
-  private lowerBarrier: Set<number> | null = null;
+  private lowerBarrier: ReadonlySet<number> | null = null;
   /** The closed cortex and joint curves the lower layer was cut along (`surfaceOutlines`). */
   private surfaceOutlines: Array<{ type: 'cortex' | 'joint'; chain: readonly number[] }> = [];
   /** Where the lower layer's pieces meet, and (once asked for) where a region goes in each (relative to the mesh's own origin): once per partition. */
@@ -1927,7 +1946,9 @@ export class App implements AppApi {
       if (n === 0) this.problemsOpen = false;
       if (this.focusedProblem !== null && this.focusedProblem >= n) this.focusedProblem = null;
       if (c.kind !== 'scars') this.paintRegions();
-      this.updateHarris();
+      if (c.kind === 'reset') this.forgetFaces();
+      // (a core's is drawn once its faces are known: `resolveRegionsNow`)
+      if (c.kind !== 'scars' || !this.partition || !this.isCore()) this.updateHarris();
     }
     if (c.kind !== 'measurements' && c.kind !== 'specimen') this.updatePlanes();
     if (c.kind === 'sections' || c.kind === 'reset') this.updateSections();
@@ -3552,7 +3573,7 @@ export class App implements AppApi {
   }
 
   private meshResults(): MeshResults {
-    return { unfinished: this.resultsDue(), measurements: this.auto, frameSize: this.frameSize(), vertices: this.vertexAxes(), regions: this.regions, startRegions: this.startRegions(), stationRegions: this.stationRegions(), symmetry: this.symmetryValues(), box: this.configBox, flake: this.flake, flakeAngles: this.flakeAngles(), regionFits: this.regionFits, edgeAngles: this.edgeAngleCurves(), edgeSinuosity: this.edgeSinuosityRings(), retouchAngles: this.retouchAngleCurves(), retouchIndices: this.retouchIndex?.indices ?? null, gm: this.gm, workingEdges: this.workingEdgeDetails().map((d) => d.row) };
+    return { unfinished: this.resultsDue(), measurements: this.auto, frameSize: this.frameSize(), vertices: this.vertexAxes(), regions: this.regions, startRegions: this.startRegions(), coreFaces: this.upper ? this.coreFaces : null, stationRegions: this.stationRegions(), symmetry: this.symmetryValues(), box: this.configBox, flake: this.flake, flakeAngles: this.flakeAngles(), regionFits: this.regionFits, edgeAngles: this.edgeAngleCurves(), edgeSinuosity: this.edgeSinuosityRings(), retouchAngles: this.retouchAngleCurves(), retouchIndices: this.retouchIndex?.indices ?? null, gm: this.gm, workingEdges: this.workingEdgeDetails().map((d) => d.row) };
   }
 
   regionInfo(): { results: RegionResult[]; totals: RegionTotals } | null {
@@ -3567,15 +3588,42 @@ export class App implements AppApi {
     if (!at) this.startPieces.set(layer, (at = new Map()));
     const key = `${v.start},${v.end}`;
     let piece = at.get(key);
-    // (at a point whose nearest vertex lies on a curve the nearest face may be either side's: in no piece)
-    if (piece === undefined) at.set(key, (piece = startPiece(v, { meanEdge: base.meanEdge, size: this.specimenSizeS() }, (p) => (barrier.has(snap.nearestVertex(p)) ? -1 : (layer.region[this.faceAt(p)] ?? -1)))));
+    if (piece === undefined) {
+      if (this.places.size > MAX_PLACES) this.places.clear();
+      const placeOf = (p: Vec3) => {
+        const where = p.join();
+        let place = this.places.get(where);
+        if (!place) this.places.set(where, (place = { face: this.faceAt(p), vertex: snap.nearestVertex(p) }));
+        return place;
+      };
+      // (at a point whose nearest vertex lies on a curve the nearest face may be either side's: in no piece)
+      at.set(key, (piece = startPiece(v, { meanEdge: base.meanEdge, size: this.specimenSizeS() }, (p) => {
+        const { face, vertex } = placeOf(p);
+        return barrier.has(vertex) ? -1 : (layer.region[face] ?? -1);
+      })));
+    }
     return piece;
   }
 
-  /** The region of the upper layer each arrow starts in; null before the layers are known. */
+  /** The pieces the arrows start in, found one arrow after another: all of them at once could take longer than a click may. */
+  private *startsSteps(scars: ReadonlyArray<Pick<Scar, 'vector'>>, layer: Partition, barrier: ReadonlySet<number>): Steps<void> {
+    for (const { vector } of scars) {
+      if (!vector) continue;
+      this.startPieceIn(layer, barrier, vector);
+      yield;
+    }
+  }
+
+  /** The piece of the upper layer each scar is of, now that the layers are `lower` and `up`. */
+  private findScarPieces(lower: Partition, up: UpperFaces): Map<string, number> {
+    return scarPiecesOf(this.store.state, { lower, lowerComponent: this.seedComponent, upper: up }, (v) => this.startPieceIn(up.partition, up.boundary, v));
+  }
+
+  /** The region of the upper layer each scar is of; null before the layers are known. */
   private startRegions(): StartRegion[] | null {
-    const up = this.upper;
-    return up && this.surfaceSnap ? startRegionsOf(this.store.state, this.upperComponent, (v) => this.startPieceIn(up.partition, up.boundary, v)) : null;
+    const up = this.upper, lower = this.partition;
+    if (!up || !lower || !this.surfaceSnap) return null;
+    return this.isCore() ? this.scarFaces : startRegionsOf(this.store.state, this.upperComponent, this.findScarPieces(lower, up));
   }
 
   /** The regions beside the stations of the curves measured; null before the layers are known. */
@@ -3628,32 +3676,89 @@ export class App implements AppApi {
     });
   }
 
-  /** Where the pieces meet; and the pieces the arrows start in, in both layers, one arrow after another: all of them at once could take longer than a click may. */
+  /** Where the pieces meet; and the pieces the arrows start in, in both layers. */
   private *fillBaseSteps(part: Partition, edges: EdgeTable, positions: ArrayLike<number>): Steps<PieceBorders> {
     const borders = yield* pieceBordersSteps(part, edges, positions);
-    const up = this.upper;
-    if (!this.isGeneric())
-      for (const { vector } of this.store.state.scars) {
-        if (!vector) continue;
-        this.lowerStartPiece(vector);
-        if (up) this.startPieceIn(up.partition, up.boundary, vector);
-        yield;
-      }
+    const { scars } = this.store.state, up = this.upper;
+    if (!this.isGeneric()) {
+      if (this.lowerBarrier) yield* this.startsSteps(scars, part, this.lowerBarrier);
+      if (up) yield* this.startsSteps(scars, up.partition, up.boundary);
+    }
     return borders;
   }
 
   private planFill(): void {
     const at = this.fillBase, base = this.measureBase;
     if (!at || !base) return;
-    const st = this.store.state, up = this.upper;
+    const st = this.store.state;
     const specimen = st.specimen.type, partition = at.partition;
-    const skip = up ? piecesLeftOut(st.regions, { lower: partition, upper: up.partition, over: up.over, lowerComponent: this.seedComponent, upperComponent: this.upperComponent }, specimen) : new Set(this.seedComponent);
+    const cut = this.upper?.cut;
+    const skip = cut ? piecesLeftOut(st.regions, fillLayersOf({ lower: partition, lowerComponent: this.seedComponent }, cut), specimen) : new Set(this.seedComponent);
     const looked = this.pendingPiece()?.piece;
     this.fill = { of: partition, pieces: fillPlan({ specimen, partition, borders: at.borders, edges: base.edges, meanEdge: base.meanEdge, size: this.specimenSizeS(), skip, outlines: this.surfaceOutlines, scars: st.scars, linked: new Set(st.regions.map((r) => r.scarId)), pieceOf: this.lowerStartPiece }) };
+    this.findFreeFaces(at.borders);
     // the current piece stays so while it is left to the user; else the one that takes its place
     const left = this.pendingPieces(), still = left.findIndex((p) => p.piece === looked);
     this.pending = still >= 0 ? { at: still, active: this.pending.active } : { at: this.pending.at < left.length ? this.pending.at : 0, active: false };
     if (this.fillShown || this.pending.active) this.paintRegions();
+  }
+
+  // ------------------------------------------------------------ the parts of a core that are no face yet
+
+  /** Which they are now. `borders`: where the pieces of the lower layer meet. */
+  private findFreeFaces(borders: PieceBorders): void {
+    const up = this.upper, base = this.measureBase;
+    if (!up || !base || !this.isCore()) return void (this.free = null);
+    const had = this.free?.of === up.partition ? this.free : null;
+    const between = had?.borders ?? upperBordersOf(up, borders);
+    this.free = { of: up.partition, borders: between, seeds: had?.seeds ?? null, list: freeFacesOf(this.store.state, up, between, this.scarPieces, { meanEdge: base.meanEdge, size: this.specimenSizeS() }) };
+    // (the one pointed at has changed, or is one no longer)
+    if (this.facePreview !== null && !(had && had.list.some((f) => f.piece === this.facePreview) && this.free.list.some((f) => f.piece === this.facePreview))) this.previewFace(null);
+  }
+
+  freeFaces(): readonly FreeFace[] {
+    return this.free?.list ?? [];
+  }
+
+  /** Where a face goes in each piece of the upper layer (re-centred coordinates; found for all of them at once, in slices); null when the layer changed meanwhile. */
+  private async faceSeeds(): Promise<Map<number, Vec3> | null> {
+    const at = this.free, base = this.measureBase, loaded = this.loaded, snap = this.surfaceSnap;
+    if (!at || !base || !loaded || !snap || at.of !== this.upper?.partition || !(await snap.prepare('off'))) return null;
+    const g = loaded.geometry, adjacency = snap.adjacency();
+    if (!adjacency) return null;
+    const seeds = await (at.seeds ??= runSliced(pieceSeedsSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array, base.edges, adjacency, at.of, at.borders, Array.from({ length: at.of.count }, (_, c) => c))));
+    return this.upper?.partition === at.of ? seeds : null;
+  }
+
+  previewFace(piece: number | null): void {
+    const at = piece !== null && this.free?.of === this.upper?.partition ? piece : null;
+    if (at === this.facePreview) return;
+    this.facePreview = at;
+    this.paintFaces();
+    this.viewer?.requestRender();
+    // (the click then has it at hand)
+    if (at !== null) void this.faceSeeds();
+  }
+
+  async addFace(piece: number): Promise<void> {
+    const seed = (await this.faceSeeds())?.get(piece), o = this.loaded?.offset;
+    // (only what still stands: a region may have come there meanwhile)
+    if (!seed || !o || !this.freeFaces().some((f) => f.piece === piece)) return;
+    this.previewFace(null);
+    this.selection.set(addRegion(this.store, [seed[0] + o[0], seed[1] + o[1], seed[2] + o[2]], 'flaking_surface', null).id);
+  }
+
+  faceContent(id: string): FaceContent | null {
+    return this.coreFaces.find((f) => f.regionId === id) ?? null;
+  }
+
+  /** What was found of a core's faces goes with its model or its annotations. */
+  private forgetFaces(): void {
+    this.scarPieces = new Map();
+    this.scarFaces = [];
+    this.coreFaces = [];
+    this.free = null;
+    this.facePreview = null;
   }
 
   /** The pieces left to the user, the largest first. */
@@ -3780,13 +3885,13 @@ export class App implements AppApi {
       return;
     }
     // a part of the specimen not divided further: the part itself
-    const up = this.upper?.partition;
+    const cut = this.upper?.cut, up = cut?.partition;
     let whole = false;
-    if (up) {
+    if (cut && up) {
       const u = up.region[face];
       // (the edge has cut the surface: a surface not cut at all is no face)
       whole = up.areas.length > 1 && Math.abs(up.areas[u] - part.areas[c]) <= 1e-9 * part.areas[c];
-      const j = this.upperComponent.indexOf(u);
+      const j = cut.component.indexOf(u);
       if (j >= 0 && Math.abs(up.areas[u] - part.areas[c]) <= 1e-9 * part.areas[c]) {
         const there = this.store.state.regions[j];
         if (!this.isHidden(there.id)) this.selection.set(there.id);
@@ -3838,8 +3943,9 @@ export class App implements AppApi {
   }
 
   /**
-   * Split the surface (in slices): the lower layer along all the curves, the upper along the boundary curves alone;
-   * a lower piece thus lies wholly in one upper piece. Then find the regions again.
+   * Split the surface (in slices): the lower layer along all the curves but the outlines of a core's faces, the upper along the boundary curves alone;
+   * a lower piece thus lies wholly in one upper piece. And what the faces round their outlines are told by. Each stays as it is, and all that goes by it,
+   * while it is cut as it was. Then find the regions again.
    */
   private updatePartition(): void {
     const token = ++this.partitionToken;
@@ -3853,25 +3959,37 @@ export class App implements AppApi {
       const pos = g.getAttribute('position').array as Float32Array;
       const idx = g.index!.array as Uint32Array;
       const cuts = layerCurves(st.curves.map((c, i) => ({ attributes: c.attributes, chain: chains[i] })), st.specimen.type);
-      const part = await runSliced(regionsSteps(pos, idx, base.edges, cuts.lower.flatMap((c) => c.chain)));
+      const lowerCut = cuts.lower.flatMap((c) => c.chain), lowerKey = JSON.stringify(lowerCut), lower = this.rawLower?.key === lowerKey ? this.rawLower : null;
+      const boundary = cuts.upper.flatMap((c) => c.chain), key = JSON.stringify(boundary), upper = this.upperCut?.key === key ? this.upperCut : null;
+      const outlines = st.specimen.type === 'core' ? faceOutlines(st.curves).map((c) => ({ id: c.id, chain: chains[st.curves.indexOf(c)] })) : [];
+      const faceKey = JSON.stringify([lowerKey, key, outlines]);
+      const facesKept = this.faceCutsKey === faceKey ? this.faceCuts : null;
+      const lowerBarrier = lower?.barrier ?? new Set(lowerCut);
+      const part = lower?.partition ?? (await runSliced(regionsSteps(pos, idx, base.edges, lowerCut)));
+      if (!lower) this.pieceTriangles.set(part, await runSliced(trianglesOfPiecesSteps(idx, part.region, Array.from({ length: part.count }, (_, c) => c))));
       if (token !== this.partitionToken || this.loaded !== loaded) return;
-      const boundary = cuts.upper.flatMap((c) => c.chain);
-      const key = JSON.stringify(boundary);
-      const upperPart = this.upper?.key === key ? this.upper.partition : await runSliced(regionsSteps(pos, idx, base.edges, boundary));
-      const over = await runSliced(overPiecesSteps(part, upperPart));
+      const upperBarrier: ReadonlySet<number> = upper?.boundary ?? new Set(boundary);
+      const upperPart = upper?.partition ?? (await runSliced(regionsSteps(pos, idx, base.edges, boundary)));
+      const over = lower && upper ? lower.over : await runSliced(overPiecesSteps(part, upperPart));
       const bands = await this.bandsOf(st, chains, part, boundary, this.retouchSides);
       const ridges = await this.ridgePieces(st, chains, upperPart);
+      const faceCuts = facesKept ?? (await runSliced(faceCutsSteps({ positions: pos, index: idx, edges: base.edges }, part, { lower: lowerCut, upper: boundary }, outlines)));
+      // (what a core's faces go by at once when the regions are found)
+      if (faceCuts) await runSliced(this.startsSteps(st.scars, part, lowerBarrier));
+      if (st.specimen.type === 'core' && upperPart.count > 1) await runSliced(this.startsSteps(st.scars, upperPart, upperBarrier));
       if (token !== this.partitionToken || this.loaded !== loaded) return;
       this.partition = part;
       this.curveEdges = new Map(st.curves.map((c, i) => [c.id, chains[i]]));
-      this.lowerBarrier = new Set(cuts.lower.flatMap((c) => c.chain));
+      this.lowerBarrier = lowerBarrier;
+      this.faceCuts = faceCuts;
+      this.faceCutsKey = faceKey;
       this.surfaceOutlines = surfaceOutlines(st.curves, chains);
       this.partitionVersion++;
       const endOf = (e: CurveEnd): CurveEndInfo => ({ joined: e.joined, distance: e.distance, to: st.curves[e.curve]?.id ?? null });
       this.curveEndsOf = new Map(st.curves.flatMap((c, i) => { const e = joined.ends[i]; return e ? [[c.id, [endOf(e[0]), endOf(e[1])]] as [string, [CurveEndInfo, CurveEndInfo]]] : []; }));
       this.syncCurveEnds();
-      this.upper = { key, partition: upperPart, over, ridges, boundary: new Set(boundary) };
-      this.rawLower = { partition: part, over };
+      this.upperCut = { key, partition: upperPart, over, ridges, boundary: upperBarrier };
+      this.rawLower = { key: lowerKey, partition: part, over, barrier: lowerBarrier };
       this.retouchBands = bands;
       this.bandKey = '';
       await this.updatePlatformAuto();
@@ -3941,8 +4059,8 @@ export class App implements AppApi {
 
   /** Each retouch band one piece in the lower layer, for what comes after to go by. */
   private applyBands(): void {
-    const raw = this.rawLower, up = this.upper;
-    if (!raw || !up) return;
+    const raw = this.rawLower, cut = this.upperCut;
+    if (!raw || !cut) return;
     const groups = this.bandGroups(this.store.state, raw.partition, this.retouchBands);
     const key = JSON.stringify([...groups]);
     if (key === this.bandKey) return;
@@ -3951,7 +4069,7 @@ export class App implements AppApi {
     const over = new Int32Array(partition.count);
     raw.over.forEach((u, p) => (over[map[p]] = u));
     this.partition = partition;
-    this.upper = { ...up, over };
+    this.upperCut = { ...cut, over };
     this.bandPiece = new Map([...groups].map(([id, pieces]) => [id, map[pieces[0]]]));
     this.partitionVersion++;
   }
@@ -4006,7 +4124,7 @@ export class App implements AppApi {
   }
 
   /** The piece of each upper region of a project (−1: none, or a lower region): by its seed, or, one that follows other annotations, as they say, unless a region the user typed is there. */
-  private upperComponents(st: Readonly<ProjectState>, part: Partition, platformSeed: Vec3 | null, ridges: ReadonlyMap<string, ReadonlySet<number>> = this.upper?.ridges ?? new Map()): number[] {
+  private upperComponents(st: Readonly<ProjectState>, part: Partition, platformSeed: Vec3 | null, ridges: ReadonlyMap<string, ReadonlySet<number>> = this.upperCut?.ridges ?? new Map()): number[] {
     return upperComponentsOf(st, part, platformSeed, (q, p) => this.pieceAt(q, p), ridges);
   }
 
@@ -4897,7 +5015,7 @@ export class App implements AppApi {
     const measured = st.curves.filter((c) => takesWorkingEdges(c, st.specimen.type));
     const settings = retouchSettingsOf(st.flake);
     const matrix = st.flake.axis?.matrix ?? null;
-    const facesKey = JSON.stringify([up.key, [...faceOfPiece]]);
+    const facesKey = JSON.stringify([this.upperCut?.key, [...faceOfPiece]]);
     const frameKey = JSON.stringify([settings.axis, settings.flip, matrix, st.specimen.frame?.matrix ?? null, facesKey]);
     const fitPct = st.sampling.retouch_fit_pct;
     const key = JSON.stringify([frameKey, st.specimen.unit, this.partitionVersion, [...pieces], measured.map((c) => [c.id, c.closed, this.retouchResults.get(c.id)?.key ?? null]), base.volume, fitPct]);
@@ -6076,34 +6194,16 @@ export class App implements AppApi {
     this.ringLayer?.sync(`${this.profileAt}|${JSON.stringify(this.store.state.flake.axis?.matrix)}`, chains, o);
   }
 
-  /** Pieces of surface between these curves (in slices); null when the mesh is not ready or changed meanwhile. `specimen`: the type they belong to (an observer's own). */
-  private async partitionFor(curves: readonly Curve[], specimen?: SpecimenType): Promise<Partition | null> {
-    const base = this.measureBase;
-    const loaded = this.loaded;
-    const barrier = await this.barrierFor(curves, specimen);
-    if (!barrier || !base || !loaded || this.loaded !== loaded) return null;
-    const g = loaded.geometry;
-    const part = await runSliced(regionsSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array, base.edges, barrier));
-    return this.loaded === loaded ? part : null;
-  }
-
   /** The curves a line being drawn, or a stretch traced again, goes on where it runs along one, so that neighbouring outlines share their line (`railsFor`). Null: none are followed. */
   private curveRails(): CurveRails | null {
     const base = this.measureBase, st = this.store.state;
     if (!base) return null;
-    return (this.rails ??= railsFor(st.specimen.type, st.curves.map((c) => ({ id: c.id, points: c.points, closed: c.closed })), base.meanEdge, this.specimenSizeS()));
+    return (this.rails ??= railsFor(st.specimen.type, st.curves.map((c) => ({ id: c.id, points: c.points, closed: c.closed, attributes: c.attributes })), base.meanEdge, this.specimenSizeS()));
   }
 
-  /** The mesh edges along these curves (in slices), as vertex pairs; null when the mesh is not ready or changed meanwhile. */
-  private async barrierFor(curves: readonly Curve[], specimen?: SpecimenType): Promise<number[] | null> {
-    return (await this.curveChains(curves, specimen))?.chains.flat() ?? null;
-  }
-
-  /** The mesh edges along each of these curves (in slices), as vertex pairs, and how their open ends stand; null when the mesh is not ready or changed meanwhile. */
-  private async curveChains(curves: readonly Curve[], specimen: SpecimenType = this.store.state.specimen.type): Promise<JoinedCurves | null> {
-    const base = this.measureBase;
-    const loaded = this.loaded;
-    const snap = this.surfaceSnap;
+  /** What finds an annotation's place on the open mesh; null when it is not ready or changed meanwhile. */
+  private async meshFinder(): Promise<MeshFinder | null> {
+    const base = this.measureBase, loaded = this.loaded, snap = this.surfaceSnap;
     if (!base || !loaded || !snap) return null;
     await snap.prepare('off');
     if (this.loaded !== loaded) return null;
@@ -6113,13 +6213,26 @@ export class App implements AppApi {
       search.start(a, null);
       return search.reach(b) ? search.path(b) : null;
     };
+    return { edges: base.edges, meanEdge: base.meanEdge, faceAt: (p) => this.faceAt(p), nearestVertex: (p) => snap.nearestVertex(p), path };
+  }
+
+  /** The mesh edges along these curves (in slices), as vertex pairs; null when the mesh is not ready or changed meanwhile. */
+  private async barrierFor(curves: readonly Curve[]): Promise<number[] | null> {
+    return (await this.curveChains(curves))?.chains.flat() ?? null;
+  }
+
+  /** The mesh edges along each of these curves (in slices), as vertex pairs, and how their open ends stand; null when the mesh is not ready or changed meanwhile. */
+  private async curveChains(curves: readonly Curve[]): Promise<JoinedCurves | null> {
+    const finder = await this.meshFinder(), loaded = this.loaded;
+    if (!finder || !loaded) return null;
+    const { edges, meanEdge, nearestVertex, path } = finder;
     const current = () => this.loaded === loaded;
     // (all of them in one job: sixty short ones, each its own, would never give way)
     const chains = await runSliced(
       (function* () {
         const out: number[][] = [];
         for (const c of curves) {
-          out.push(yield* polylineEdgesSteps(c.points, c.closed, (p) => snap.nearestVertex(p), base.edges, path));
+          out.push(yield* polylineEdgesSteps(c.points, c.closed, nearestVertex, edges, path));
           yield;
           if (!current()) return null;
         }
@@ -6127,7 +6240,7 @@ export class App implements AppApi {
       })(),
     );
     if (!chains || !current()) return null;
-    const joined = await runSliced(joinOpenEndsSteps(chains, curves.map((c) => !c.closed), loaded.geometry.getAttribute('position').array as Float32Array, JOIN_REACH_EDGES * base.meanEdge, path, curves.map((c) => isBoundaryCurve(c.attributes.type, specimen)), curves.map((c) => isBoundaryCurve(c.attributes.type, specimen) || (specimen === 'flake' && c.attributes.type === 'retouch'))));
+    const joined = await runSliced(joinedCurvesSteps(curves, this.store.state.specimen.type, chains, loaded.geometry.getAttribute('position').array as Float32Array, meanEdge, path));
     return this.loaded === loaded ? joined : null;
   }
 
@@ -6140,8 +6253,23 @@ export class App implements AppApi {
     this.applyBands();
     part = this.partition ?? part;
     this.seedComponent = st.regions.map((r) => (!this.inLowerLayer(st, r) ? -1 : r.curveId ? (this.bandPiece.get(r.id) ?? -1) : this.componentAt(r.seed)));
+    const cut = this.upperCut, before = this.upper;
+    this.upper = cut && upperFacesOf(st, {
+      lower: part,
+      lowerComponent: this.seedComponent,
+      cut: { partition: cut.partition, over: cut.over, boundary: cut.boundary, component: this.upperComponents(st, cut.partition, this.platformOutline() ? (this.platformAuto?.seed ?? null) : null) },
+      faces: this.faceCuts,
+      startOf: this.lowerStartPiece,
+      pieceAt: (q, p) => this.pieceAt(q, p),
+    }, before);
     const up = this.upper;
-    this.upperComponent = up ? this.upperComponents(st, up.partition, this.platformOutline() ? (this.platformAuto?.seed ?? null) : null) : st.regions.map(() => -1);
+    // (a core's faces may lie otherwise though no curve has changed)
+    if (before && up && before.partition !== up.partition) this.partitionVersion++;
+    this.upperComponent = up ? [...up.component] : st.regions.map(() => -1);
+    const core = up && this.isCore();
+    this.scarPieces = core ? this.findScarPieces(part, up) : new Map();
+    this.scarFaces = core ? startRegionsOf(st, this.upperComponent, this.scarPieces) : [];
+    this.coreFaces = core ? faceContentsOf(st, this.seedComponent, up, this.scarPieces) : [];
     this.regions = resolveRegions(st.regions, this.seedComponent, part, base.surfaceArea, up && !this.isGeneric() ? { component: this.upperComponent, partition: up.partition, over: up.over } : null, loaded.offset);
     const conflicts = this.regions.results.filter((r) => r.conflict).map((r) => r.id).join(',');
     if (conflicts && conflicts !== this.conflictKey) this.feedback.toast(t('toast.regionConflict'), 'warn', 4000);
@@ -6153,6 +6281,7 @@ export class App implements AppApi {
     this.scheduleFlake();
     this.scheduleRetouchAngles();
     this.scheduleGm();
+    if (core) this.updateHarris();
     this.sidebar.refresh('regions');
     this.updateStatus();
   }
@@ -6173,7 +6302,7 @@ export class App implements AppApi {
     }
     const upper = this.upper?.partition ?? null;
     const layers = { lower, upper, lowerComponent: this.seedComponent, upperComponent: this.upperComponent };
-    const key = JSON.stringify(by.map((p) => [p.id, st.regions.flatMap((r, i) => ((p.method === 'region' ? p.regionIds.includes(r.id) : r.type === p.regionType) ? [r.id, layers.lowerComponent[i], layers.upperComponent[i]] : []))]));
+    const key = JSON.stringify(by.map((p) => [p.id, st.regions.flatMap((r, i) => ((p.method === 'region' ? p.regionIds.includes(r.id) : r.type === p.regionType) ? [r.id, !!r.face, layers.lowerComponent[i], layers.upperComponent[i]] : []))]));
     const had = this.regionFitsOf;
     if (had && had.lower === lower && had.upper === upper && had.key === key) return;
     const g = loaded.geometry;
@@ -7117,6 +7246,7 @@ export class App implements AppApi {
           : []),
         csv('curves', t('export.curvesCsv'), 'curves.csv', st.curves.length > 0, () => curveCsv(st, opts, this.edgeSinuosityRings())),
         csv('regions', t('export.regions'), 'regions.csv', !!this.regions?.results.length, () => regionsCsv(st, this.regions?.results ?? [], opts)),
+        ...(this.isCore() && facesOf(st).length ? [csv('core-faces', t('export.coreFaces'), 'core_faces.csv', !!this.regions, () => coreFacesCsv(st, this.regions?.results ?? [], this.coreFaces, opts))] : []),
         frames,
         ...(this.isGeneric()
           ? []
@@ -7605,22 +7735,14 @@ export class App implements AppApi {
   /** Region of each triangle by an observer's curves and region seeds, in the two layers (cached until they change). */
   private async observerFaces(o: Observer, st: Readonly<ProjectState>): Promise<{ labels: FaceLabels | null; upper: FaceLabels | null } | null> {
     if (!st.regions.length) return null;
-    const key = JSON.stringify([st.specimen.type, st.flake.axis?.end, st.curves.map((c) => [c.points, c.closed, c.attributes.type, c.retouchSide]), st.regions.map((r) => [r.seed, r.type, r.auto, r.curveId])]);
+    // (the arrows: which scars a core's faces hold)
+    const key = JSON.stringify([st.specimen.type, st.flake.axis?.end, st.curves.map((c) => [c.points, c.closed, c.attributes.type, c.retouchSide]), st.regions.map((r) => [r.seed, r.type, r.face, r.auto, r.curveId, r.scarId]), st.specimen.type === 'core' && faceOutlines(st.curves).length ? st.scars.map((s) => [s.id, s.vector]) : null]);
     if (o.faces?.key === key) return o.faces;
-    const chains = (await this.curveChains(st.curves, st.specimen.type))?.chains;
-    const raw = await this.partitionFor(st.curves, st.specimen.type);
-    if (!raw || !chains) return null;
-    // its retouch bands one piece each, as the open project's
-    const boundary = chains.filter((_, i) => isBoundaryCurve(st.curves[i].attributes.type, st.specimen.type)).flat();
-    const groups = this.bandGroups(st, raw, await this.bandsOf(st, chains, raw, boundary, new Map()));
-    const { partition: part, map } = mergePieces(raw, [...groups.values()]);
-    const lowerPiece = (r: ProjectState['regions'][number]): number => {
-      if (r.curveId) {
-        const g = groups.get(r.id);
-        return g ? map[g[0]] : -1;
-      }
-      return this.inLowerLayer(st, r) ? this.pieceAt(part, r.seed) : -1;
-    };
+    const finder = await this.meshFinder(), loaded = this.loaded;
+    if (!finder || !loaded) return null;
+    const g = loaded.geometry;
+    const layers = await runSliced(projectLayersSteps(st, { positions: g.getAttribute('position').array as Float32Array, index: g.index!.array as Uint32Array, offset: loaded.offset }, finder, this.specimenSizeS()));
+    if (this.loaded !== loaded) return null;
     const label = (p: Partition, component: readonly number[]): FaceLabels => {
       const owner = new Int32Array(p.count).fill(-1);
       component.forEach((c, i) => {
@@ -7636,13 +7758,8 @@ export class App implements AppApi {
       }
       return labels;
     };
-    const labels = label(part, st.regions.map(lowerPiece));
-    let upper: FaceLabels | null = null;
-    if (st.regions.some((r) => isUpperRegion(r.type, st.specimen.type))) {
-      const above = await this.partitionFor(st.curves.filter((c) => isBoundaryCurve(c.attributes.type, st.specimen.type)), st.specimen.type);
-      const outline = st.specimen.type === 'flake' ? st.curves.find((c) => c.attributes.type === PLATFORM_OUTLINE && c.closed) : undefined;
-      if (above) upper = label(above, this.upperComponents(st, above, outline ? await this.outlineSeed(outline) : null, await this.ridgePieces(st, chains, above)));
-    }
+    const labels = label(layers.lower, layers.lowerComponent);
+    const upper = st.regions.some((r) => isFace(r, st.specimen.type)) ? label(layers.upper, layers.upperComponent) : null;
     o.faces = { key, labels, upper };
     return o.faces;
   }
@@ -8030,8 +8147,10 @@ export class App implements AppApi {
       },
     });
     panel.body.addEventListener('click', (e) => {
-      const id = (e.target as Element).closest?.('[data-id]')?.getAttribute('data-id');
+      const at = e.target as Element;
+      const id = at.closest?.('[data-id]')?.getAttribute('data-id'), region = at.closest?.('[data-region]')?.getAttribute('data-region');
       if (id) this.selectScar(id);
+      else if (region && this.store.region(region)) this.selection.set(region);
     });
     if (this.harrisEl) this.harrisEl.replaceWith(panel.el);
     else this.viewportEl.append(panel.el);
@@ -8045,12 +8164,25 @@ export class App implements AppApi {
 
   private harrisLayoutNow(): HarrisLayout {
     const { scarIds, edges, sequences } = relationInputs(this.store.state);
-    return harrisLayout(scarIds, edges, sequences, checkRelations(scarIds, edges, sequences), undefined, t('harris.unrelated'));
+    return harrisLayout(scarIds, edges, sequences, checkRelations(scarIds, edges, sequences), { faces: this.harrisFaces(), unrelatedLabel: t('harris.unrelated') });
+  }
+
+  /** A core's faces for the matrix, each with the scars that are of it, as last found: while the surface is being parted again the picture stays as it was. */
+  private harrisFaces(): HarrisGroup[] {
+    const st = this.store.state;
+    if (!this.isCore()) return [];
+    const faces = facesOf(st), number = (r: Region) => Number(/\d+$/.exec(r.label)?.[0] ?? 0);
+    return faces
+      .sort((a, b) => faceRank(a) - faceRank(b) || number(a) - number(b))
+      .map((r) => {
+        const name = fieldText(REGION_FIELDS[0], r.type);
+        return { id: r.id, label: faces.some((x) => x !== r && x.type === r.type) ? `${name} ${r.label}` : name, scarIds: this.scarFaces.flatMap((s) => (s.regionId === r.id ? [s.scarId] : [])) };
+      });
   }
 
   private harrisStyle(selected: string | null): HarrisStyle {
     const st = this.store.state;
-    return { labels: new Map(st.scars.map((s) => [s.id, s.label])), fills: sequenceColors(st.sequences), selected };
+    return { labels: new Map(st.scars.map((s) => [s.id, s.label])), fills: sequenceColors(st.sequences), selected, swatches: new Map(st.sequences.map((q, i) => [q.id, sequenceSwatch(i)])) };
   }
 
   /** The relation or sequence tool is in use on scars: the matrix shows whatever the display setting says. */
@@ -8067,7 +8199,7 @@ export class App implements AppApi {
     el.hidden = !shown;
     if (!shown) return;
     if (!wasShown) this.harrisFit?.();
-    body.innerHTML = this.store.state.scars.length ? harrisSvg(this.harrisLayoutNow(), this.harrisStyle(this.selectedScar()), HARRIS_SCREEN) : '';
+    body.innerHTML = this.store.state.scars.length ? harrisSvg(this.harrisLayoutNow(), this.harrisStyle(this.selectedScar() ?? this.selection.id), HARRIS_SCREEN) : '';
   }
 
   /** The scar the selection shows: a selected scar, or a selected region's scar. */
@@ -8364,20 +8496,24 @@ export class App implements AppApi {
     this.paintedFill = (this.mode === 'annotate' && this.fill && this.fill.of === this.partition ? this.fill.pieces : [])
       .filter((p) => p.piece === looked || (this.fillShown && p.verdict !== 'strip'))
       .map((p) => ({ component: p.piece, color: p.piece === looked ? ARROW_COLORS.selected : p.type ? regionColorOf({ type: p.type, scarId: p.scarId }, st.scars, seq) : UNASSIGNED_COLOR, selected: p.piece === looked, faded: !!p.type }));
-    layer.sync(loaded?.geometry ?? null, this.partition?.region ?? null, [...paints, ...this.paintedFill], loaded?.offset ?? [0, 0, 0]);
-    // the upper layer, fainter, under them
-    if (this.upperLayer) {
-      this.upperLayer.dimmed = this.mode === 'measure' || this.mode === 'retouch';
-      const above = this.display.regions
-        ? results.flatMap((r, i) => {
-            const c = this.upperComponent[i];
-            return c >= 0 && !this.isHidden(r.id) && shownAt(this.upperComponent, c) === i ? [{ id: r.id, component: c, color: regionColorOf(r, st.scars, seq), selected: r.id === this.selection.id }] : [];
-          })
-        : [];
-      this.paintedRegions.push(...above.map((p) => p.id));
-      this.upperLayer.sync(loaded?.geometry ?? null, this.upper?.partition.region ?? null, above, loaded?.offset ?? [0, 0, 0]);
-    }
+    layer.sync(loaded?.geometry ?? null, this.partition?.region ?? null, [...paints, ...this.paintedFill], loaded?.offset ?? [0, 0, 0], this.partition && this.pieceTriangles.get(this.partition));
+    this.paintedRegions.push(...this.paintFaces());
     this.viewer?.requestRender();
+  }
+
+  /** Paint the upper layer, fainter, under the regions in it; and the part of a core pointed at in the menu that makes it a face. Which regions are painted. */
+  private paintFaces(): string[] {
+    const layer = this.upperLayer, loaded = this.loaded;
+    if (!layer) return [];
+    const st = this.store.state, results = this.regions?.results ?? [];
+    layer.dimmed = this.mode === 'measure' || this.mode === 'retouch';
+    const at = this.upperComponent, hidden = (i: number) => this.isHidden(results[i]?.id ?? '');
+    const above = this.display.regions
+      ? results.flatMap((r, i) => (at[i] >= 0 && !hidden(i) && at.findIndex((c, j) => c === at[i] && !hidden(j)) === i ? [{ id: r.id, component: at[i], color: regionColorOf(r, st.scars, null), selected: r.id === this.selection.id }] : []))
+      : [];
+    const pointed = this.facePreview === null ? [] : [{ component: this.facePreview, color: regionColorOf({ type: 'flaking_surface', scarId: null }, st.scars, null), selected: true }];
+    layer.sync(loaded?.geometry ?? null, this.upper?.partition.region ?? null, [...above, ...pointed], loaded?.offset ?? [0, 0, 0]);
+    return above.map((p) => p.id);
   }
 
   /** Recompute the planes from their inputs, then their sections of the model (in slices). */
@@ -8796,8 +8932,13 @@ export class App implements AppApi {
     this.bandKey = '';
     this.regions = null;
     this.seedComponent = [];
+    this.upperCut = null;
+    this.faceCuts = null;
+    this.faceCutsKey = '';
     this.upper = null;
     this.upperComponent = [];
+    this.forgetFaces();
+    this.places.clear();
     this.outlineSeeds.clear();
     this.partitionToken++;
     this.cuts.clear();
@@ -9421,9 +9562,11 @@ export class App implements AppApi {
           return;
         }
         const specimenType = this.store.state.specimen.type;
-        if (this.store.region(sel)) {
+        const region = this.store.region(sel);
+        if (region) {
           const field = numberKeyField(REGION_FIELDS);
-          const opt = field ? keyedOptions(field, specimenType)[keyIndex(digit[1])] : undefined;
+          // (a face of a core: what a face can be)
+          const opt = field ? (specimenType === 'core' && isFace(region) ? faceOptions(field) : keyedOptions(field, specimenType))[keyIndex(digit[1])] : undefined;
           if (opt === 'custom') {
             // not typed into the box it opens
             e.preventDefault();
@@ -9842,6 +9985,9 @@ export class App implements AppApi {
       regions: () => this.regions,
       regionCount: () => this.partition?.count ?? null,
       exportRegionsCsvText: () => regionsCsv(this.store.state, this.regions?.results ?? [], { excelBom: false }),
+      exportCoreFacesCsvText: () => coreFacesCsv(this.store.state, this.regions?.results ?? [], this.coreFaces, { excelBom: false }),
+      /** A core's faces: what each is made of, the parts that are none yet, and the one of these shown on the model (null: none). */
+      coreFaces: () => ({ faces: this.coreFaces, free: this.freeFaces(), shown: this.facePreview }),
       exportManualMeasurementsCsvText: () => manualMeasurementsCsv(this.store.state, { excelBom: false }),
       exportRelationsCsvText: () => relationsCsv(this.store.state, { excelBom: false }),
       landmarkTable: () => this.landmarks,

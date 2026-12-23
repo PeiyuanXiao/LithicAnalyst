@@ -38,7 +38,7 @@ test('a core: flaking surfaces between its edges, scars lying in them; custom is
   const beside = await toScreen(page, on(-10, -10));
   await page.mouse.click(beside.x, beside.y);
   await expect.poll(async () => (await state(page)).regions.length).toBe(1);
-  await expect(page.locator('#region-inspector .opt-btn')).toHaveText(['1Scar', '2Cortex', '3Joint surface', '4Damage', '5Flaking surface', '6Platform', '7Retouch', '8Custom']);
+  await expect(page.locator('#region-inspector .opt-btn')).toHaveText(['1Scar', '2Cortex', '3Joint surface', '4Damage', '5Flaking surface', '6Platform', '7Flaking surface and platform', '8Retouch', '9Custom']);
   await page.keyboard.press('5');
   await expect.poll(async () => (await state(page)).regions[0].type).toBe('flaking_surface');
   await expect.poll(async () => (await regionsOf(page))?.totals.flaking_surface ?? 0).toBeGreaterThan(2000);
@@ -59,11 +59,11 @@ test('a core: flaking surfaces between its edges, scars lying in them; custom is
   await expect(page.locator('#region-scar')).toBeVisible();
 
   const rows = parseCsv(await page.evaluate(() => window.lithicanalyst.exportRegionsCsvText()));
-  expect(Object.keys(rows[0])).toEqual(['specimen_id', 'region_id', 'type', 'scar_id', 'area', 'unit', 'centroid_x', 'centroid_y', 'centroid_z', 'parent_region', 'retouch_layer', 'note']);
+  expect(Object.keys(rows[0])).toEqual(['specimen_id', 'region_id', 'type', 'scar_id', 'series_id', 'series_order', 'order_in_series', 'area', 'unit', 'centroid_x', 'centroid_y', 'centroid_z', 'parent_region', 'retouch_layer', 'note']);
   expect(rows.find((r) => r.type === 'scar')!.parent_region).toBe(surface.label);
 
   // custom: the last key
-  await page.keyboard.press('8');
+  await page.keyboard.press('9');
   await expect(page.locator('#region-type-text')).toBeVisible();
   await page.locator('#region-type-text').fill('修理面');
   await page.keyboard.press('Enter');

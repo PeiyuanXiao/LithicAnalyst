@@ -1,6 +1,6 @@
-import { BICONE_CONES, type BiconeCone, type BiconeRole, type BiconeSide } from '../core/fields';
+import { BICONE_CONES, mayBeEdge, type BiconeCone, type BiconeRole, type BiconeSide } from '../core/fields';
 import { frameAxes } from '../core/frame';
-import { hasVector, type ProjectState, type Scar, type SymmetryRef, type Vec3 } from '../core/types';
+import { hasVector, type Curve, type ProjectState, type Scar, type SymmetryRef, type Vec3 } from '../core/types';
 import { computeConfiguration, type ConfigBox, type ConfigurationResult } from './configuration';
 import { vertexPca } from './meshGeometry';
 import type { VolumeSplit } from './split';
@@ -205,17 +205,18 @@ export function coreConfiguration(state: Readonly<ProjectState>, box: ConfigBox 
   return state.configuration.model === 'bicone' ? computeBicone(state, volumes) : computeConfiguration(state.scars, state.configuration, box);
 }
 
-const isCoreEdge = (c: { attributes: Record<string, unknown> }) => c.attributes.type === 'core_edge';
+type CurveOf = Pick<Curve, 'closed' | 'attributes' | 'edgeAngle'>;
+const isCoreEdge = (c: CurveOf) => c.attributes.type === 'core_edge';
 
-/** The closed curves a bicone can stand on: core edges first. */
-export function edgeCurves<T extends { closed: boolean; attributes: Record<string, unknown> }>(curves: readonly T[]): T[] {
-  const loops = curves.filter((c) => c.closed);
+/** The closed curves a bicone can stand on: core edges first (`mayBeEdge`). */
+export function edgeCurves<T extends CurveOf>(curves: readonly T[]): T[] {
+  const loops = curves.filter((c) => c.closed && mayBeEdge(c));
   return [...loops.filter(isCoreEdge), ...loops.filter((c) => !isCoreEdge(c))];
 }
 
 /** The curve that goes without saying: the only closed curve, or the only closed core edge; else null. */
-export function soleEdgeCurve<T extends { closed: boolean; attributes: Record<string, unknown> }>(curves: readonly T[]): T | null {
-  const loops = curves.filter((c) => c.closed);
+export function soleEdgeCurve<T extends CurveOf>(curves: readonly T[]): T | null {
+  const loops = edgeCurves(curves);
   if (loops.length === 1) return loops[0];
   const edges = loops.filter(isCoreEdge);
   return edges.length === 1 ? edges[0] : null;

@@ -18,6 +18,8 @@ export const CURVE_COLORS = {
     core_edge: '#ff6b3d',
     cortex: '#d0884f',
     joint: '#5fb0ea',
+    // the outline of a core's face: a deep blue, apart from the joints' and the scars' purple
+    face_outline: '#3d63f5',
     edge: '#ff5b4f',
     platform_outline: '#2fb5a8',
     retouch: '#e0559b',

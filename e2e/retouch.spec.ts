@@ -37,9 +37,9 @@ test('retouch layers: the curves and regions, each layer\'s angles, retouch_angl
   const edge = await drawRim(page);
   expect((await state(page)).curves[0].attributes.type).toBe('core_edge');
   // the two borders, of the type that is new; the user's own type is still the last key
-  await drawLoop(page, around(8).map((d) => onTool(24, d)), '5', [0, 0, 8]);
+  await drawLoop(page, around(8).map((d) => onTool(24, d)), '6', [0, 0, 8]);
   await expect.poll(async () => (await state(page)).curves[1].attributes.type).toBe('retouch');
-  await drawLoop(page, around(8).map((d) => onTool(12, d)), '5', [0, 0, 8]);
+  await drawLoop(page, around(8).map((d) => onTool(12, d)), '6', [0, 0, 8]);
 
   // the two tiers, in their layers
   await page.keyboard.press('r');
@@ -50,14 +50,14 @@ test('retouch layers: the curves and regions, each layer\'s angles, retouch_angl
   };
   await click(onTool(27, 45));
   await expect.poll(async () => (await state(page)).regions.length).toBe(1);
-  await expect(page.locator('#region-inspector .opt-btn')).toHaveText(['1Scar', '2Cortex', '3Joint surface', '4Damage', '5Flaking surface', '6Platform', '7Retouch', '8Custom']);
-  await page.keyboard.press('7');
+  await expect(page.locator('#region-inspector .opt-btn')).toHaveText(['1Scar', '2Cortex', '3Joint surface', '4Damage', '5Flaking surface', '6Platform', '7Flaking surface and platform', '8Retouch', '9Custom']);
+  await page.keyboard.press('8');
   await expect.poll(async () => (await state(page)).regions[0]).toMatchObject({ type: 'retouch', retouchLayer: 1 });
   await expect(page.locator('#region-layer-1')).toHaveAttribute('aria-checked', 'true');
 
   await click(onTool(18, 45));
   await expect.poll(async () => (await state(page)).regions.length).toBe(2);
-  await page.keyboard.press('7');
+  await page.keyboard.press('8');
   await page.keyboard.press('Shift+Digit2');
   await expect.poll(async () => (await state(page)).regions[1].retouchLayer).toBe(2);
   await expect(page.locator('#region-list .arrow-meta').nth(1)).toContainText('Layer 2');
@@ -161,7 +161,7 @@ test('an open retouch curve that stops just short of the edge still cuts off its
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await state(page)).curves.length).toBe(2);
   await page.keyboard.press('v');
-  await page.keyboard.press('5');
+  await page.keyboard.press('6');
   await page.keyboard.press('r');
   const s = await toScreen(page, onTool(28.5, 0));
   await page.mouse.click(s.x, s.y);

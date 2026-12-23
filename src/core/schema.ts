@@ -3,7 +3,7 @@ import { joinKey, sameAxis } from '../compute/configuration';
 import { checkedWhenSet } from './frame';
 import { isValidShape } from './curveGeometry';
 import { computeDerived, type DerivedResults, type MeshResults } from './derived';
-import { BICONE_ROLES, BICONE_SIDES, CONFIG_FACES, CONFIG_MODELS, CONFIG_ROLES, defaultAttributes, defaultCurveAttributes, POLARITIES, SPECIMEN_TYPES, type BiconeRole, type BiconeSide, type ConfigFace } from './fields';
+import { BICONE_ROLES, BICONE_SIDES, CONFIG_FACES, CONFIG_MODELS, CONFIG_ROLES, defaultAttributes, defaultCurveAttributes, POLARITIES, REGION_TYPES, SPECIMEN_TYPES, type BiconeRole, type BiconeSide, type ConfigFace } from './fields';
 import { MEASURE_POINTS } from './measurements';
 import { nowIso, uuid } from './ids';
 import { clampBsaLevel } from '../compute/bulb';
@@ -344,6 +344,8 @@ function parseRegion(raw: unknown, i: number): Region {
     type,
     scarId: typeof r.scarId === 'string' ? r.scarId : null,
     ...(type === 'retouch' ? { retouchLayer: Number.isInteger(r.retouchLayer) && (r.retouchLayer as number) >= 1 ? (r.retouchLayer as number) : 1 } : {}),
+    // (a type the software knows says its layer itself)
+    ...(r.face === true && !(REGION_TYPES as readonly string[]).includes(type) ? { face: true } : {}),
     ...(r.auto === true ? { auto: true, ...(typeof r.curveId === 'string' ? { curveId: r.curveId } : {}) } : {}),
     // (files written before notes on regions: none)
     note: str(r.note),

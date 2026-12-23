@@ -1,5 +1,5 @@
-import type { SpecimenType } from '../core/fields';
-import type { Vec3 } from '../core/types';
+import { FACE_OUTLINE, type SpecimenType } from '../core/fields';
+import type { Curve, Vec3 } from '../core/types';
 import { distanceAt } from './sampling';
 
 /**
@@ -152,9 +152,10 @@ export class CurveRails {
 /**
  * The curves a line drawn on a specimen of this type goes on where it runs along them. On a generic specimen within `CURVE_FOLLOW_EDGES` alone, whatever its
  * size S: lines side by side there, as engraved ones are, may lie closer than that share of it. On a flake none (null), whose retouch curves run close beside its edge.
+ * The outline of a core's face leads no line: it may be drawn roughly, and what is drawn after it goes by the ridges.
  */
-export const railsFor = (specimen: SpecimenType, curves: readonly RailCurve[], meanEdge: number, size: number | null): CurveRails | null =>
-  specimen === 'flake' || !(meanEdge > 0) ? null : new CurveRails(curves, meanEdge, specimen === 'generic' ? null : size);
+export const railsFor = (specimen: SpecimenType, curves: ReadonlyArray<RailCurve & Pick<Curve, 'attributes'>>, meanEdge: number, size: number | null): CurveRails | null =>
+  specimen === 'flake' || !(meanEdge > 0) ? null : new CurveRails(curves.filter((c) => c.attributes.type !== FACE_OUTLINE), meanEdge, specimen === 'generic' ? null : size);
 
 /** A stretch of a line: its own way over mesh vertices (`chain`), or on a curve, by these of its points in turn (`ks`). */
 export type LinePart = { chain: number[] } | { curve: number; ks: number[] };
