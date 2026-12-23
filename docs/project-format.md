@@ -211,7 +211,7 @@ and the compare mode are not stored, so they do not count.
   of its own (`valid` false; `inputCount` how many regions) but `regions`, one for each of its regions in the order of `annotations.regions`:
   `{ regionId, valid, center, normal, matrix, inputCount, rms, area }`.
 * `startRegions`: `[{ scarId, regionId }]`, the region of the upper layer (a core's platforms and flaking surfaces, a flake's faces) each
-  arrow starts in, of the arrows that start in one; absent when not known.
+  arrow starts in (as `start_region` in "CSV export"), of the arrows that start in one; absent when not known.
 
 * `configuration`: the volumetric configuration of the core by the box or the bicone (null for a flake,
   without scars with an arrow, before the mesh is measured, or for the bicone without the volumes of a
@@ -1020,13 +1020,19 @@ scar's face is no flaking surface, and both empty before the mesh is measured or
 `tech_angle_deg`, for a flake with a technological frame: the arrow projected onto the frame's XY plane, +Y
 being 0° and counter-clockwise as seen from the dorsal side positive, in (−180°, 180°]; else empty;
 `start_region` the region of the upper layer the arrow starts in, by its `region_id` in `regions.csv`, which has its type: a core's platform or flaking surface, a
-flake's face; empty for none and on a generic specimen. An arrow that starts on a curve that parts that layer, as on a core's edge, is followed toward its end, at most
-a tenth of its length and 4 mean edge lengths, to the first piece beyond the curve;
+flake's face (see below); empty for none and on a generic specimen;
 `source`: where an imported arrow came from, `iges:<file name>` (see "Imports"), empty for one drawn in the app):
 
 ```
 specimen_id,scar_id,start_x,start_y,start_z,end_x,end_y,end_z,length,completeness,termination,certainty,note,platform_face,flaking_surface,start_region,unit,tech_angle_deg,source
 ```
+
+**The region an arrow starts in** (`start_region`) is that of the piece of the upper layer its start lies in. An arrow whose start lies on a curve that parts the layer, as
+on a core's edge, is followed toward its end, at most a tenth of its length and 4 mean edge lengths, to the first piece beyond the curve. When it runs in that piece for
+less than a tenth of its length or for less than 3 % of the specimen's size S (2 mean edge lengths for a mesh that is not closed, which has no S), or when no piece is that
+near, it is the piece the arrow runs in the longest, the first of them along the arrow where two are as long: an edge curve drawn by hand misses the edge by a little, and
+an arrow drawn from the edge itself may then start on the other face. How long an arrow runs in a piece is told by 80 places evenly spaced along it, each in the piece of
+surface nearest it; those on a dividing curve are in none.
 
 Flakes (`<specimen>_flakes.csv`, one row per flake, empty where there is no value; see "Flakes"; `frame_source` is
 `specimen.frame.source`, or `principal` without a frame):

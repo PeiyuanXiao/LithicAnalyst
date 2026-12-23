@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CURVE_FOLLOW_EDGES, CURVE_FOLLOW_MIN_EDGES, CURVE_FOLLOW_SIZE_PCT, CurveRails, followCurves, followedPoints, type FollowSurface } from '../src/compute/curveFollow';
+import { CURVE_FOLLOW_EDGES, CURVE_FOLLOW_MIN_EDGES, CURVE_FOLLOW_SIZE_PCT, CurveRails, followCurves, followedPoints, railsFor, type FollowSurface } from '../src/compute/curveFollow';
 import { projectLayersSteps } from '../src/compute/projectRegions';
 import { runSync } from '../src/compute/steps';
 import { addRegion } from '../src/core/actions';
@@ -129,6 +129,20 @@ describe('a line on a mesh whose edges are short for the size of the specimen', 
     }
   });
 
+  it('on a generic specimen within two edges, however large it is: lines side by side stay apart; a flake’s lines follow none', () => {
+    const beside = row(33, 0, 100);
+    const drawnOn = (specimen: 'core' | 'generic', chain = beside) => drawn(chain, railsFor(specimen, [A], 1, 200)!);
+    expect(railsFor('core', [A], 1, 200)!.reach).toBeCloseTo(6, 9);
+    expect(along(drawnOn('core'))).toBeGreaterThan(75);
+    for (const size of [200, 2000, null]) expect(railsFor('generic', [A], 1, size)!.reach).toBe(2);
+    expect(drawnOn('generic')).toBeNull();
+    // (nearer than that it goes on the curve there too)
+    expect(along(drawnOn('generic', row(32, 0, 100)))).toBeGreaterThan(90);
+    expect(railsFor('flake', [A], 1, 200)).toBeNull();
+    // the mesh not measured yet
+    for (const type of ['core', 'generic'] as const) expect(railsFor(type, [A], 0, null)).toBeNull();
+  });
+
   it('in the same proportions: for three times that distance at least, and across as before', () => {
     // up to six from it, along for so long, and away
     const beside = (n: number) => [...Array.from({ length: 20 }, (_, i) => v(30, 4 + i)), ...row(24, 30, 30 + n), ...Array.from({ length: 20 }, (_, i) => v(30 + n, 23 - i))];
@@ -227,10 +241,10 @@ describe('scars of a discoid core outlined one after the other by hand', () => {
       expect(off.between).toBeLessThan(0.05);
     }, 30_000);
 
-    it('followed where no ridge brings them together: further apart than 3 % of S in one place (than two edges in 28); a crossing is one', async () => {
+    it('followed where no ridge brings them together: nothing is left to the user either, the one gap wider than 3 % of S being less than 4; a crossing is one', async () => {
       const pen = await penOn(fine(), 'off');
       const followed = outlined(pen, true);
-      expect(followed.pending).toBeLessThan(2);
+      expect(followed.pending).toBe(0);
       expect(followed.between).toBeLessThan(0.005);
       const s = projectOf(fine(), 'core');
       crossing(s, fine(), pen);

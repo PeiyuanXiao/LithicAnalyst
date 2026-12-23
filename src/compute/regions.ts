@@ -1,6 +1,7 @@
 import { isUpperRegion } from '../core/fields';
-import type { Region, RegionType, Vec3 } from '../core/types';
+import type { Region, RegionType, ScarVector, Vec3 } from '../core/types';
 import { edgeId, partitionFacesSteps, type EdgeTable } from './meshGeometry';
+import { distanceAt } from './sampling';
 import { runSync, YIELD_EVERY, type Steps } from './steps';
 
 /**
@@ -50,41 +51,67 @@ export const MEETING_ENDS = 3;
 export const START_WALK_SHARE = 0.1;
 /** …and at most this many mean edge lengths, to find the piece it starts in. */
 export const START_WALK_EDGES = 4;
+/** The piece an arrow's start lies in is the arrow's when it runs there for at least this share of its length… */
+export const ARROW_START_SHARE = 0.1;
+/** …and at least this share of the specimen's size S (%)… */
+export const ARROW_START_SIZE_PCT = 3;
+/** …or, without S, this many mean edge lengths. */
+export const ARROW_START_EDGES = 2;
+/** So many places along an arrow, evenly spaced, say how long it runs in each piece. */
+export const ARROW_SAMPLES = 80;
+
+/** An arrow, as far as the piece it starts in goes. */
+export type ArrowEnds = Pick<ScarVector, 'start' | 'end'>;
 
 /**
- * The piece an arrow starts in: that of its start; else (the start on a curve dividing the surface, as on a core's edge) the first
- * piece met walking from the start toward its end, no further than `START_WALK_SHARE` of the arrow and `START_WALK_EDGES` mean
- * edges. `pieceAt` takes a point to the piece of the surface nearest it (so the walk keeps to the surface), -1 on a dividing curve.
- * -1: none.
+ * The piece an arrow starts in. That of its start; or (the start on a curve dividing the surface, as on a core's edge) the first piece
+ * met walking from there toward its end, no further than `START_WALK_SHARE` of the arrow and `START_WALK_EDGES` mean edges. But an arrow
+ * that hardly runs in that piece (`ARROW_START_SHARE`, `ARROW_START_SIZE_PCT`), or for which there is none, is of the piece it runs in the
+ * longest: an outline drawn by hand misses the core's edge by a little, and an arrow drawn from the edge then starts in the gap between two
+ * outlines, or on the core's other face. The start comes first all the same: a scar cut through its middle by a later one may
+ * have less of its own arrow than that one.
+ * `pieceAt` takes a point to the piece of the surface nearest it (so the line keeps to the surface), -1 on a dividing curve, where the
+ * arrow is in no piece. `size`: the specimen's S, null without one. -1: none.
  */
-export function startPiece(start: Vec3, end: Vec3, meanEdge: number, pieceAt: (p: Vec3) => number): number {
-  const at = pieceAt(start);
-  if (at >= 0) return at;
+export function startPiece({ start, end }: ArrowEnds, { meanEdge, size }: { meanEdge: number; size: number | null }, pieceAt: (p: Vec3) => number): number {
+  const at = (s: number): number => pieceAt([start[0] + (end[0] - start[0]) * s, start[1] + (end[1] - start[1]) * s, start[2] + (end[2] - start[2]) * s]);
   const len = Math.hypot(end[0] - start[0], end[1] - start[1], end[2] - start[2]);
+  let first = pieceAt(start);
   const reach = Math.min(START_WALK_SHARE * len, START_WALK_EDGES * meanEdge);
-  if (!(reach > 0)) return -1;
-  // a quarter of an edge a step: no piece is stepped over
-  const n = Math.max(1, Math.ceil(reach / (meanEdge / 4)));
-  for (let k = 1; k <= n; k++) {
-    const s = (reach * k) / n / len;
-    const c = pieceAt([start[0] + (end[0] - start[0]) * s, start[1] + (end[1] - start[1]) * s, start[2] + (end[2] - start[2]) * s]);
-    if (c >= 0) return c;
+  if (first < 0 && reach > 0) {
+    // a quarter of an edge a step: no piece is stepped over
+    const n = Math.max(1, Math.ceil(reach / (meanEdge / 4)));
+    for (let k = 1; k <= n && first < 0; k++) first = at((reach * k) / n / len);
   }
-  return -1;
+  if (!(len > 0)) return first;
+  const least = Math.max(ARROW_START_SHARE * len, distanceAt(size, ARROW_START_SIZE_PCT) ?? ARROW_START_EDGES * meanEdge);
+  /** How many of the places lie in each piece; that many in the first settle it. */
+  const places = new Map<number, number>();
+  const enough = Math.ceil((least / len) * ARROW_SAMPLES - 1e-9);
+  for (let k = 0; k < ARROW_SAMPLES; k++) {
+    const c = at((k + 0.5) / ARROW_SAMPLES);
+    if (c < 0) continue;
+    const n = (places.get(c) ?? 0) + 1;
+    places.set(c, n);
+    if (c === first && n >= enough) return first;
+  }
+  // (as long in another: the first)
+  let longest = first;
+  for (const [c, n] of places) if (n > (places.get(longest) ?? 0)) longest = c;
+  return longest;
 }
 
 /**
- * The scars whose arrows start in `piece` (`startPiece`), in their order; and the one a new scar region there takes: the only such
- * scar not linked to a region yet (null: none, or more than one: the user says which).
+ * The scars whose arrows start in `piece` (`pieceOf`: the piece an arrow starts in, by `startPiece`), in their order; and the one a new scar
+ * region there takes: the only such scar not linked to a region yet (null: none, or more than one: the user says which).
  */
 export function scarCandidates(
-  scars: ReadonlyArray<{ id: string; vector?: { start: Vec3; end: Vec3 } | null }>,
+  scars: ReadonlyArray<{ id: string; vector?: ArrowEnds | null }>,
   piece: number,
-  meanEdge: number,
-  pieceAt: (p: Vec3) => number,
+  pieceOf: (v: ArrowEnds) => number,
   taken: ReadonlySet<string | null> = new Set(),
 ): { ids: string[]; sole: string | null } {
-  const ids = piece < 0 ? [] : scars.filter((s) => s.vector && startPiece(s.vector.start, s.vector.end, meanEdge, pieceAt) === piece).map((s) => s.id);
+  const ids = piece < 0 ? [] : scars.filter((s) => s.vector && pieceOf(s.vector) === piece).map((s) => s.id);
   const free = ids.filter((id) => !taken.has(id));
   return { ids, sole: free.length === 1 ? free[0] : null };
 }

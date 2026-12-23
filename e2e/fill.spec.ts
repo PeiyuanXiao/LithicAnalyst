@@ -1,17 +1,20 @@
 import type { Page } from '@playwright/test';
-import { addRegion } from '../src/core/actions';
+import { addRegion, setCurveAttribute } from '../src/core/actions';
 import type { ProjectStore } from '../src/core/store';
-import { arrowOf, drawRidges } from '../tests/drawing';
-import { discoid, type Discoid } from '../tests/meshes';
-import { toBinaryPly, type Vec3 } from './fixtures/meshes';
-import { curveClick, dist, dragArrow, expect, loadMesh, mockFolder, openApp, openMockFolder, openSection, settled, state, test, toScreen, viewFromTop } from './helpers';
+import { arrowOf, byHand, curveOf, drawRidges, lengthsOf, numbers, penOn } from '../tests/drawing';
+import { discoid, sphere, type Discoid } from '../tests/meshes';
+import { t8Dorsal, toBinaryPly, type Vec3 } from './fixtures/meshes';
+import { curveClick, dist, dragArrow, expect, loadMesh, mockFolder, openApp, openMockFolder, openSection, parseCsv, settled, specimenPanel, state, test, toScreen, viewFromTop } from './helpers';
 import { inFolder } from './projectFiles';
+import { openT8 } from './t8Setup';
 
 /** Stage 34n: the pieces of surface the curves part filled with regions at once, on a discoid core (tests/meshes.ts): nine scars a side. */
 
 test.describe.configure({ mode: 'parallel' });
 
 const CORE = discoid(35, 25, 0, 0, 24);
+/** From `a` toward `b`, this much of the way. */
+const toward = (a: Vec3, b: Vec3, t: number): Vec3 => [0, 1, 2].map((k) => a[k] + (b[k] - a[k]) * t) as Vec3;
 const fill = (page: Page) => page.evaluate(() => window.lithicanalyst.fill());
 const info = async (page: Page) => (await fill(page)).info!;
 const types = async (page: Page) => (await state(page)).regions.map((r) => r.type);
@@ -44,7 +47,6 @@ test('outlines drawn side by side share their ridge, unless Shift is held; the s
   await viewFromTop(page);
   await page.evaluate(() => window.lithicanalyst.setTool('curve'));
   await page.evaluate(() => window.lithicanalyst.snap.prepare('ridge'));
-  const toward = (a: Vec3, b: Vec3, t: number): Vec3 => [0, 1, 2].map((k) => a[k] + (b[k] - a[k]) * t) as Vec3;
   const pole = CORE.scars[0].ridge[0];
   /** Round scar `i` of the upper side, each corner `off` of the way from where it is to the scar's middle. */
   const round = async (i: number, off: number, shift = false) => {
@@ -231,6 +233,93 @@ test('the pieces left to the user: turned to one by one, their types by number k
   await expect(page.locator('#status-scar_regions')).toHaveAttribute('data-done', 'false');
   // and nothing of all this is in the project file
   expect(JSON.stringify(await page.evaluate(() => window.lithicanalyst.projectJson()))).not.toMatch(/pending|many_arrows|no_arrow/);
+});
+
+test('arrows from a core’s edge, which is drawn beside it: each is of the scar it runs on, to a region clicked, to filling and in the export', async ({ page }) => {
+  const pen = await penOn(CORE, 'off'), [up, down] = [CORE.scars[0], CORE.scars[9]];
+  await openCore(page, (s, c) => {
+    setCurveAttribute(s, pen.draw(s, byHand(c.rim, 1, numbers(11)).filter((_, i) => i % 3 === 0), true, false).id, 'type', 'core_edge');
+    for (const k of c.scars) curveOf(s, k.ridge, 'scar_boundary', false);
+    // from the edge itself, one a mesh edge further along than the next, toward the far corner
+    c.scars.forEach((k, i) => arrowOf(s, k.outline[8 + (i % 9)], toward(k.outline[8 + (i % 9)], k.outline[48], 0.6)));
+    addRegion(s, up.seed, 'flaking_surface', null);
+    addRegion(s, down.seed, 'platform', null);
+  });
+  const { scars, regions: sides } = await state(page);
+  expect(await info(page)).toMatchObject({ fill: 18, pending: 0 });
+  // a region clicked takes the arrow of the scar it is in, on the side the drawn edge has run onto as on the other
+  await page.evaluate(() => window.lithicanalyst.setTool('region'));
+  for (const [i, z] of [[2, 1], [12, -1], [15, -1]]) {
+    await page.evaluate((s) => window.lithicanalyst.view([0, 0, s], [0, 1, 0]), z);
+    const at = await toScreen(page, CORE.scars[i].seed), before = (await state(page)).regions.length;
+    await page.mouse.click(at.x, at.y);
+    await expect.poll(async () => (await state(page)).regions.length).toBe(before + 1);
+    expect((await state(page)).regions[before]).toMatchObject({ type: 'scar', scarId: scars[i].id });
+  }
+  // the others filled, each with its own
+  await page.evaluate(() => window.lithicanalyst.setTool('select'));
+  await expect.poll(async () => (await info(page)).fill).toBe(15);
+  await page.locator('#region-fill').click();
+  await expect.poll(async () => (await state(page)).regions.length).toBe(20);
+  const st = await state(page), found = (await page.evaluate(() => window.lithicanalyst.regions()))!.results;
+  expect(new Set(st.regions.slice(2).map((r) => r.scarId))).toEqual(new Set(scars.map((s) => s.id)));
+  // (a scar is about 350 mm² above and 320 below: none is a gap between two lines)
+  st.regions.forEach((r, i) => { if (r.type === 'scar') expect(found[i].area!).toBeGreaterThan(280); });
+  st.regions.forEach((r, i) => { if (r.type === 'scar') expect(found[i].parent).toBe(sides[scars.findIndex((s) => s.id === r.scarId) < 9 ? 0 : 1].id); });
+  const rows = parseCsv(await page.evaluate(() => window.lithicanalyst.exportCsvText()));
+  expect(rows.map((r) => r.start_region)).toEqual([...Array(9).fill(sides[0].label), ...Array(9).fill(sides[1].label)]);
+});
+
+test('a flake has the row once it has a scar arrow, not before', async ({ page }) => {
+  await openT8(page, { retouch: 15 });
+  await settled(page);
+  await openSection(page, 'regions');
+  // its surface is parted: the platform, the retouch, the rest of the dorsal face and the ventral
+  await expect(page.locator('#region-list li').first()).toBeVisible();
+  const hidden = async () => {
+    await expect(page.locator('#region-fill-row')).toBeHidden();
+    await expect(page.locator('#region-pending')).toBeHidden();
+    expect((await fill(page)).pieces).toEqual([]);
+  };
+  await hidden();
+  await viewFromTop(page);
+  await page.evaluate(() => window.lithicanalyst.setTool('draw'));
+  await dragArrow(page, [-2, 4, t8Dorsal(Math.hypot(2, 4))], [-2, 11, t8Dorsal(Math.hypot(2, 11))]);
+  await settled(page);
+  await openSection(page, 'regions');
+  await expect(page.locator('#region-fill-row')).toBeVisible();
+  expect((await fill(page)).pieces.map((p) => p.arrows).flat()).toEqual([(await state(page)).scars[0].id]);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await state(page)).scars.length).toBe(0);
+  await hidden();
+});
+
+test('how near a line has to be to a curve to go on it: 3 % of the size on a core, two mean edges on a generic specimen, none on a flake', async ({ page }) => {
+  const ball = sphere(30, 6), { meanEdge, size } = lengthsOf(ball);
+  // (fine enough for the two to differ)
+  expect(0.03 * size!).toBeGreaterThan(2.4 * meanEdge);
+  await openApp(page, 'generic');
+  await loadMesh(page, { name: 'ball.ply', mimeType: 'application/octet-stream', buffer: toBinaryPly({ positions: ball.positions, index: ball.index } as never) });
+  await settled(page);
+  const reach = () => page.evaluate(() => window.lithicanalyst.followReach());
+  const as = async (type: 'core' | 'flake' | 'generic') => {
+    await specimenPanel(page);
+    await page.locator('#specimen-type').selectOption(type);
+    await page.keyboard.press('Escape');
+    await expect.poll(async () => (await state(page)).specimen.type).toBe(type);
+    await settled(page);
+  };
+  expect(await reach()).toBeCloseTo(2 * meanEdge, 4);
+  await as('core');
+  expect(await reach()).toBeCloseTo(0.03 * size!, 3);
+  await as('flake');
+  expect(await reach()).toBeNull();
+  await as('generic');
+  expect(await reach()).toBeCloseTo(2 * meanEdge, 4);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await state(page)).specimen.type).toBe('core');
+  expect(await reach()).toBeCloseTo(0.03 * size!, 3);
 });
 
 for (const [lang, theme] of [['en', 'light'], ['zh', 'dark']] as const)

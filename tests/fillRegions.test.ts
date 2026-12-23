@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { piecesLeftOut } from '../src/compute/fillRegions';
+import { FILL_STRIP_SIZE_PCT, piecesLeftOut } from '../src/compute/fillRegions';
 import type { Partition } from '../src/compute/regions';
-import { addRegion } from '../src/core/actions';
+import { addRegion, deleteScar } from '../src/core/actions';
 import { parseProjectFile, serializeProject } from '../src/core/schema';
 import type { ProjectStore } from '../src/core/store';
 import type { Vec3 } from '../src/core/types';
@@ -134,15 +134,47 @@ describe('what a piece without a region is filled with', () => {
     expect(at(filling(s, m), m, [21, 10, 0])).toMatchObject({ verdict: 'pending', reason: 'many_arrows', arrows: [a, b] });
   });
 
-  it('a strip may be as wide as 3 % of the specimen’s size where that is more', () => {
+  it('a narrow scar has all of its arrow, however short; one that only starts in the gap between two outlines is of the scar it runs in', () => {
+    const s = projectOf(m, 'core');
+    for (const x of [20, 22, 40]) curveOf(s, across(x, 20), 'scar_boundary', false);
+    // 1.5 long, all in the strip: less than 3 % of a size of 60, and than two edges
+    const inside = arrowOf(s, [20.5, 5, 0], [21.5, 6, 0]);
+    // from the same strip, a twelfth of the arrow in it
+    const beyond = arrowOf(s, [21, 10, 0], [33, 10, 0]);
+    for (const size of [60, null]) {
+      const f = filling(s, m, size);
+      expect(at(f, m, [30, 10, 0])).toMatchObject({ verdict: 'fill', scarId: beyond, arrows: [beyond], area: 360 });
+      // (an arrow that short says nothing of 40 of surface)
+      expect(at(f, m, [21, 10, 0])).toMatchObject({ verdict: 'pending', reason: 'too_large', arrows: [inside], area: 40 });
+    }
+    // without it the gap is a strip again
+    deleteScar(s, inside);
+    expect(at(filling(s, m), m, [21, 10, 0])).toMatchObject({ verdict: 'strip', arrows: [] });
+  });
+
+  it('a scar cut through its middle by a later one keeps its arrow, though more of it lies in the later one', () => {
+    const s = projectOf(m, 'core');
+    curveOf(s, round(20, 1, 40, 19), 'scar_boundary');
+    curveOf(s, round(22, 5, 38, 17), 'scar_boundary');
+    // 3 long before the later scar, 12 in it, 1 after
+    const cut = arrowOf(s, [30, 2, 0], [30, 18, 0]), later = arrowOf(s, [23, 11, 0], [37, 11, 0]);
+    for (const size of [60, null]) {
+      const f = filling(s, m, size);
+      expect(at(f, m, [21, 10, 0])).toMatchObject({ verdict: 'fill', scarId: cut, arrows: [cut], area: 360 - 192 });
+      expect(at(f, m, [30, 10, 0])).toMatchObject({ verdict: 'fill', scarId: later, arrows: [later], area: 192 });
+    }
+  });
+
+  it('a strip may be as wide as 4 % of the specimen’s size where that is more', () => {
+    expect(FILL_STRIP_SIZE_PCT).toBe(4);
     const s = projectOf(m, 'core');
     for (const x of [20, 23, 40, 44]) curveOf(s, across(x, 20), 'scar_boundary', false);
     // (the sheet is open, so there is no size but the one given)
     expect(lengthsOf(m).size).toBeNull();
-    // 2.6 and 3.3 wide: 3 % of 100 is 3, of 60 less than two edges
+    // 2.6 and 3.3 wide: 4 % of 75 is 3, of 50 less than two edges
     const wide = [21.5, 10, 0] as Vec3, wider = [42, 10, 0] as Vec3;
-    expect([at(filling(s, m, 100), m, wide), at(filling(s, m, 100), m, wider)]).toMatchObject([{ verdict: 'strip', area: 60 }, { verdict: 'pending', area: 80 }]);
-    for (const size of [60, null]) expect([at(filling(s, m, size), m, wide), at(filling(s, m, size), m, wider)]).toMatchObject([{ verdict: 'pending' }, { verdict: 'pending' }]);
+    expect([at(filling(s, m, 75), m, wide), at(filling(s, m, 75), m, wider)]).toMatchObject([{ verdict: 'strip', area: 60 }, { verdict: 'pending', area: 80 }]);
+    for (const size of [50, null]) expect([at(filling(s, m, size), m, wide), at(filling(s, m, size), m, wider)]).toMatchObject([{ verdict: 'pending' }, { verdict: 'pending' }]);
   });
 
   it('within a closed cortex or joint curve: that type, the innermost one', () => {
@@ -161,6 +193,59 @@ describe('what a piece without a region is filled with', () => {
     f.fill();
     expect(s.state.regions.map((r) => r.type).sort()).toEqual(['cortex', 'cortex', 'joint']);
     expect(s.state.scars).toEqual([]);
+  });
+
+  describe('within a closed cortex or joint curve, the arrows first', () => {
+    /** A closed curve of the type, 30 by 16 (less than half the sheet: its inside), and a scar of 10 by 10 outlined in its middle. */
+    const within = (type: 'cortex' | 'joint') => {
+      const s = projectOf(m, 'core');
+      curveOf(s, round(15, 2, 45, 18), type);
+      curveOf(s, round(25, 5, 35, 15), 'scar_boundary');
+      return s;
+    };
+    const middle: Vec3 = [30, 10, 0], beside: Vec3 = [20, 10, 0];
+    const verdicts = (s: ProjectStore) => {
+      const f = filling(s, m);
+      return [at(f, m, middle), at(f, m, beside)];
+    };
+
+    for (const type of ['cortex', 'joint'] as const) {
+      it(`${type}: the piece with an arrow of its own is that scar, the rest is ${type}`, () => {
+        const s = within(type), a = arrowOf(s, [30, 6, 0], [30, 14, 0]);
+        expect(verdicts(s)).toMatchObject([{ verdict: 'fill', type: 'scar', scarId: a, area: 100 }, { verdict: 'fill', type, scarId: null, area: 480 - 100 }]);
+      });
+
+      it(`${type}: one arrow the piece is much too large for: ${type}`, () => {
+        // 4 × 4.9² = 96 of surface at most, and 4 × 5² = 100
+        const s = within(type);
+        arrowOf(s, [30, 6, 0], [30, 10.9, 0]);
+        expect(verdicts(s)[0]).toMatchObject({ verdict: 'fill', type, scarId: null, reason: null });
+        const t = within(type), a = arrowOf(t, [30, 6, 0], [30, 11, 0]);
+        expect(verdicts(t)[0]).toMatchObject({ verdict: 'fill', type: 'scar', scarId: a });
+      });
+    }
+
+    it('without an arrow: the type of the curve', () => {
+      expect(verdicts(within('cortex'))).toMatchObject([{ verdict: 'fill', type: 'cortex', scarId: null }, { verdict: 'fill', type: 'cortex', scarId: null }]);
+    });
+
+    it('two arrows in one: the user says', () => {
+      const s = within('cortex'), a = arrowOf(s, [28, 6, 0], [28, 14, 0]), b = arrowOf(s, [32, 6, 0], [32, 14, 0]);
+      expect(verdicts(s)).toMatchObject([{ verdict: 'pending', type: null, reason: 'many_arrows', arrows: [a, b] }, { verdict: 'fill', type: 'cortex' }]);
+    });
+
+    it('an arrow whose scar has a region already: the user says', () => {
+      const s = within('cortex'), a = arrowOf(s, [30, 6, 0], [30, 14, 0]);
+      addRegion(s, [55, 10, 0], 'scar', a);
+      expect(verdicts(s)).toMatchObject([{ verdict: 'pending', type: null, reason: 'arrow_linked', arrows: [a] }, { verdict: 'fill', type: 'cortex' }]);
+    });
+
+    it('a strip with no arrow is left alone there too', () => {
+      const s = projectOf(m, 'core');
+      curveOf(s, round(15, 2, 45, 18), 'cortex');
+      for (const x of [30, 32]) curveOf(s, across(x, 20), 'scar_boundary', false);
+      expect(at(filling(s, m), m, [31, 10, 0])).toMatchObject({ verdict: 'strip', type: null });
+    });
   });
 
   it('one arrow: a scar with it; two or more, none, or too much surface for it: the user says', () => {
@@ -201,6 +286,28 @@ describe('what a piece without a region is filled with', () => {
     const f = filling(s, m);
     expect(at(f, m, [20, 10, 0])).toMatchObject({ verdict: 'fill', type: 'cortex' });
     expect(at(f, m, [55, 10, 0])).toMatchObject({ verdict: 'pending', reason: 'no_arrow', arrows: [] });
+  });
+
+  it('a flake with neither an arrow nor a closed cortex or joint curve has none to be filled; a core and a generic specimen do', () => {
+    const drawn = (type: 'core' | 'flake' | 'generic') => {
+      const s = projectOf(m, type);
+      for (const x of [20, 40]) curveOf(s, across(x, 20), 'scar_boundary', false);
+      // (an open one outlines nothing; a scar that has no arrow says nothing of any piece)
+      curveOf(s, across(50, 20), 'cortex', false);
+      if (type !== 'generic') addRegion(s, [55, 10, 0], 'scar', null);
+      return s;
+    };
+    const s = drawn('flake');
+    expect(filling(s, m).plan).toEqual([]);
+    const a = arrowOf(s, [30, 2, 0], [30, 17, 0]);
+    const f = filling(s, m);
+    expect(at(f, m, [30, 10, 0])).toMatchObject({ verdict: 'fill', type: 'scar', scarId: a });
+    expect(at(f, m, [10, 10, 0])).toMatchObject({ verdict: 'pending', reason: 'no_arrow' });
+    deleteScar(s, a);
+    expect(filling(s, m).plan).toEqual([]);
+    curveOf(s, round(2, 2, 10, 18), 'joint');
+    expect(at(filling(s, m), m, [5, 10, 0])).toMatchObject({ verdict: 'fill', type: 'joint' });
+    for (const type of ['core', 'generic'] as const) expect(at(filling(drawn(type), m), m, [30, 10, 0])).toMatchObject({ verdict: 'pending', reason: 'no_arrow' });
   });
 
   it('a piece that is a part of the specimen whole is that part, and a flake is filled on its dorsal side only', () => {

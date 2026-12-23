@@ -1,10 +1,11 @@
 import { CurvatureService } from '../src/compute/curvatureService';
-import { CurveRails } from '../src/compute/curveFollow';
+import { railsFor } from '../src/compute/curveFollow';
 import { buildAdjacency } from '../src/compute/curvature';
-import { fillPlan, pieceBordersSteps, pieceSeedsSteps, piecesLeftOut, surfaceOutlines, type FillPiece } from '../src/compute/fillRegions';
+import { fillPlan, pieceBordersSteps, pieceSeedsSteps, piecesLeftOut, surfaceOutlines, type FillPiece, type PieceBorders } from '../src/compute/fillRegions';
 import { surfaceMeasures } from '../src/compute/measure';
+import type { EdgeTable } from '../src/compute/meshGeometry';
 import { meshFinderSteps, projectLayersSteps, type ProjectLayers } from '../src/compute/projectRegions';
-import { polylineEdgesSteps } from '../src/compute/regions';
+import { polylineEdgesSteps, startPiece, type ArrowEnds } from '../src/compute/regions';
 import { specimenSize } from '../src/compute/sampling';
 import { runSync } from '../src/compute/steps';
 import type { SnapMode } from '../src/compute/surfacePath';
@@ -64,28 +65,39 @@ export const arrowOf = (s: ProjectStore, start: Vec3, end: Vec3): string => addS
 
 // ---------------------------------------------------------------- the pieces filled
 
+/** The pieces a project's curves part a mesh into, as the app finds them. */
+export interface Pieces {
+  layers: ProjectLayers;
+  borders: PieceBorders;
+  edges: EdgeTable;
+  /** The piece of the lower layer at a point, and the one an arrow starts in. */
+  at: (p: Vec3) => number;
+  startOf: (v: ArrowEnds) => number;
+  /** What each piece without a region would be filled with; `scars`: others than the project's. */
+  plan: (scars?: ProjectState['scars']) => FillPiece[];
+}
+
+/** `size`: another S than the model's. */
+export function piecesOf(s: ProjectStore, m: Mesh, size = lengthsOf(m).size): Pieces {
+  const mesh = { positions: m.positions, index: m.index, offset: [0, 0, 0] as Vec3 };
+  const st = s.state, finder = runSync(meshFinderSteps(mesh)), { edges, meanEdge } = finder;
+  const layers = runSync(projectLayersSteps(st, mesh, finder));
+  const borders = runSync(pieceBordersSteps(layers.lower, edges, m.positions));
+  const chains = st.curves.map((c) => runSync(polylineEdgesSteps(c.points, c.closed, finder.nearestVertex, edges, finder.path)));
+  const on = new Set<number>([...borders.edge].flatMap((e) => [edges.v0[e], edges.v1[e]]));
+  const at = (p: Vec3): number => layers.lower.region[finder.faceAt(p)];
+  const startOf = (v: ArrowEnds): number => startPiece(v, { meanEdge, size }, (p) => (on.has(finder.nearestVertex(p)) ? -1 : at(p)));
+  const plan = (scars: ProjectState['scars'] = st.scars) => {
+    const skip = piecesLeftOut(st.regions, layers, st.specimen.type);
+    return fillPlan({ specimen: st.specimen.type, partition: layers.lower, borders, edges, meanEdge, size, skip, outlines: surfaceOutlines(st.curves, chains), scars, linked: new Set(st.regions.map((r) => r.scarId)), pieceOf: startOf });
+  };
+  return { layers, borders, edges, at, startOf, plan };
+}
+
 /** What each piece of a project's surface without a region would be filled with, as the app finds it; `fill` makes the regions, as its button does. `size`: another S than the model's. */
 export function filling(s: ProjectStore, m: Mesh, size = lengthsOf(m).size): { plan: FillPiece[]; layers: ProjectLayers; seeds: Map<number, Vec3>; fill: () => void } {
-  const mesh = { positions: m.positions, index: m.index, offset: [0, 0, 0] as Vec3 };
-  const st = s.state, at = runSync(meshFinderSteps(mesh));
-  const layers = runSync(projectLayersSteps(st, mesh, at));
-  const borders = runSync(pieceBordersSteps(layers.lower, at.edges, m.positions));
-  const chains = st.curves.map((c) => runSync(polylineEdgesSteps(c.points, c.closed, at.nearestVertex, at.edges, at.path)));
-  const on = new Set<number>([...borders.edge].flatMap((e) => [at.edges.v0[e], at.edges.v1[e]]));
-  const plan = fillPlan({
-    specimen: st.specimen.type,
-    partition: layers.lower,
-    borders,
-    edges: at.edges,
-    meanEdge: at.meanEdge,
-    size,
-    skip: piecesLeftOut(st.regions, layers, st.specimen.type),
-    outlines: surfaceOutlines(st.curves, chains),
-    scars: st.scars,
-    linked: new Set(st.regions.map((r) => r.scarId)),
-    pieceAt: (p) => (on.has(at.nearestVertex(p)) ? -1 : layers.lower.region[at.faceAt(p)]),
-  });
-  const seeds = runSync(pieceSeedsSteps(m.positions, m.index, at.edges, buildAdjacency(m.index, m.positions.length / 3), layers.lower, borders, plan.map((p) => p.piece)));
+  const { layers, borders, edges, plan: planned } = piecesOf(s, m, size), plan = planned();
+  const seeds = runSync(pieceSeedsSteps(m.positions, m.index, edges, buildAdjacency(m.index, m.positions.length / 3), layers.lower, borders, plan.map((p) => p.piece)));
   return { plan, layers, seeds, fill: () => void fillRegions(s, plan.filter((p) => p.verdict === 'fill').map((p) => ({ seed: seeds.get(p.piece)!, type: p.type!, scarId: p.scarId }))) };
 }
 
@@ -126,7 +138,7 @@ export async function penOn(m: Mesh, mode: SnapMode = 'ridge'): Promise<Pen> {
     snap,
     meanEdge,
     draw(s, points, closed, along = true) {
-      const rails = along ? new CurveRails(s.state.curves, meanEdge, size) : null;
+      const rails = along ? railsFor(s.state.specimen.type, s.state.curves, meanEdge, size) : null;
       const at = points.map((p) => snap.nearestVertex(rails?.nearest(p) ?? p)).filter((v, i, all) => v !== all[i - 1]);
       const segments: Vec3[][] = [];
       for (let i = 0; i + 1 < at.length + (closed ? 1 : 0); i++) {

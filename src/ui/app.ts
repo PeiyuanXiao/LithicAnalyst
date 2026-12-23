@@ -8,13 +8,13 @@ import SymmetryWorker from '../io/symmetryWorker?worker&inline';
 import { completeLoopSteps, COMPLETE_ANCHOR_STEP_DEG, COMPLETE_STEP_DEG, type CompleteFailure } from '../compute/completeLoop';
 import type { ConfigBox } from '../compute/configuration';
 import { autoMeasurements, frameMeasures, surfaceMeasuresSteps, type SurfaceMeasures } from '../compute/measure';
-import { intersectPlaneSteps, type PrincipalAxes, type Polyline } from '../compute/meshGeometry';
+import { intersectPlaneSteps, type EdgeTable, type PrincipalAxes, type Polyline } from '../compute/meshGeometry';
 import { MEASURED_LINE_PARAMETERS, measuredLine, type MeasuredLine } from '../compute/measuredLine';
 import { bandPiecesSteps, mergePieces, retouchSideSteps, type RetouchSide } from '../compute/retouchBand';
-import { CurveRails } from '../compute/curveFollow';
+import { railsFor, type CurveRails } from '../compute/curveFollow';
 import { fillPlan, pieceBordersSteps, pieceSeedsSteps, piecesLeftOut, pieceView, surfaceOutlines, type FillPiece, type PieceBorders } from '../compute/fillRegions';
 import { computePlane, type PlaneChoice, type PlaneResult, type RegionFit } from '../compute/planes';
-import { runSliced, runSync, slicedRunning } from '../compute/steps';
+import { runSliced, runSync, slicedRunning, type Steps } from '../compute/steps';
 import { SNAP_MODES, type SnapMode } from '../compute/surfacePath';
 import { addSamplingValue, removeSamplingValue, setSamplingSweep, applyDefaultFrame, wantsDefaultFrame, importScars, addWorkingEdge, deleteWorkingEdge, generateWorkingEdges, otherWorkingEdgeStretch, updateWorkingEdge, addLandmark, completeCurveLoop, withPlatformEnds, withRetouchCurvesKept, deleteTechnologicalAxis, setGmConfig, setRegionRetouchLayer, setRetouchAxis, setRetouchFitPct, setRetouchFlip, placePlatformEnd, setSpecimenType, setTechnologicalAxis, setBsaEnds, setBsaLevel, TECHNOLOGICAL_FRAME, useBiconeCurve, deleteSymmetry, deleteLandmark, deleteSemilandmarkSet, addPlane, addRegion, addSequence, deleteCurve, deleteMeasurement, deletePlane, deleteRegion, deleteRelation, deleteScar, deleteSection, deleteSequence, fillRegions, relationBetween, setCurveAttribute, setRegionType, setRelation, setScarAttribute, setScarSequence, updateSpecimen } from '../core/actions';
 import type { AutoMeasurements, GmDerived, MeshResults } from '../core/derived';
@@ -100,7 +100,7 @@ import { AGREEMENT_CURVE_MATCH_SAMPLES, AGREEMENT_CURVE_SAMPLES, compareObserver
 import { uuid } from '../core/ids';
 import { agreementCsv, agreementSummaryCsv } from '../io/csv';
 import type { HitProvider } from '../tools/tool';
-import { facesOfPiecesSteps, overPiecesSteps, pieceSeedSteps, piecesBesideSteps, joinOpenEndsSteps, JOIN_REACH_EDGES, polylineEdgesSteps, regionsSteps, resolveRegions, scarCandidates, smallerPieceSteps, startPiece, type CurveEnd, type JoinedCurves, type Partition, type RegionResult, type RegionTotals } from '../compute/regions';
+import { facesOfPiecesSteps, overPiecesSteps, pieceSeedSteps, piecesBesideSteps, joinOpenEndsSteps, JOIN_REACH_EDGES, polylineEdgesSteps, regionsSteps, resolveRegions, scarCandidates, smallerPieceSteps, startPiece, type ArrowEnds, type CurveEnd, type JoinedCurves, type Partition, type RegionResult, type RegionTotals } from '../compute/regions';
 import { dimensionsHint, flakeAngleHint, flakeHint, MEASURE_HINT_PARAMETERS, stationsHint, surfaceAverageHint, symmetryHint, wholeModelHint, type MeasureHint } from '../compute/measureHint';
 import { HintLayer } from '../render/hintLayer';
 import { assembleCurve, curveSegments } from '../core/curveGeometry';
@@ -429,8 +429,8 @@ export class App implements AppApi {
   /** The upper layer: its partition, the upper piece of each lower piece, and the pieces beside each back ridge (by its curve's id). */
   private upper: { key: string; partition: Partition; over: Int32Array; ridges: Map<string, Set<number>>; boundary: ReadonlySet<number> } | null = null;
   private upperComponent: number[] = [];
-  /** The pieces of that layer the arrows start in, by where they run. */
-  private startPieces: { of: Partition; at: Map<string, number> } | null = null;
+  /** The piece of a layer each arrow starts in, by where the arrow runs, while the layer stays as it is. */
+  private readonly startPieces = new WeakMap<Partition, Map<string, number>>();
   /** The lower layer as the curves cut it, before each retouch band is made one piece. */
   private rawLower: { partition: Partition; over: Int32Array } | null = null;
   /** Where each retouch curve's band lies in it, by curve id. */
@@ -669,7 +669,7 @@ export class App implements AppApi {
   private pending = { at: 0, active: false };
   /** The scar region just made in a piece with several arrows, and its scar: once another is chosen, on to the next piece. */
   private pendingScar: { region: string; scar: string | null } | null = null;
-  /** The curves as lines being drawn go on them, until one changes. */
+  /** The curves as lines being drawn go on them, until one changes, or the specimen's type. */
   private rails: CurveRails | null = null;
   private axisStartTip = false;
   /** The retouch panels turned on by hand for this model (they open by themselves only when there are retouch regions). */
@@ -1906,6 +1906,7 @@ export class App implements AppApi {
     if (['flake', 'landmarks', 'regions', 'reset'].includes(c.kind) || specimenCounts) this.scheduleFlake();
     // a flake has a platform outline to follow, a core does not
     if (specimenCounts) {
+      this.rails = null;
       this.updatePartition();
       this.scheduleEdgeAngles();
     }
@@ -3289,19 +3290,23 @@ export class App implements AppApi {
     return this.regions;
   }
 
+  /** The piece of a layer an arrow starts in (`startPiece`; found once: all of the arrow may have to be looked at). `barrier`: the vertices of the curves that divide the layer. */
+  private startPieceIn(layer: Partition, barrier: ReadonlySet<number>, v: ArrowEnds): number {
+    const snap = this.surfaceSnap, base = this.measureBase;
+    if (!snap || !base) return -1;
+    let at = this.startPieces.get(layer);
+    if (!at) this.startPieces.set(layer, (at = new Map()));
+    const key = `${v.start},${v.end}`;
+    let piece = at.get(key);
+    // (at a point whose nearest vertex lies on a curve the nearest face may be either side's: in no piece)
+    if (piece === undefined) at.set(key, (piece = startPiece(v, { meanEdge: base.meanEdge, size: this.specimenSizeS() }, (p) => (barrier.has(snap.nearestVertex(p)) ? -1 : (layer.region[this.faceAt(p)] ?? -1)))));
+    return piece;
+  }
+
   /** The region of the upper layer each arrow starts in; null before the layers are known. */
   private startRegions(): StartRegion[] | null {
-    const up = this.upper, snap = this.surfaceSnap;
-    if (!up || !snap) return null;
-    if (this.startPieces?.of !== up.partition) this.startPieces = { of: up.partition, at: new Map() };
-    const { at } = this.startPieces;
-    const pieceAt = (p: Vec3): number => (up.boundary.has(snap.nearestVertex(p)) ? -1 : (up.partition.region[this.faceAt(p)] ?? -1));
-    return startRegionsOf(this.store.state, this.upperComponent, ({ start, end }) => {
-      const key = `${start},${end}`;
-      let piece = at.get(key);
-      if (piece === undefined) at.set(key, (piece = startPiece(start, end, this.measureBase?.meanEdge ?? 0, pieceAt)));
-      return piece;
-    });
+    const up = this.upper;
+    return up && this.surfaceSnap ? startRegionsOf(this.store.state, this.upperComponent, (v) => this.startPieceIn(up.partition, up.boundary, v)) : null;
   }
 
   /** The triangle closest to a point (original coordinates), or −1. */
@@ -3318,29 +3323,43 @@ export class App implements AppApi {
     return this.partition && f >= 0 ? this.partition.region[f] : -1;
   }
 
-  /** The piece of the lower layer at a point: none when the nearest vertex lies on a curve dividing the surface (the nearest face may be either side's). */
-  private readonly lowerPieceAt = (p: Vec3): number => (this.surfaceSnap && this.lowerBarrier?.has(this.surfaceSnap.nearestVertex(p)) ? -1 : this.componentAt(p));
+  /** The piece of the lower layer an arrow starts in, −1: none. */
+  private readonly lowerStartPiece = (v: ArrowEnds): number => (this.partition && this.lowerBarrier ? this.startPieceIn(this.partition, this.lowerBarrier, v) : -1);
 
-  /** The scars whose arrows start in this piece of surface (walked a little toward the end from a start on a boundary), and the one a new scar region there takes. */
+  /** The scars whose arrows start in this piece of surface, and the one a new scar region there takes. */
   private scarsStartingIn(component: number): { ids: string[]; sole: string | null } {
     const st = this.store.state;
-    return scarCandidates(st.scars, component, this.measureBase?.meanEdge ?? 0, this.lowerPieceAt, new Set(st.regions.map((r) => r.scarId)));
+    return scarCandidates(st.scars, component, this.lowerStartPiece, new Set(st.regions.map((r) => r.scarId)));
   }
 
   // ------------------------------------------------------------ filling the pieces without a region
 
-  /** What the pieces without a region would be filled with, once the regions are found; where the pieces meet is found once per partition, in slices. */
+  /** What the pieces without a region would be filled with, once the regions are found; what it is told by is found once per partition, in slices. */
   private updateFill(): void {
     const part = this.partition, base = this.measureBase, loaded = this.loaded;
     if (!part || !base || !loaded) return;
     if (this.fillBase?.partition === part) return this.planFill();
-    void runSliced(pieceBordersSteps(part, base.edges, loaded.geometry.getAttribute('position').array as Float32Array)).then((borders) => {
+    void runSliced(this.fillBaseSteps(part, base.edges, loaded.geometry.getAttribute('position').array as Float32Array)).then((borders) => {
       if (this.partition !== part || this.loaded !== loaded) return;
       this.fillBase = { partition: part, borders, seeds: null };
       this.planFill();
       this.sidebar.refresh('regions');
       this.updateStatus();
     });
+  }
+
+  /** Where the pieces meet; and the pieces the arrows start in, in both layers, one arrow after another: all of them at once could take longer than a click may. */
+  private *fillBaseSteps(part: Partition, edges: EdgeTable, positions: ArrayLike<number>): Steps<PieceBorders> {
+    const borders = yield* pieceBordersSteps(part, edges, positions);
+    const up = this.upper;
+    if (!this.isGeneric())
+      for (const { vector } of this.store.state.scars) {
+        if (!vector) continue;
+        this.lowerStartPiece(vector);
+        if (up) this.startPieceIn(up.partition, up.boundary, vector);
+        yield;
+      }
+    return borders;
   }
 
   private planFill(): void {
@@ -3350,7 +3369,7 @@ export class App implements AppApi {
     const specimen = st.specimen.type, partition = at.partition;
     const skip = up ? piecesLeftOut(st.regions, { lower: partition, upper: up.partition, over: up.over, lowerComponent: this.seedComponent, upperComponent: this.upperComponent }, specimen) : new Set(this.seedComponent);
     const looked = this.pendingPiece()?.piece;
-    this.fill = { of: partition, pieces: fillPlan({ specimen, partition, borders: at.borders, edges: base.edges, meanEdge: base.meanEdge, size: this.specimenSizeS(), skip, outlines: this.surfaceOutlines, scars: st.scars, linked: new Set(st.regions.map((r) => r.scarId)), pieceAt: this.lowerPieceAt }) };
+    this.fill = { of: partition, pieces: fillPlan({ specimen, partition, borders: at.borders, edges: base.edges, meanEdge: base.meanEdge, size: this.specimenSizeS(), skip, outlines: this.surfaceOutlines, scars: st.scars, linked: new Set(st.regions.map((r) => r.scarId)), pieceOf: this.lowerStartPiece }) };
     // the current piece stays so while it is left to the user; else the one that takes its place
     const left = this.pendingPieces(), still = left.findIndex((p) => p.piece === looked);
     this.pending = still >= 0 ? { at: still, active: this.pending.active } : { at: this.pending.at < left.length ? this.pending.at : 0, active: false };
@@ -5702,14 +5721,11 @@ export class App implements AppApi {
     return this.loaded === loaded ? part : null;
   }
 
-  /**
-   * The curves a line being drawn, or a stretch traced again, goes on where it runs along one, so that neighbouring outlines share
-   * their line; not on a flake, whose retouch curves run close beside the edge. Null: none are followed.
-   */
+  /** The curves a line being drawn, or a stretch traced again, goes on where it runs along one, so that neighbouring outlines share their line (`railsFor`). Null: none are followed. */
   private curveRails(): CurveRails | null {
-    const base = this.measureBase;
-    if (!base || !(base.meanEdge > 0) || this.isFlake()) return null;
-    return (this.rails ??= new CurveRails(this.store.state.curves.map((c) => ({ id: c.id, points: c.points, closed: c.closed })), base.meanEdge, this.specimenSizeS()));
+    const base = this.measureBase, st = this.store.state;
+    if (!base) return null;
+    return (this.rails ??= railsFor(st.specimen.type, st.curves.map((c) => ({ id: c.id, points: c.points, closed: c.closed })), base.meanEdge, this.specimenSizeS()));
   }
 
   /** The mesh edges along these curves (in slices), as vertex pairs; null when the mesh is not ready or changed meanwhile. */
@@ -8339,7 +8355,6 @@ export class App implements AppApi {
     this.regions = null;
     this.seedComponent = [];
     this.upper = null;
-    this.startPieces = null;
     this.upperComponent = [];
     this.outlineSeeds.clear();
     this.partitionToken++;
@@ -9403,6 +9418,8 @@ export class App implements AppApi {
       annotationStatus: () => annotationStatus(this.store.state, this.regions?.results ?? []),
       /** The pieces of surface without a region: as the card says, what each would be filled with, and which are painted now. */
       fill: () => ({ info: this.fillInfo(), pieces: this.fill?.pieces ?? [], painted: this.paintedFill }),
+      /** How near a line drawn now has to be to a curve to go on it (null: it follows none). */
+      followReach: () => this.curveRails()?.reach ?? null,
       /** A platform end placed by hand at a point, on the outline, as in a file from before they followed the curves. */
       placePlatformEnd: (p: Vec3) => {
         const on = this.onPlatformOutline(p);

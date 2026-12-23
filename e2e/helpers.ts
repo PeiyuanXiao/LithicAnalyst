@@ -115,6 +115,8 @@ export interface LithicApi {
   annotationStatus(): import('../src/core/annotationStatus').AnnotationStatus;
   /** The pieces of surface without a region: as the card says, what each would be filled with, and which are painted now. */
   fill(): { info: ReturnType<import('../src/ui/appApi').AppApi['fillInfo']>; pieces: import('../src/compute/fillRegions').FillPiece[]; painted: import('../src/render/regionLayer').RegionPaint[] };
+  /** How near a line drawn now has to be to a curve to go on it (null: it follows none). */
+  followReach(): number | null;
   nextCurveType(): string | null;
   placePlatformEnd(point: Vec3): void;
   landmarkDiameter(id: string): number | null;

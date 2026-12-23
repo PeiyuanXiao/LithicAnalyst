@@ -2,7 +2,7 @@ import type { SpecimenType } from '../core/fields';
 import type { Vec3 } from '../core/types';
 import type { Adjacency } from './curvature';
 import { edgeId, type EdgeTable } from './meshGeometry';
-import { startPiece, type Partition } from './regions';
+import type { ArrowEnds, Partition } from './regions';
 import { distanceAt } from './sampling';
 import { YIELD_EVERY, type Steps } from './steps';
 import { PathSearch } from './surfacePath';
@@ -15,7 +15,7 @@ import { PathSearch } from './surfacePath';
 /** A piece no wider than this (twice its area over the length of its border, in mean edge lengths) is a strip between two lines: it is left alone… */
 export const FILL_STRIP_EDGES = 2;
 /** …or no wider than this share of the specimen's size S (%), when that is more: two lines drawn by hand lie as far apart on a fine mesh as on a coarse one. */
-export const FILL_STRIP_SIZE_PCT = 3;
+export const FILL_STRIP_SIZE_PCT = 4;
 /** A piece larger than this many times the square of its arrow's length is more than that arrow's scar. */
 export const FILL_MAX_AREA_RATIO = 4;
 
@@ -145,21 +145,26 @@ export interface FillInput {
   skip: ReadonlySet<number>;
   /** The closed curves that outline a surface of a type: their mesh edges, as vertex pairs. */
   outlines: ReadonlyArray<{ type: 'cortex' | 'joint'; chain: readonly number[] }>;
-  scars: ReadonlyArray<{ id: string; vector?: { start: Vec3; end: Vec3 } | null }>;
+  scars: ReadonlyArray<{ id: string; vector?: ArrowEnds | null }>;
   /** The scars that have a region. */
   linked: ReadonlySet<string | null>;
-  /** The piece nearest a point, −1 on a curve (as `startPiece` takes it). */
-  pieceAt: (p: Vec3) => number;
+  /** The piece an arrow starts in, −1: none (`startPiece`). */
+  pieceOf: (v: ArrowEnds) => number;
 }
 
+const squaredLength = ({ start, end }: ArrowEnds): number => (end[0] - start[0]) ** 2 + (end[1] - start[1]) ** 2 + (end[2] - start[2]) ** 2;
+
 /**
- * What each piece without a region is to be filled with, by the first of these that holds: a strip in which no arrow starts, left alone
- * (one in which one does is a narrow scar); within a closed cortex or joint curve (the innermost of them), that type; one arrow starts in
- * it, of a scar with no region, and it is no larger than `FILL_MAX_AREA_RATIO` times the square of the arrow: that scar; else the user
- * says. No piece at all while no curve parts the surface. The scars come in their own order, then the other pieces, the largest first.
+ * What each piece without a region is to be filled with. A strip in which no arrow starts is left alone (one in which one does is a narrow
+ * scar). The arrows come first: one that starts in the piece, of a scar with no region, the piece no larger than `FILL_MAX_AREA_RATIO` times
+ * the square of the arrow, makes it that scar. Within a closed cortex or joint curve (the innermost of them) a piece with no arrow, or with
+ * one it is much too large for, is of that type. The rest the user says, with the reason. No piece at all while no curve parts the surface,
+ * nor on a flake with neither an arrow nor such a curve: nothing there tells what the pieces are. The scars come in their own order, then
+ * the other pieces, the largest first.
  */
 export function fillPlan(q: FillInput): FillPiece[] {
   const { partition, borders } = q;
+  if (q.specimen === 'flake' && !q.outlines.length && !q.scars.some((s) => s.vector)) return [];
   const strip = Math.max(FILL_STRIP_EDGES * q.meanEdge, distanceAt(q.size, FILL_STRIP_SIZE_PCT) ?? 0);
   const cut = new Set<number>([...borders.a, ...borders.b]);
   const within = q.outlines
@@ -167,37 +172,26 @@ export function fillPlan(q: FillInput): FillPiece[] {
     .filter((o) => o.in)
     .sort((a, b) => a.in!.area - b.in!.area);
   /** The scars whose arrows start in each piece. */
-  const starting = new Map<number, string[]>();
+  const starting = new Map<number, Array<{ id: string; vector: ArrowEnds }>>();
   if (q.specimen !== 'generic')
-    for (const s of q.scars) {
-      const c = s.vector ? startPiece(s.vector.start, s.vector.end, q.meanEdge, q.pieceAt) : -1;
-      if (c >= 0) starting.set(c, [...(starting.get(c) ?? []), s.id]);
+    for (const { id, vector } of q.scars) {
+      const c = vector ? q.pieceOf(vector) : -1;
+      if (vector && c >= 0) starting.set(c, [...(starting.get(c) ?? []), { id, vector }]);
     }
   const out: FillPiece[] = [];
   for (let piece = 0; piece < partition.count; piece++) {
     if (!cut.has(piece) || q.skip.has(piece)) continue;
     const area = partition.areas[piece];
-    const arrows = starting.get(piece) ?? [];
+    const from = starting.get(piece) ?? [], arrows = from.map((s) => s.id);
     const as = (verdict: FillPiece['verdict'], type: FillPiece['type'] = null, reason: FillReason | null = null) => out.push({ piece, area, verdict, type, scarId: type === 'scar' ? arrows[0] : null, reason, arrows });
-    if (!arrows.length && 2 * area <= strip * borders.length[piece]) {
-      as('strip');
-      continue;
-    }
     const inside = within.find((o) => o.in!.pieces.has(piece));
-    if (inside) {
-      as('fill', inside.type);
-      continue;
-    }
-    if (arrows.length > 1) {
-      as('pending', null, 'many_arrows');
-      continue;
-    }
-    if (!arrows.length || q.linked.has(arrows[0])) {
-      as('pending', null, arrows.length ? 'arrow_linked' : 'no_arrow');
-      continue;
-    }
-    const v = q.scars.find((s) => s.id === arrows[0])!.vector!;
-    if (area > FILL_MAX_AREA_RATIO * ((v.end[0] - v.start[0]) ** 2 + (v.end[1] - v.start[1]) ** 2 + (v.end[2] - v.start[2]) ** 2)) as('pending', null, 'too_large');
+    const tooLarge = from.length === 1 && area > FILL_MAX_AREA_RATIO * squaredLength(from[0].vector);
+    if (!arrows.length && 2 * area <= strip * borders.length[piece]) as('strip');
+    else if (arrows.length > 1) as('pending', null, 'many_arrows');
+    else if (inside && (!arrows.length || tooLarge)) as('fill', inside.type);
+    else if (!arrows.length) as('pending', null, 'no_arrow');
+    else if (q.linked.has(arrows[0])) as('pending', null, 'arrow_linked');
+    else if (tooLarge) as('pending', null, 'too_large');
     else as('fill', 'scar');
   }
   const order = new Map(q.scars.map((s, i) => [s.id, i]));

@@ -1,5 +1,5 @@
 import { backRidges, isBoundaryCurve, isUpperRegion, layerCurves, PLATFORM_OUTLINE, regionsInUse } from '../core/fields';
-import type { Curve, ProjectState, ScarVector, Vec3 } from '../core/types';
+import type { Curve, ProjectState, Vec3 } from '../core/types';
 import { buildAdjacency } from './curvature';
 import { gmSteps, type GmRegionSource, type GmResult } from './gm';
 import { buildEdgesSteps, type EdgeTable } from './meshGeometry';
@@ -7,7 +7,7 @@ import { regionPlaneSteps, type RegionFit } from './planes';
 import { assignBands, bandPiecesSteps, mergePieces, retouchSideSteps } from './retouchBand';
 import type { RetouchPiece } from './retouchAngle';
 import { faceCodeOf } from './retouchIndex';
-import { backPiece, facesByPieceSteps, facesOfPiecesSteps, flakeFacePieces, joinOpenEndsSteps, JOIN_REACH_EDGES, overPiecesSteps, piecesBesideSteps, polylineEdgesSteps, regionsSteps, smallerPieceSteps, type Partition } from './regions';
+import { backPiece, facesByPieceSteps, facesOfPiecesSteps, flakeFacePieces, joinOpenEndsSteps, JOIN_REACH_EDGES, overPiecesSteps, piecesBesideSteps, polylineEdgesSteps, regionsSteps, smallerPieceSteps, type ArrowEnds, type Partition } from './regions';
 import { runSync, type Steps } from './steps';
 import { PathSearch } from './surfacePath';
 import { triangleBvhSteps, type TriangleBvh } from './triangleBvh';
@@ -245,7 +245,7 @@ export interface StartRegion {
 }
 
 /** That of each arrow that starts in one, in the order of the scars; none of a generic specimen, whose regions make one layer. `pieceOf`: the upper piece an arrow starts in (`startPiece`). */
-export function startRegionsOf(st: Pick<ProjectState, 'scars' | 'regions' | 'specimen'>, upperComponent: readonly number[], pieceOf: (v: ScarVector) => number): StartRegion[] {
+export function startRegionsOf(st: Pick<ProjectState, 'scars' | 'regions' | 'specimen'>, upperComponent: readonly number[], pieceOf: (v: ArrowEnds) => number): StartRegion[] {
   const { type } = st.specimen;
   if (type === 'generic') return [];
   const used = new Set(regionsInUse(st));

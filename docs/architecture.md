@@ -83,9 +83,10 @@ off the interaction path (after loading, in idle time or a worker), never per po
   the curve: a line that only crosses keeps its way. One that goes from a point of the curve to another and never leaves its side goes on it however short. It comes
   to the curve and leaves it over half as much again as the distance (`EASE_EDGES`, 3), sooner where they meet, and the nearest place on the curve may not jump by
   more than three times it (`JUMP_EDGES`, 6) from one point to the next (the curve's other side is another run). A mesh that is not closed has no S: two edges alone
-  hold. `SurfaceSnap.line` does this for the segments clicked, the one that follows the cursor (so the preview shows it) and the two traced again while a point is
-  dragged, which do not follow their own curve. `App.curveRails` makes the rails once until a curve changes, and none on a flake, whose retouch curves run close
-  beside its edge; with snapping off nothing is followed. On 460,000 triangles that adds a millisecond or two to a segment, 5 at most.
+  hold. So they do on a generic specimen (`railsFor`): engraved lines side by side may lie closer than 3 % of S, and would be drawn into one. `SurfaceSnap.line`
+  does this for the segments clicked, the one that follows the cursor (so the preview shows it) and the two traced again while a point is dragged, which do not
+  follow their own curve. `App.curveRails` keeps the rails until a curve or the specimen's type changes; there are none on a flake, whose retouch curves run close
+  beside its edge, and with snapping off nothing is followed. On 460,000 triangles that adds a millisecond or two to a segment, 5 at most.
 * `tools/drawCurveTool.ts` places points and shows the live stretch. A click is never dropped unsaid:
   one made while another is placed (the snap getting ready) is queued and placed after it; one that misses
   the model but lies by a curve (along the outline, say) takes that curve's point; one that misses both
@@ -543,9 +544,7 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
 * `addRegion` / `setRegionType` create a scar without a direction in the same undo step when a
   scar region has no arrow, and remove it again when it is no longer used (`CompoundCommand`).
   Which arrow a new scar region takes (`App.scarsStartingIn`, `scarCandidates` in `compute/regions.ts`): those
-  whose arrow starts in its piece (`startPiece`); a start whose nearest vertex lies on a curve that divides the
-  lower layer (`App.lowerBarrier`) is in no piece, as on a core's edge, and is walked toward the arrow's end, at
-  most `START_WALK_SHARE` of the arrow and `START_WALK_EDGES` mean edges, to the first piece. One candidate not
+  whose arrow starts in its piece (`startPiece`, see "Where an arrow starts"). One candidate not
   yet linked: that one; none or more: a scar without a direction (the user says which). The region's scar list
   has its piece's candidates first, a line, then the rest (`App.regionScarCandidates`); the arrow list tags a
   scar without a direction. `setRegionScar` drops the scar the region made only when no other region, relation
@@ -554,19 +553,29 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
   apart with a thin line before and after (`.opt-sep`).
 * **Filling** (`compute/fillRegions.ts`, pure): every piece of the lower layer without a region gets a verdict at once, and the regions card shows how many of each
   there are. `fillPlan` goes by the first rule that holds. A strip, twice its area over its border's length no more than `FILL_STRIP_EDGES` (2) mean edge lengths or
-  `FILL_STRIP_SIZE_PCT` (3) % of S, whichever is more, and no arrow starting in it (one in which one does is a narrow scar): left alone, only counted. Within a
-  closed curve of the type cortex or joint, the innermost of them (`surfaceOutlines`, `piecesWithin`: what the curve parts off, less the largest part): that type.
-  One arrow starts in it (`startPiece`), of a scar with no region yet, and it is no larger than `FILL_MAX_AREA_RATIO` (4) times the square of the arrow's length:
-  that scar. Else the user says, with the reason (`many_arrows`, `too_large`, `arrow_linked`: its scar has a region elsewhere, `no_arrow`). `piecesLeftOut` are not
-  asked about: those with a region, a part of the specimen not divided further that has one, a flake's ventral face and platform. Where the pieces meet
+  `FILL_STRIP_SIZE_PCT` (4) % of S, whichever is more, and no arrow starting in it (one in which one does is a narrow scar): left alone, only counted. More than one
+  arrow starts in it (`startPiece`, see "Where an arrow starts"): the user says (`many_arrows`). Within a closed curve of the type cortex or joint, the innermost of
+  them (`surfaceOutlines`, `piecesWithin`: what the curve parts off, less the largest part), and no arrow starts in it, or one it is much too large for, more than
+  `FILL_MAX_AREA_RATIO` (4) times the square of the arrow's length: that type. One arrow starts in it, of a scar with no region yet, and it is not too large for it:
+  that scar. Else the user says, with the reason (`no_arrow`, `arrow_linked`: its scar has a region elsewhere, `too_large`). `piecesLeftOut` are not
+  asked about: those with a region, a part of the specimen not divided further that has one, a flake's ventral face and platform. On a flake with neither a scar's
+  arrow nor such a closed curve nothing is, and the card has no row: no annotation there tells the pieces apart. Where the pieces meet
   (`pieceBordersSteps`) is found once per partition, in slices; the verdicts are cheap and follow every change (`App.updateFill`, `planFill`). "Fill" makes all the
   regions in one undo step (`fillRegions` → `AddRegionsCommand`), each with its seed in the middle of the piece's triangle furthest from its border over the surface,
   so that it stays there when a curve is moved a little (`pieceSeedsSteps`, for all pieces at once, in slices, started as the button is hovered). While the button is
   hovered or focused the pieces are painted, those that would be filled fainter than regions, those left to the user grey. "Undecided" and the buttons beside it go
   through the latter (`App.showPending`: the view turns to it, `pieceView`), and the type chosen there makes that region and goes on to the next (`setPendingType`;
   of several arrows, once the scar is chosen).
-* **Where an arrow starts**: `startRegionsOf` (`compute/projectRegions.ts`) gives the region of the upper layer each arrow starts in, by `startPiece` on that layer, for
-  `derived.startRegions` and `scar_vectors.csv`.
+* **Where an arrow starts**: `startPiece` (`compute/regions.ts`) says which piece of a layer an arrow counts to, for all that ask: the arrow a scar region takes and
+  filling in the lower layer, and in the upper one `startRegionsOf` (`compute/projectRegions.ts`), the region each arrow starts in, for `derived.startRegions` and
+  `scar_vectors.csv`. A point is in the piece of the triangle nearest it, in none when its nearest vertex lies on a curve that divides the layer (`App.lowerBarrier`,
+  `App.upper.boundary`). The piece of the arrow's start comes first; from a start in none, as on a core's edge, the arrow is followed toward its end, at most
+  `START_WALK_SHARE` of it and `START_WALK_EDGES` mean edges, to the first piece. The arrow is that piece's when it runs there for at least `ARROW_START_SHARE` (0.1)
+  of its length and `ARROW_START_SIZE_PCT` (3) % of S, without S `ARROW_START_EDGES` (2) mean edges. If not, or where there is no such piece, it is of the piece it
+  runs in the longest: a curve drawn by hand misses the core's edge by a little, and an arrow drawn from the edge starts in the gap between two outlines or on the
+  other face. The longest alone would not do: a later scar across the middle of an older one may have more of the older one's arrow than what is left of it at the
+  start. How long it runs in a piece goes by `ARROW_SAMPLES` (80) places along it, no more of which are looked up than settle it. `App.startPieceIn` keeps what it
+  found while the layer stays as it is; when the layers are cut anew every arrow is looked up in both, one a slice, before the pieces are judged (`fillBaseSteps`).
 * **Notes**: regions, fixed landmarks and working edges have a `note` (`setRegionNote`, `setLandmarkNote`, `setWorkingEdgeNote`;
   typing merges into one step by a merge key, as scars' and curves' notes do: `UpdateRegionCommand`, `SetLandmarksCommand`,
   `SetWorkingEdgesCommand`). A generic specimen's arrows show the note field alone. `landmarks.csv` takes the fixed landmarks' notes by
