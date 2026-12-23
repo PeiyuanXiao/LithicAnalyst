@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { addDistances, addPlane, displayPanel, expect, openSection, state, test } from './helpers';
+import { addDistances, addPlane, displayPanel, expect, openSection, settled, state, test } from './helpers';
 import { t8Bulb } from './fixtures/meshes';
 import { openT8, T8_ENDS } from './t8Setup';
 
@@ -209,6 +209,7 @@ test('the bulb page: the level, a setting the folder shares, moves the BSA; an e
 
 test('without a stated unit (34d): no IPA, and why; nor the BSA and VI, and no ventral reference to shade by', async ({ page, pageErrors }) => {
   await openT8(page, { unit: '' });
+  await settled(page);
   const f = await page.evaluate(() => window.lithicanalyst.flake());
   expect(f!.measures!.ipa).toBeNull();
   expect(f!.reasons!.ipa).toBe('no_unit');
