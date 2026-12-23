@@ -15,6 +15,7 @@ export const DIGITS = {
   volume: 2,
   angle: 1,
   ratio: 3,
+  percent: 2,
 } as const;
 
 export type Quantity = keyof typeof DIGITS;
@@ -30,6 +31,9 @@ export function fmtNum(v: number | null | undefined, digits = 3): string {
 
 /** A percentage of the specimen's size, as the user gave it (at most two decimals): "2.5 %". */
 export const fmtPct = (v: number): string => `${Math.round(v * 100) / 100} %`;
+
+/** A share of a whole, in whole percent: "87%". */
+export const fmtShare = (v: number | null | undefined): string => (missing(v) ? MISSING : `${fmtNum(v, 0)}%`);
 
 /** A length as a share of the specimen's size comes to, or that size itself: two decimals (or `digits`) in millimetres, as many more as the unit is larger. */
 export function fmtSampling(v: number | null | undefined, unit: string, digits = 2): string {
@@ -47,9 +51,10 @@ export function fmtCount(v: number | null | undefined): string {
   return n < 0 ? `-${s}` : s;
 }
 
-/** The unit a quantity is shown with: the stated length unit (squared, cubed), ° for angles, none for ratios or without a stated unit. */
+/** The unit a quantity is shown with: the stated length unit (squared, cubed), ° for angles, %, none for ratios or without a stated unit. */
 export function quantityUnit(kind: Quantity, unit: string): string {
   if (kind === 'angle') return '°';
+  if (kind === 'percent') return '%';
   if (kind === 'ratio' || !unit) return '';
   if (kind === 'area') return `${unit}²`;
   if (kind === 'volume') return `${unit}³`;

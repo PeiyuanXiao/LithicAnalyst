@@ -1,5 +1,5 @@
 import type { Vec3 } from '../core/types';
-import { partitionFacesSteps, type EdgeTable } from './meshGeometry';
+import { edgeId, partitionFacesSteps, type EdgeTable } from './meshGeometry';
 import { YIELD_EVERY, type Steps } from './steps';
 
 export interface VolumeSplit {
@@ -94,36 +94,106 @@ export function* splitByPlaneSteps(positions: ArrayLike<number>, index: ArrayLik
 }
 
 /**
- * Split a closed mesh along a closed chain of mesh edges (a closed curve): the
- * two sides are the two pieces of surface it separates, each closed by a fan
- * from the centre of the chain (which adds no volume with the centre as the
- * reference point). `normal` picks the upper side; null when the chain does
- * not separate the surface into exactly two pieces.
+ * A curve runs along the mesh's edges, and now and then round a few triangles, which are then a piece of their own beside its two
+ * sides. Such a piece of at most this share of the whole surface belongs to the side it lies on; a larger one is no slip of the curve: it crosses itself.
  */
-export function* splitByLoopSteps(positions: ArrayLike<number>, index: ArrayLike<number>, edges: EdgeTable, chain: number[], normal: Vec3): Steps<SplitResult | null> {
+export const LOOP_FRAGMENT_SHARE = 0.001;
+
+/** What a closed curve makes of a surface: two sides; `curve_crosses`: it crosses itself, so there are more than two; null: it does not part the surface. */
+export type LoopSplit = SplitResult | 'curve_crosses' | null;
+
+/**
+ * Which side (0, the larger, or 1) each piece belongs to where a closed curve leaves more than two: the sides are the two largest along
+ * the curve; any other, of at most LOOP_FRAGMENT_SHARE of the surface, joins the side it shares more of the curve's edges with (as many
+ * with both, or none at all: the larger side), and one lying among such pieces joins once they have.
+ */
+function* sidesOfPiecesSteps(edges: EdgeTable, chain: readonly number[], region: Uint32Array, area: Float64Array): Steps<number[] | 'curve_crosses' | null> {
+  const along = new Map<number, Set<number>>();
+  const marked = new Uint8Array(edges.v0.length);
+  for (let i = 0; i + 1 < chain.length; i += 2) {
+    const e = edgeId(edges, chain[i], chain[i + 1]);
+    if (e < 0) continue;
+    along.set(e, new Set());
+    marked[e] = 1;
+  }
+  for (let s = 0; s < 3 * region.length; s++) {
+    if (s % YIELD_EVERY === 0) yield;
+    const e = edges.ofSide[s];
+    if (marked[e]) along.get(e)!.add(region[Math.floor(s / 3)]);
+  }
+  // how many of the curve's edges each piece shares with each other one
+  const shared = new Map<number, Map<number, number>>();
+  for (const pieces of along.values())
+    for (const p of pieces)
+      for (const q of pieces) {
+        if (p === q) continue;
+        const of = shared.get(p) ?? new Map<number, number>();
+        of.set(q, (of.get(q) ?? 0) + 1);
+        shared.set(p, of);
+      }
+  const beside = [...shared.keys()].sort((p, q) => area[q] - area[p] || p - q);
+  if (beside.length < 2) return null;
+  const most = LOOP_FRAGMENT_SHARE * area.reduce((s, x) => s + x, 0);
+  const [large, small] = beside;
+  if (beside.slice(2).some((p) => area[p] > most)) return 'curve_crosses';
+  // (a large piece the curve does not touch: another body in the file, on neither side)
+  if (area.some((x, p) => x > most && !shared.has(p))) return null;
+  const side: number[] = new Array(area.length).fill(-1);
+  side[large] = 0;
+  side[small] = 1;
+  let left = beside.slice(2);
+  while (left.length) {
+    // all of a round at once: the order of the pieces does not matter
+    const joins = left.flatMap((p) => {
+      const n = [0, 0];
+      for (const [q, k] of shared.get(p)!) if (side[q] >= 0) n[side[q]] += k;
+      return n[0] + n[1] > 0 ? [{ p, to: n[1] > n[0] ? 1 : 0 }] : [];
+    });
+    if (!joins.length) break;
+    for (const j of joins) side[j.p] = j.to;
+    left = left.filter((p) => side[p] < 0);
+  }
+  return side.map((s) => Math.max(0, s));
+}
+
+/**
+ * Split a closed mesh along a closed chain of mesh edges (a closed curve): the
+ * two sides are the pieces of surface it separates (small ones it goes round
+ * besides: see LOOP_FRAGMENT_SHARE), each closed by a fan from the centre of
+ * the chain (which adds no volume with the centre as the reference point).
+ * `normal` picks the upper side.
+ */
+export function* splitByLoopSteps(positions: ArrayLike<number>, index: ArrayLike<number>, edges: EdgeTable, chain: number[], normal: Vec3): Steps<LoopSplit> {
   const { region, count } = yield* partitionFacesSteps(index, chain, edges);
-  if (count !== 2) return null;
+  if (count < 2) return null;
   const verts = new Set(chain);
   const o: Vec3 = [0, 0, 0];
   for (const v of verts) for (let k = 0; k < 3; k++) o[k] += positions[3 * v + k] / verts.size;
-  const vol = [0, 0];
-  const lean = [0, 0];
-  const area = [0, 0];
+  // of each piece
+  const vols = new Float64Array(count), leans = new Float64Array(count), areas = new Float64Array(count);
   const P = (v: number): Vec3 => [positions[3 * v], positions[3 * v + 1], positions[3 * v + 2]];
   for (let t = 0; 3 * t + 2 < index.length; t++) {
     if (t % YIELD_EVERY === 0) yield;
     const a = index[3 * t], b = index[3 * t + 1], c = index[3 * t + 2];
     const r = region[t];
-    vol[r] += tet(o, positions, a, b, c);
-    area[r] += triArea(P(a), P(b), P(c));
+    vols[r] += tet(o, positions, a, b, c);
+    areas[r] += triArea(P(a), P(b), P(c));
     // which way the piece lies from the chain's centre, along the normal
-    for (const v of [a, b, c]) lean[r] += (positions[3 * v] - o[0]) * normal[0] + (positions[3 * v + 1] - o[1]) * normal[1] + (positions[3 * v + 2] - o[2]) * normal[2];
+    for (const v of [a, b, c]) leans[r] += (positions[3 * v] - o[0]) * normal[0] + (positions[3 * v + 1] - o[1]) * normal[1] + (positions[3 * v + 2] - o[2]) * normal[2];
   }
+  const sides = count === 2 ? [0, 1] : yield* sidesOfPiecesSteps(edges, chain, region, areas);
+  if (!Array.isArray(sides)) return sides;
+  const bySide = (x: Float64Array): [number, number] => {
+    const s: [number, number] = [0, 0];
+    x.forEach((v, r) => (s[sides[r]] += v));
+    return s;
+  };
+  const vol = bySide(vols), lean = bySide(leans), area = bySide(areas);
   const sign = vol[0] + vol[1] < 0 ? -1 : 1;
   const up = lean[0] >= lean[1] ? 0 : 1;
   const upper = vol[up] * sign, lower = vol[1 - up] * sign;
   const side = new Uint8Array(region.length);
-  for (let t = 0; t < region.length; t++) if (region[t] === up) side[t] = 1;
+  for (let t = 0; t < region.length; t++) if (sides[region[t]] === up) side[t] = 1;
   const segments = chain.map((v): Vec3 => [positions[3 * v], positions[3 * v + 1], positions[3 * v + 2]]);
   return { upper, lower, ratio: lower > 0 ? upper / lower : null, areas: { upper: area[up], lower: area[1 - up] }, parts: { kind: 'loop', segments, reference: o, upper: side } };
 }

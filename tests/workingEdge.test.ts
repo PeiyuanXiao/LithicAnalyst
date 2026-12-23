@@ -519,7 +519,7 @@ describe('the working edges as data', () => {
     const later = { position: 30, point: [30, 0, 0] as Vec3, three_points: [20, 20, 20], two_lines: [20, 20, 20], surface_average: [20, 20, 20] };
     const angles = [{ curveId: c.id, size: 20, empty: null, pcts: [10, 25, 50], distances: [2, 5, 10], slab_mm: 1, length: 40, stations: [station, later] }];
     const lines = edgeAnglesCsv(st, angles, plain).trim().split('\n');
-    expect(lines[0]).toBe('specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg,working_edge');
+    expect(lines[0]).toBe('specimen_id,curve_id,curve_type,station,position,x,y,z,region_left,region_right,distance_pct,distance,method,angle_deg,working_edge');
     expect(lines[1].endsWith(',E1')).toBe(true);
     expect(lines[lines.length - 1].endsWith(',')).toBe(true);
     const stretch = { region: 'none', layer: 1, distance: 4, three_points: 30, two_lines: 30, layer_face: 30 };

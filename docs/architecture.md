@@ -311,7 +311,11 @@ the workspace but loading, and the 3D view asks for frames only while a tween ru
   (`App.paintHintRows`, `.is-lit`). A value changed by the user flashes in the same shape (`value-flash`, 280 ms).
 * **How a measure was taken, on the view** (`render/hintLayer.ts`, `compute/measureHint.ts` `hintLook`): only the current
   part is the accent and carries its value; the others (`other` lines, the box's edges, their dots) at
-  `HINT_LOOK.OTHER_OPACITY` (35%) of it and without values. It fades in and out in 150 ms with the one easing.
+  `HINT_LOOK.OTHER_OPACITY` (35%) of it and without values. It fades in and out in 150 ms with the one easing. A value that is
+  how far two lines lie apart (waviness, roughness) has both: the finer one in the accent, 2.5 px, with the value; the one it is
+  measured from (`second`) in blue (`--hint-second`, #1f5fbf in both themes, since the model it lies on is the same in both),
+  5 px and under it, so that it shows on either side where the two run together. What of an edge counts for nothing (its
+  blunt stretches) is `faint`, at the same 35%, its ends cut square so that no two of them add up.
 * **Unsaved changes** (`core/commands.ts`): each state the history can return to has a number
   (`stateId`; a merge makes a new one), `markSaved(id)` records the one saved and `dirty` compares; so
   undoing back to what was saved is clean again. `clear` (a model or project opened) is clean. The app
@@ -372,7 +376,7 @@ camera moves: no coordinates change.
 
 A row of a measure in the measure mode shows on the model how it was taken. What is drawn is only what the measuring functions returned, so what is drawn is what was computed: they return the numbers and their construction together (`MorphDimensions.construction`, `TechDimensions.construction`, `FlakeResult.construction` in original coordinates, `FrameMeasures.box`, `SymmetryComputed.parts` and `.plane`, the stations of `EdgeAngleResult`). None of this is stored: `symmetryValues` hands on the values alone, and `computeDerived` picks what it stores from a `FlakeResult`.
 
-* `compute/measureHint.ts` (pure) turns those into a `MeasureHint`: lines, dots, arcs and pieces of surface, each `current` (the measure of the row) or `other` (the rest of the drawing). An arc carries its vertex and its two directions, so the tests can read the angle back. An empty value gives null. `MEASURE_HINT_PARAMETERS` holds the delay and the shares that size arcs and such.
+* `compute/measureHint.ts` (pure) turns those into a `MeasureHint`: lines, dots, arcs and pieces of surface, each `current` (the measure of the row), `second` (the line it is measured from) or `other` (the rest of the drawing). An arc carries its vertex and its two directions, so the tests can read the angle back. An empty value gives null. `MEASURE_HINT_PARAMETERS` holds the delay and the shares that size arcs and such.
 * `render/hintLayer.ts` draws one in the overlay (so figures leave it out): `Line2` lines of a constant width on the screen, point sprites, CSS labels that let the pointer through, all without a depth test and over everything else. Pieces of surface share the mesh's vertex buffer; the platform shows through the model, a whole model or a symmetry reference's side A is tinted where it is seen (seen through, it would only add up to a blur). A symmetry reference's plane is drawn by the fitted planes' own `PlaneVisual` (`render/planeLayer.ts`: disc, normal toward side A, and where it cuts the model), so the two look alike whatever the planes' look becomes; over the deviation the mesh shows its colours for a while (`MeshView.setOverrideColors`).
 * `App`: `hoverHint` (after `HOVER_MS`), `focusHint` (the keyboard's, `:focus-visible`), `pinHint`; the first of hover, focus and pinned is drawn (`syncHint`, from `hintOf`, which goes by the key `group:item` the row has in `data-hint`). `refreshHint` runs when what it draws from changes; `clearHints` on another mode, specimen or type. `hintMuted` keeps a row just let go from coming straight back under the pointer. A curve's row of edge angles has no pin: a click selects the curve, as ever.
 * `ui/sidebar.ts`: `hintRow` marks the cells of a row, `watchHints` listens on the list (rows are made anew on every refresh, so `rebuildHints` keeps the focus and `App.paintHintRows` the marks). The automatic measures are in groups (`measureGroup`; a flake's: technological axis, morphology, whole, proximal end; a core's and a generic specimen's: dimensions, whole); platform width and depth, the EPA, the bulb angle and VI are small tables (`measureTable`), each cell a measure of its own with its key and its focus. The export order is the order on screen.
@@ -510,8 +514,8 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
 ## Surface regions
 
 * `compute/regions.ts`: `polylineEdges` turns a curve into mesh edges; `regionsSteps`
-  partitions the triangles across them (in slices) and sums the areas; `resolveRegions` finds
-  each seed's piece, flags two seeds in one piece and totals the areas by type.
+  partitions the triangles across them (in slices) and sums the areas and their first moments; `resolveRegions` finds
+  each seed's piece, flags two seeds in one piece, totals the areas by type and gives each region its centroid.
 * The app repartitions when curves change and re-resolves when regions or scars change. Seeds
   are located with the BVH (closest triangle). `render/regionLayer.ts` paints the pieces with
   one mesh each, sharing the scan's vertex buffer and its bounding sphere (three.js would work out
@@ -923,6 +927,14 @@ on one side, or a mesh too coarse for the surface average (with the mean edge le
 
 **The line measured** (`compute/measuredLine.ts`, pure): `measuredLine(curve, state)` is what a curve is measured along: a flake's edge without what runs along the closed platform outline, any other curve as it is. It needs the state alone, no mesh, so the app, the tables and the summary export all get the same line, and it is kept per `points` array (curves change by being replaced). Everything that measures goes through it: the stations (`updateEdgeAngles`, `updateRetouchAngles`, `sectionAtStation`), the working edges (`edgeAxis`, `edgeLabels`, the actions and the layer), the colours along the curve. What cuts the regions or draws the curve itself reads the curve. `App.lineOf` is the shorthand. GM goes on cutting the edge at the platform ends itself (`edgeLine`).
 
+**The regions beside the stations** (`region_left`, `region_right` of `edge_angles.csv`) are for the exports alone, and stored as `derived.stationRegions` as the arrows' `startRegions` are. A station's section keeps the triangle each of its stretches lies in (`SectionWay.faces`), so `facesBeside` reads the triangle at a distance along either way and which way is on the left; `stationRegionsOf` (`compute/projectRegions.ts`) says whose region each lies in, the lower layer's first. The distance is `stationSideDistance`, not zero: a border follows the mesh's edges and may run on the other side of the edge drawn. With a stated unit the sections are there as soon as a curve is ticked, also before a distance is given, and always go at least that far.
+
+## Edge sinuosity
+
+`compute/sinuosity.ts` is pure: `edgeWaves` turns a closed curve into its 1000 places, the three lines P₄, P₈ and P₁₀₀ and how far they lie apart (the steps and their source are in `docs/project-format.md`). It takes about 4 ms, the coefficients summed as they are defined (no FFT), so it is done again wherever it is needed: for the values, the drawing and the columns of `curves.csv`. `sharpPlacesSteps` goes once over the mesh's vertices, in slices: those near the edge are found by a grid over its places. `edgeSinuositySteps` puts the two together; what it returns, with the sharp places as stretches, is what is stored and all that the tables and the hints need besides the curve.
+
+`App.updateSinuosity` measures the ticked curves whose points are others than those it has (curves change by being replaced), on nothing else: neither the unit, the distances nor the regions count. The card (`edgeSinuositySection`) is there while a curve is ticked, one row a curve; curves without values say why, in one line when all of them are open. `sinuosityHint` draws the two lines of a value from `edgeWaves`, cut at the ends of the sharp stretches. The batch worker has no three.js to give it the vertices' normals: `vertexNormalsSteps` (`compute/meshGeometry.ts`) makes the same ones.
+
 ## Retouch layers
 
 `compute/retouchAngle.ts` is pure, and shares the stations with the edge angles (`stationPlan`). It takes the partition's piece of each triangle and the pieces in a layer: `SectionLine.faces` says which triangle each stretch of a section lies in, so a layer's ends come from the regions themselves, with no choice of curves to make. `App.updateRetouchAngles` runs after the regions are resolved, in slices, along the curves that take working edges, only for what changed (`partitionVersion` and the pieces are in the key), and only when there is a retouch region: the section there is the whole plane, not the sphere of the edge angles. On a closed section each way goes all round it, back to the edge, so both are as long.
@@ -1063,7 +1075,9 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   slices. The open model uses what is on screen. What goes by the settings of the measurements and was stored with others than the
   folder's now is measured again after that, with every sweep (`App.resultsOfFolder`, see "Settings of the measurements"). So is what goes by the
   regions (`ResultsAsked.regions`) where a file has a region plane without its `rms`, or arrows and regions of the upper layer but not which of these the arrows
-  start in (`derived.startRegions`): one written before they were stored, or after an IGES import into a folder's files, whose models are not opened.
+  start in (`derived.startRegions`), or a region without its centroid: one written before they were stored, or after an IGES import into a folder's files, whose models are not opened.
+  The waviness and roughness of a closed curve that has none stored are measured by themselves (`ResultsAsked.sinuosity`), which needs no regions.
+  The tables are written in slices too (`batchOutputsSteps`, a turn after each specimen's part of a table).
 * **Figures for the whole folder** (`App.batchFigures`, "whole folder" in the figure section)
   open each model in the viewer, wait until regions and sections are computed (`App.settled`) and
   render the figure with the current settings. They need the page in front: a wake lock keeps the
@@ -1113,7 +1127,8 @@ over the list and its counter (labels and notes merge while typed). The results 
 
 * `compute/split.ts` parts a mesh: `splitByPlaneSteps` sums signed tetrahedra from a point on the plane over the triangles (clipped at
   the plane) on its upper side, and their clipped areas; `splitByLoopSteps` partitions along a closed chain of mesh edges and sums each
-  side from the chain's centre. In both, the cap closing each part has zero volume relative to that reference point, so no cap is built.
+  side from the chain's centre. Of more than two pieces, those of at most `LOOP_FRAGMENT_SHARE` of the surface, a few triangles the chain goes
+  round, join the side they lie on (`sidesOfPiecesSteps`); with a larger one the curve crosses itself, and there is no split. In both, the cap closing each part has zero volume relative to that reference point, so no cap is built.
 * `compute/symmetry.ts` (pure, `Steps`): `symmetrySource` turns a source into a plane (a fitted plane's result; a closed curve's PCA
   plane turned by `upHint`; a frame's axis through the point of percussion or the surface centroid). Once a model,
   `meshMomentsSteps` (area, volume, box, surface centroid) and `symmetryMeshSteps`: the edge table, a `TriangleBvh` over all the
@@ -1353,7 +1368,7 @@ small (about 5 MB in all) and only a convenience: the project file is the durabl
   its own copy.
 * `npm run bench` (`scripts/bench.ts`) times the heavy steps on a generated core of about 2 million
   triangles, each with its total and its longest stretch between two yields: the measure pass, the
-  box, the specimen frame by the normals, the preview's lighter model, the configuration, the symmetry references (once a model: edges, tree, the two sets of samples; then a reference on a curve by its three parts — sides, mirror deviation, shape symmetry — and the deviation at every vertex for the shading), the bicone, "Complete loop", a flake's frame, hull, sections and paths, and along the edge the sections, the angles at a distance added, what typing one draws and a sweep, the retouch layers, the points for geometric morphometrics, the retouch indices and what the retouch mode draws. The proximal end (reference plane, bulb, BSA, VI, IPA's band, the mesh at P, shading by height and the bulb page's lines) is timed on T8 (`tests/meshes.ts`) made as dense (rings 0.02 mm apart). The longest stretch is what
+  box, the specimen frame by the normals, the preview's lighter model, the configuration, the symmetry references (once a model: edges, tree, the two sets of samples; then a reference on a curve by its three parts — sides, mirror deviation, shape symmetry — and the deviation at every vertex for the shading), the bicone, "Complete loop", a flake's frame, hull, sections and paths, and along the edge the sections, the angles at a distance added, what typing one draws and a sweep, the triangles beside the stations, the waviness and roughness, the retouch layers, the points for geometric morphometrics, the retouch indices and what the retouch mode draws. The proximal end (reference plane, bulb, BSA, VI, IPA's band, the mesh at P, shading by height and the bulb page's lines) is timed on T8 (`tests/meshes.ts`) made as dense (rings 0.02 mm apart). The longest stretch is what
   design principle 10 limits to about 100 ms.
 
 ## Interface text

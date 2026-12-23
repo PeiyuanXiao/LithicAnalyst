@@ -10,10 +10,10 @@ import type { Vec3 } from '../core/types';
 import { EASE, VIEW_MOTION } from './easing';
 import type { Viewer } from './viewer';
 
-/** Widths and sizes in CSS pixels, the same at any zoom. */
-const LINE_PX: Record<HintRole, number> = { current: 2.5, other: 1.5 };
+/** Widths and sizes in CSS pixels, the same at any zoom. The second line lies under the current one and is wider: where the two run together, it shows on both sides. */
+const LINE_PX: Record<HintRole, number> = { current: 2.5, second: 5, other: 1.5 };
 const HALO_PX = 2;
-const DOT_PX: Record<HintRole, number> = { current: 8, other: 6 };
+const DOT_PX: Record<HintRole, number> = { current: 8, second: 8, other: 6 };
 /** A dark edge, so the accent holds on a light surface as on a dark one. */
 const HALO = '#141a18';
 const HALO_OPACITY = 0.55;
@@ -25,15 +25,21 @@ const FACE_OPACITY = { current: 0.36, upper: 0.3, lower: 0.4, excluded: 0.22 };
 const PATCH_OPACITY = 0.22;
 /** The lower side of a split: a light slate beside the accent. */
 const LOWER_TINT = '#a9c3da';
+/**
+ * A line's stretches end round, so that they join at any angle; where a faint line goes by many short ones, these ends lie over one
+ * another and make it as strong as the rest. There they are left off (the shader's own test, replaced by what drops them).
+ */
+export const ROUND_ENDS = 'if ( len2 > 1.0 ) discard;';
 /** A label on an angle stands off to the side, or it would cover a small arc. */
 const ARC_LABEL_CENTER: [number, number] = [-0.2, 1.3];
 
 /** Above the regions (2, 3) and the curves (10, 11); all of it without a depth test. */
-const ORDER = { faces: 5, halo: 40, line: 41, dots: 42 };
+const ORDER = { faces: 5, halo: 40, under: 40.5, line: 41, dots: 42 };
 
-/** The colours, from the theme: the current item, the others' neutral grey, and the edge that keeps the grey apart from what it lies on. */
+/** The colours, from the theme: the current item, the line it is measured from, the others' neutral grey, and the edge that keeps the grey apart from what it lies on. */
 export interface HintColors {
   current: string;
+  second: string;
   other: string;
   otherHalo: string;
 }
@@ -133,15 +139,21 @@ export class HintLayer {
     return out;
   }
 
-  private lineMaterial(color: string, width: number, opacity = 1): LineMaterial {
+  private lineMaterial(color: string, width: number, opacity = 1, flatEnds = false): LineMaterial {
     const m = new LineMaterial({ color: new THREE.Color(color), linewidth: width, transparent: true, opacity, depthTest: false, depthWrite: false });
+    if (flatEnds) {
+      m.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(ROUND_ENDS, 'discard;');
+      };
+      m.customProgramCacheKey = () => 'lithicanalyst-flat-ends';
+    }
     this.owned.push(m);
     this.fading(m, opacity);
     return m;
   }
 
   /** `share`: of the opacities its role has (the others are fainter, hintLook). */
-  private addLine(flat: number[], segments: boolean, role: HintRole, colors: HintColors, share = 1): void {
+  private addLine(flat: number[], segments: boolean, role: HintRole, colors: HintColors, share = 1, flatEnds = false): void {
     const make = (material: LineMaterial) => {
       if (segments) {
         const g = new LineSegmentsGeometry().setPositions(flat);
@@ -153,11 +165,11 @@ export class HintLayer {
       this.owned.push(g);
       return new Line2(g, material);
     };
-    const current = role === 'current';
-    const halo = make(this.lineMaterial(current ? HALO : colors.otherHalo, LINE_PX[role] + HALO_PX, share * (current ? HALO_OPACITY : OTHER_HALO_OPACITY)));
-    const core = make(this.lineMaterial(current ? colors.current : colors.other, LINE_PX[role], share));
+    const grey = role === 'other';
+    const halo = make(this.lineMaterial(grey ? colors.otherHalo : HALO, LINE_PX[role] + HALO_PX, share * (grey ? OTHER_HALO_OPACITY : HALO_OPACITY), flatEnds));
+    const core = make(this.lineMaterial(colors[role], LINE_PX[role], share, flatEnds));
     halo.renderOrder = ORDER.halo;
-    core.renderOrder = ORDER.line;
+    core.renderOrder = role === 'second' ? ORDER.under : ORDER.line;
     for (const l of [halo, core]) {
       l.frustumCulled = false;
       this.things.push(l);
@@ -169,7 +181,7 @@ export class HintLayer {
   private line(prim: HintLine, colors: HintColors, origin: Vec3, look: { opacity: number; label: boolean }): void {
     const points = prim.closed && prim.points.length > 2 ? [...prim.points, prim.points[0]] : prim.points;
     if (points.length < 2) return;
-    this.addLine(this.local(points, origin), !!prim.segments, prim.role, colors, look.opacity);
+    this.addLine(this.local(points, origin), !!prim.segments, prim.role, colors, look.opacity, prim.faint);
     this.counted.lines++;
     if (look.label && prim.label && prim.labelAt) this.label(prim.label, prim.labelAt, prim.role, origin);
   }
@@ -185,8 +197,7 @@ export class HintLayer {
     if (!prim.points.length) return;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.local(prim.points, origin)), 3));
-    const current = prim.role === 'current';
-    const material = dotsMaterial(current ? colors.current : colors.other, current ? HALO : colors.otherHalo, DOT_PX[prim.role] * this.viewer.renderer.getPixelRatio());
+    const material = dotsMaterial(colors[prim.role], prim.role === 'other' ? colors.otherHalo : HALO, DOT_PX[prim.role] * this.viewer.renderer.getPixelRatio());
     this.owned.push(g, material);
     material.uniforms.fade.value = share;
     this.fades.push((f) => (material.uniforms.fade.value = share * f));

@@ -8,6 +8,7 @@ import { assignBands, bandPiecesSteps, mergePieces, retouchSideSteps } from './r
 import type { RetouchPiece } from './retouchAngle';
 import { faceCodeOf } from './retouchIndex';
 import { backPiece, facesByPieceSteps, facesOfPiecesSteps, flakeFacePieces, joinOpenEndsSteps, JOIN_REACH_EDGES, overPiecesSteps, piecesBesideSteps, polylineEdgesSteps, regionsSteps, smallerPieceSteps, type ArrowEnds, type Partition } from './regions';
+import { distanceAt } from './sampling';
 import { runSync, type Steps } from './steps';
 import { PathSearch } from './surfacePath';
 import { triangleBvhSteps, type TriangleBvh } from './triangleBvh';
@@ -259,6 +260,35 @@ export function startRegionsOf(st: Pick<ProjectState, 'scars' | 'regions' | 'spe
     const regionId = s.vector ? at.get(pieceOf(s.vector)) : undefined;
     return regionId ? [{ scarId: s.id, regionId }] : [];
   });
+}
+
+/**
+ * What lies beside an edge is told this far from it along a station's section: so many mean edge lengths, or this share of the specimen's
+ * size S (%; there is none on a mesh that is not closed), whichever is more. Nearer, a region's border, which follows mesh edges, may lie on the other side of the edge.
+ */
+export const STATION_SIDE_PARAMETERS = { STATION_SIDE_EDGES: 2, STATION_SIDE_SIZE_PCT: 1 } as const;
+export const stationSideDistance = (meanEdge: number, size: number | null): number => Math.max(STATION_SIDE_PARAMETERS.STATION_SIDE_EDGES * meanEdge, distanceAt(size, STATION_SIDE_PARAMETERS.STATION_SIDE_SIZE_PCT) ?? 0);
+
+/** The regions beside the stations of a curve, by id (null: none), in the order of the stations: on the left and on the right as the curve runs, seen from outside. */
+export interface StationRegions {
+  curveId: string;
+  left: Array<string | null>;
+  right: Array<string | null>;
+}
+
+/** Those of each curve, from the triangles beside its stations (`facesBeside`): the region of the lower layer there, else that of the upper one. None at all without a region on the mesh. */
+export function stationRegionsOf(st: Pick<ProjectState, 'regions' | 'specimen'>, layers: RegionLayers, curves: ReadonlyArray<{ curveId: string; faces: ReadonlyArray<readonly [number | null, number | null]> }>): StationRegions[] {
+  const used = new Set(regionsInUse(st));
+  const lower = new Map<number, string>(), upper = new Map<number, string>();
+  st.regions.forEach((r, i) => {
+    if (!used.has(r)) return;
+    const up = isUpperRegion(r.type, st.specimen.type);
+    const piece = (up ? layers.upperComponent : layers.lowerComponent)[i] ?? -1, inPiece = up ? upper : lower;
+    if (piece >= 0 && !inPiece.has(piece)) inPiece.set(piece, r.id);
+  });
+  if (!lower.size && !upper.size) return [];
+  const at = (f: number | null): string | null => (f === null ? null : (lower.get(layers.lower.region[f]) ?? (layers.upper && upper.get(layers.upper.region[f])) ?? null));
+  return curves.map(({ curveId, faces }) => ({ curveId, left: faces.map((f) => at(f[0])), right: faces.map((f) => at(f[1])) }));
 }
 
 /**

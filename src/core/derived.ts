@@ -11,10 +11,11 @@ import { FLAKE_PARAMETERS, type FlakeAngles, type FlakeGeometry, type FlakeMeasu
 import { WORKING_EDGE_PARAMETERS, type WorkingEdgeRow, type WorkingEdgesDerived } from '../compute/workingEdge';
 import { MEASURED_LINE_PARAMETERS, measuredLine } from '../compute/measuredLine';
 import { computePlane, type PlaneResult, type RegionFit } from '../compute/planes';
-import type { StartRegion } from '../compute/projectRegions';
+import type { StartRegion, StationRegions } from '../compute/projectRegions';
 import type { RegionResult, RegionTotals } from '../compute/regions';
 import { landmarkTable, type LandmarkTable } from '../compute/landmarks';
 import { relationResults, type RelationResults } from '../compute/relations';
+import { SINUOSITY_PARAMETERS, type EdgeSinuosity } from '../compute/sinuosity';
 import { SYMMETRY_PARAMETERS, type SymmetryDerived, type SymmetryValues } from '../compute/symmetry';
 import { measurementUnit, measurementValue } from './measurements';
 import type { MeasureType, ProjectState, Vec3 } from './types';
@@ -66,6 +67,8 @@ export interface FlakeDerived {
 export type RetouchAngleCurve = RetouchAngleResult & { curveId: string };
 export type GmDerived = GmResult & { config: ReturnType<typeof gmConfigSummary> };
 export type EdgeAngleCurve = EdgeAngleResult & { curveId: string };
+/** One curve's waviness and roughness. */
+export type EdgeSinuosityCurve = EdgeSinuosity & { curveId: string };
 
 /**
  * Results computed from the annotations and the mesh (later features add
@@ -104,6 +107,10 @@ export interface DerivedResults {
   flake: FlakeDerived | null;
   /** The edge angles of the curves measured, with their parameters and the surface average's slab as it was on this mesh, in mm (null: none). */
   edgeAngles: { parameters: typeof EDGE_ANGLE_PARAMETERS & { slab_mm: number }; curves: Array<Omit<EdgeAngleCurve, 'slab_mm'>> } | null;
+  /** The region on each side of those curves' stations (absent until the mesh is partitioned). */
+  stationRegions?: StationRegions[];
+  /** The waviness and roughness of the curves measured, with their parameters (null: no such curve). */
+  edgeSinuosity: { parameters: typeof SINUOSITY_PARAMETERS; curves: EdgeSinuosityCurve[] } | null;
   /** Edges that run along the platform outline: measured from `start` to `end`, not all round their curve. Absent when there are none. */
   measuredLines?: { parameters: typeof MEASURED_LINE_PARAMETERS; curves: Array<{ curveId: string; start: Vec3; end: Vec3 }> };
   /** The retouch layers along the curves measured (null: none). */
@@ -136,8 +143,11 @@ export interface MeshResults {
   flakeAngles?: FlakeAngles | null;
   /** The fits to regions of the planes that go by them, by plane id. */
   regionFits?: ReadonlyMap<string, readonly RegionFit[]> | null;
-  /** The curves' edge angles. */
+  /** The curves' edge angles, and the region on each side of their stations (null: not known). */
   edgeAngles?: readonly EdgeAngleCurve[] | null;
+  stationRegions?: readonly StationRegions[] | null;
+  /** Their waviness and roughness. */
+  edgeSinuosity?: readonly EdgeSinuosityCurve[] | null;
   /** The retouch layers along them. */
   retouchAngles?: readonly RetouchAngleCurve[] | null;
   /** A flake's retouch indices. */
@@ -186,6 +196,8 @@ export function computeDerived(state: Readonly<ProjectState>, mesh: MeshResults 
     configuration: state.specimen.type === 'core' ? coreConfiguration(state, mesh?.box ?? null, biconeVolumes(state, mesh?.symmetry)) : null,
     flake: state.specimen.type === 'flake' && mesh?.flake ? { parameters: FLAKE_PARAMETERS, frameSource: frameSource(state), measures: mesh.flake.measures, geometry: mesh.flake.geometry, angles: mesh.flakeAngles ?? null, ipaBand: mesh.flake.ipaBand, bsaReference: mesh.flake.bsaReference, bsaLevel: mesh.flake.bsaLevel } : null,
     edgeAngles: mesh?.edgeAngles?.length ? { parameters: { ...EDGE_ANGLE_PARAMETERS, slab_mm: mesh.edgeAngles[0].slab_mm }, curves: mesh.edgeAngles.map(storedEdgeAngles) } : null,
+    ...(mesh?.stationRegions ? { stationRegions: [...mesh.stationRegions] } : {}),
+    edgeSinuosity: mesh?.edgeSinuosity?.length ? { parameters: SINUOSITY_PARAMETERS, curves: [...mesh.edgeSinuosity] } : null,
     retouchAngles: mesh?.retouchAngles?.length ? { curves: [...mesh.retouchAngles] } : null,
     ...(state.specimen.type === 'flake' && mesh?.retouchIndices ? { retouchIndices: mesh.retouchIndices } : {}),
     gm: mesh?.gm && (state.specimen.type === 'flake' || gmInUse(state.gm, state.specimen.type)) ? { config: structuredClone(gmConfigSummary(state.gm)), ...mesh.gm } : null,

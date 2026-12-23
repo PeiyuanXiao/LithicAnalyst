@@ -1,7 +1,8 @@
-import { fmtQuantity, quantityUnit, type Quantity } from '../core/format';
+import { fmtQuantity, fmtShare, quantityUnit, type Quantity } from '../core/format';
 import type { Vec3 } from '../core/types';
 import { onPlane } from './bulb';
 import { angleDeg, VI_MEASURES, type BulbConstruction, type EpaMethod, type FlakeAngleKind, type FlakeAngles, type FlakeMeasure, type FlakeResult, type IpaConstruction, type MorphConstruction, type ProfileConstruction, type TechConstruction } from './flake';
+import { sharpPlaces, type EdgeSinuosity, type EdgeWaves } from './sinuosity';
 import type { SplitParts } from './split';
 
 /**
@@ -22,12 +23,12 @@ export const MEASURE_HINT_PARAMETERS = {
   AXIS_HEAD_SHARE: 0.06,
 };
 
-/** `current`: the measure the row is about; `other`: what else belongs to the drawing. */
-export type HintRole = 'current' | 'other';
+/** `current`: the measure the row is about; `second`: a line it is measured from, in a colour of its own; `other`: what else belongs to the drawing. */
+export type HintRole = 'current' | 'second' | 'other';
 
 /** How the parts of a drawing stand apart: only the current one is the accent and carries its value. */
 export const HINT_LOOK = {
-  /** The other lines, the box's edges and their dots: this share of the current one's opacity, and no value on them. */
+  /** The other lines, the box's edges and their dots, and the blunt stretches of an edge: this share of the current one's opacity, and no value on them. */
   OTHER_OPACITY: 0.35,
 } as const;
 
@@ -40,6 +41,8 @@ export interface HintLine {
   /** The points go by twos (the edges of a box, a chain of mesh edges), not one after another. */
   segments?: boolean;
   closed?: boolean;
+  /** A stretch the value leaves out: as faint as the others, whatever its role. */
+  faint?: boolean;
   /** The value, written at `labelAt`. */
   label?: string;
   labelAt?: Vec3;
@@ -88,12 +91,13 @@ export type MeasureHint = HintPrim[];
 
 /**
  * How a part is drawn: its opacity as a share of the current part's, and whether its value is written on it. The current
- * part as it is, with its value; the others at HINT_LOOK.OTHER_OPACITY, without one. Pieces of surface and of a plane keep their own tints.
+ * part as it is, with its value; the line it is measured from as strong, without one; the others and what a value leaves out at
+ * HINT_LOOK.OTHER_OPACITY. Pieces of surface and of a plane keep their own tints.
  */
 export function hintLook(prim: HintPrim): { opacity: number; label: boolean } {
   if (prim.kind === 'faces' || prim.kind === 'patch') return { opacity: 1, label: false };
-  const current = prim.role === 'current';
-  return { opacity: current ? 1 : HINT_LOOK.OTHER_OPACITY, label: current && prim.kind !== 'dots' && !!prim.label && !!prim.labelAt };
+  const strong = prim.role !== 'other' && !(prim.kind === 'line' && prim.faint);
+  return { opacity: strong ? 1 : HINT_LOOK.OTHER_OPACITY, label: strong && prim.role === 'current' && prim.kind !== 'dots' && !!prim.label && !!prim.labelAt };
 }
 
 const add = (a: Vec3, b: Vec3, s = 1): Vec3 => [a[0] + s * b[0], a[1] + s * b[1], a[2] + s * b[2]];
@@ -106,10 +110,13 @@ const unit3 = (a: Vec3): Vec3 => {
 };
 const middle = (a: Vec3, b: Vec3): Vec3 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
 
+/** What an edge's row can be drawn from. */
+export type SinuosityItem = 'waviness' | 'roughness' | 'sharp';
+
 /** A value as the interface writes it, with its unit. */
 function written(kind: Quantity, value: number, unit: string): string {
   const u = quantityUnit(kind, unit);
-  return `${fmtQuantity(kind, value)}${u === '°' || !u ? u : ` ${u}`}`;
+  return `${fmtQuantity(kind, value)}${u === '°' || u === '%' || !u ? u : ` ${u}`}`;
 }
 
 const dimension = (part: string, role: HintRole, a: Vec3, b: Vec3, kind: Quantity, value: number, unit: string): HintLine => ({ kind: 'line', part, role, points: [a, b], label: written(kind, value, unit), labelAt: middle(a, b) });
@@ -439,6 +446,42 @@ export function stationsHint(line: { points: readonly Vec3[]; closed: boolean },
     { kind: 'line', part: 'curve', role: 'current', points: line.points, closed: line.closed },
     { kind: 'dots', part: 'stations', role: 'current', points: stations.flatMap((s) => (s.point ? [s.point] : [])) },
   ];
+}
+
+/** The place halfway along the longest sharp stretch, of `n` places round the edge (null: there is none). */
+function middleOfLongest(stretches: EdgeSinuosity['stretches'], n: number): number | null {
+  const all = [...stretches], first = all[0], last = all[all.length - 1];
+  // (one across the curve's start is two in the list)
+  if (all.length > 1 && first[0] === 0 && last[1] === n - 1) {
+    all.pop();
+    all[0] = [last[0] - n, first[1]];
+  }
+  if (!all.length) return null;
+  const [from, to] = all.reduce((a, b) => (b[1] - b[0] > a[1] - a[0] ? b : a));
+  return (Math.floor((from + to) / 2) + n) % n;
+}
+
+/**
+ * What an edge's waviness or roughness is measured between: the line with the more harmonics, with the value, and the one with fewer in
+ * the second colour. Its sharp part: the edge itself, as it was sampled. The blunt stretches, which count for none of them, are faint.
+ */
+export function sinuosityHint(item: SinuosityItem, w: EdgeWaves, r: Pick<EdgeSinuosity, 'waviness' | 'roughness' | 'sharp' | 'stretches'>): MeasureHint {
+  const on = sharpPlaces(r.stretches), n = on.length, at = middleOfLongest(r.stretches, n);
+  const value = r[item];
+  const label = value === null ? undefined : item === 'sharp' ? fmtShare(value) : written('percent', value, '');
+  const drawn = (part: string, role: HintRole, points: readonly Vec3[]): HintLine[] => {
+    const sharp: Vec3[] = [], blunt: Vec3[] = [];
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      (on[i] && on[j] ? sharp : blunt).push(points[i], points[j]);
+    }
+    return [
+      ...(blunt.length ? [{ kind: 'line', part: `${part}-blunt`, role, points: blunt, segments: true, faint: true } as const] : []),
+      ...(sharp.length ? [{ kind: 'line', part, role, points: sharp, segments: true, ...(role === 'current' && label && at !== null ? { label, labelAt: points[at] } : {}) } as const] : []),
+    ];
+  };
+  if (item === 'sharp') return drawn('edge', 'current', w.places);
+  return item === 'waviness' ? [...drawn('low', 'second', w.low), ...drawn('high', 'current', w.high)] : [...drawn('high', 'second', w.high), ...drawn('full', 'current', w.full)];
 }
 
 /**

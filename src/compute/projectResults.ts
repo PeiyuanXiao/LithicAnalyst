@@ -1,19 +1,21 @@
 import { curveLength } from '../core/curveGeometry';
 import { measuresEdgeAngle, takesWorkingEdges } from '../core/fields';
 import { mmPerUnit } from '../core/format';
-import type { EdgeAngleCurve, RetouchAngleCurve } from '../core/derived';
+import type { EdgeAngleCurve, EdgeSinuosityCurve, RetouchAngleCurve } from '../core/derived';
 import { retouchSettingsOf, type ProjectState, type Vec3 } from '../core/types';
 import { signedVolume } from './curvature';
-import { EDGE_ANGLE_METHODS, EDGE_ANGLE_STEP_MM, edgeAnglesSteps } from './edgeAngle';
+import { EDGE_ANGLE_METHODS, EDGE_ANGLE_STEP_MM, edgeAnglesOnSteps, edgeSectionsSteps, facesBeside, reachFor } from './edgeAngle';
 import { EPA_METHODS, flakeAngles, flakeMeasuresSteps, flakeWalksSteps, morphDimensionsSteps, type FlakeAngles, type FlakeMeasures, type FlakeResult, type MorphDimensions } from './flake';
 import { measuredLine } from './measuredLine';
 import { surfaceMeasuresSteps } from './measure';
+import { vertexNormalsSteps } from './meshGeometry';
 import { computePlane, type PlaneResult } from './planes';
-import { facePieces, meshFinderSteps, projectLayersSteps, regionFitsSteps, regionPieces, retouchLayerPieces, startRegionsOf, type MeshFinder, type RegionMesh, type StartRegion } from './projectRegions';
+import { facePieces, meshFinderSteps, projectLayersSteps, regionFitsSteps, regionPieces, retouchLayerPieces, startRegionsOf, stationRegionsOf, stationSideDistance, type MeshFinder, type RegionMesh, type StartRegion, type StationRegions } from './projectRegions';
 import { facesOfPiecesSteps, polylineEdgesSteps, resolveRegions, startPiece, type Partition, type RegionResult, type RegionTotals } from './regions';
 import { retouchSectionsSteps } from './retouchAngle';
 import { faceOfTrianglesSteps, retouchIndexSteps, segmentFrameSteps, type RetouchCurve, type RetouchIndices } from './retouchIndex';
-import { allPcts, specimenSize } from './sampling';
+import { allPcts, distanceAt, specimenSize } from './sampling';
+import { edgeSinuositySteps } from './sinuosity';
 import type { Steps } from './steps';
 import { meshMomentsSteps, noSourceValues, symmetryMeshSteps, symmetrySource, symmetrySteps, symmetryValues, type SymmetryValues } from './symmetry';
 import { triangleBvhSteps } from './triangleBvh';
@@ -21,13 +23,15 @@ import { workingEdgeDetails, type WorkingEdgeRow } from './workingEdge';
 
 /**
  * Which results of a project to measure: the angles at its distances; a flake's measures, some of which go by the level of the bulb's outline; its retouch indices, by the
- * fitted length; and the rest, which goes by no setting but by the annotations (`regions`: the regions, the planes and the symmetry references), for a file written before its results were out.
+ * fitted length; and the rest, which goes by no setting but by the annotations (`regions`: the regions, what the edges' stations have beside them, the planes and the
+ * symmetry references; `sinuosity`: the edges' waviness and roughness), for a file written before its results were out, or before there were any such.
  */
 export interface ResultsAsked {
   angles: boolean;
   measures: boolean;
   retouch: boolean;
   regions: boolean;
+  sinuosity: boolean;
 }
 
 /** What was asked for (null: it was not, or the specimen is no flake). */
@@ -39,7 +43,9 @@ export interface ProjectResults {
   retouch: { indices: RetouchIndices; angles: RetouchAngleCurve[] } | null;
   /** With the retouch indices, whose columns of these rows go by the fitted length too; on another type of specimen with the regions. */
   workingEdges: WorkingEdgeRow[] | null;
-  regions: { results: RegionResult[]; totals: RegionTotals; planes: PlaneResult[]; symmetry: SymmetryValues[]; startRegions: StartRegion[] } | null;
+  regions: { results: RegionResult[]; totals: RegionTotals; planes: PlaneResult[]; symmetry: SymmetryValues[]; startRegions: StartRegion[]; stationRegions: StationRegions[] } | null;
+  /** The curves' waviness and roughness. */
+  sinuosity: EdgeSinuosityCurve[] | null;
 }
 
 /**
@@ -92,18 +98,31 @@ export function* projectResultsSteps(st: ProjectState, mesh: RegionMesh, asked: 
   const { unit, type } = st.specimen;
   const { edge, bulb, bsa_level_mm, retouch_fit_pct } = st.sampling;
   const measures = type === 'flake' && asked.measures, retouch = type === 'flake' && asked.retouch;
+  const out: ProjectResults = { angles: asked.angles ? { edge: [], flake: null } : null, measures: null, retouch: null, workingEdges: null, regions: null, sinuosity: null };
+  if (asked.sinuosity) {
+    const normals = yield* vertexNormalsSteps(positions, index);
+    out.sinuosity = [];
+    for (const c of st.curves) if (measuresEdgeAngle(c, type)) out.sinuosity.push({ curveId: c.id, ...(yield* edgeSinuositySteps(c, { positions, normals, offset })) });
+  }
+  if (!(asked.angles || measures || retouch || asked.regions)) return out;
   const base = yield* surfaceMeasuresSteps(positions, index);
   const { meanEdge, volume } = base;
   const size = specimenSize(volume);
   const candidates = (yield* triangleBvhSteps(positions, index)).planeCandidates;
-  const out: ProjectResults = { angles: asked.angles ? { edge: [], flake: null } : null, measures: null, retouch: null, workingEdges: null, regions: null };
-  // the curves measured (for the retouch alone the stations are enough, which do not go by the distances)
+  // the curves measured (for the retouch alone the stations are enough, which do not go by the distances), and the triangles beside their stations
   const curves: EdgeAngleCurve[] = [];
+  const beside: Array<{ curveId: string; faces: ReturnType<typeof facesBeside> }> = [];
+  const sign = signedVolume(positions, index) < 0 ? -1 : 1;
+  const edgePcts = asked.angles ? allPcts(edge) : [], sideAt = asked.regions ? stationSideDistance(meanEdge, size) : 0;
+  const reach = Math.max(sideAt, size === null ? 0 : reachFor(edgePcts.map((k) => distanceAt(size, k)!), mmPerUnit(unit) ?? 1));
   for (const c of st.curves) {
     if (!(asked.angles || asked.regions ? measuresEdgeAngle(c, type) : retouch && takesWorkingEdges(c, type))) continue;
     const line = measuredLine(c, st);
-    const r = yield* edgeAnglesSteps({ positions, index, offset, points: line.points, closed: line.closed, unit, meanEdge, candidates, size, pcts: asked.angles ? allPcts(edge) : [] });
-    if (r) curves.push({ curveId: c.id, ...r });
+    const input = { positions, index, offset, points: line.points, closed: line.closed, unit, meanEdge, candidates };
+    const sections = yield* edgeSectionsSteps(input, reach);
+    if (!sections) continue;
+    curves.push({ curveId: c.id, ...(yield* edgeAnglesOnSteps({ ...input, size, pcts: edgePcts }, sections)) });
+    if (asked.regions) beside.push({ curveId: c.id, faces: facesBeside(sections, sideAt, sign) });
   }
   if (out.angles) out.angles.edge = curves;
   const stationsOf = (id: string) => curves.find((r) => r.curveId === id)?.stations ?? [];
@@ -115,13 +134,13 @@ export function* projectResultsSteps(st: ProjectState, mesh: RegionMesh, asked: 
   const layers = yield* projectLayersSteps(st, mesh, finder);
   if (asked.regions) {
     const over = type === 'generic' ? null : { component: layers.upperComponent, partition: layers.upper, over: layers.over };
-    const found = resolveRegions(st.regions, layers.lowerComponent, layers.lower, base.surfaceArea, over);
+    const found = resolveRegions(st.regions, layers.lowerComponent, layers.lower, base.surfaceArea, over, offset);
     const m = base.vertices.mean, vertices = { ...base.vertices, mean: [m[0] + offset[0], m[1] + offset[1], m[2] + offset[2]] as Vec3 };
-    const fits = yield* regionFitsSteps(st, layers, mesh, signedVolume(positions, index) < 0 ? -1 : 1);
+    const fits = yield* regionFitsSteps(st, layers, mesh, sign);
     const planes = st.planes.map((p) => computePlane(p, st, vertices, fits.get(p.id) ?? null));
     const pieceAt = (p: Vec3): number => (layers.upperBoundary.has(finder.nearestVertex(p)) ? -1 : (layers.upper.region[finder.faceAt(p)] ?? -1));
     const startRegions = startRegionsOf(st, layers.upperComponent, (v) => startPiece(v, { meanEdge, size }, pieceAt));
-    out.regions = { ...found, planes, symmetry: yield* symmetryOfSteps(st, planes, mesh, base.topology.closed, finder), startRegions };
+    out.regions = { ...found, planes, symmetry: yield* symmetryOfSteps(st, planes, mesh, base.topology.closed, finder), startRegions, stationRegions: stationRegionsOf(st, layers, beside) };
     // each curve measured as a whole (a flake's working edges come with its retouch indices)
     if (type !== 'flake') out.workingEdges = workingEdgeDetails({ curves: st.curves.filter((c) => measuresEdgeAngle(c, type)).map((c) => ({ id: c.id, ...measuredLine(c, st), stations: stationsOf(c.id) })), edges: [], unit, retouch: null, volume }).map((d) => d.row);
   }
@@ -167,7 +186,7 @@ export function* projectResultsSteps(st: ProjectState, mesh: RegionMesh, asked: 
     const settings = retouchSettingsOf(st.flake), matrix = axis?.matrix ?? null;
     const faceOf = yield* faceOfTrianglesSteps(layers.upper.region, facePieces(st.regions, layers.upperComponent));
     const longest = settings.axis === 'longest' || (settings.axis === 'auto' && !matrix);
-    const frame = yield* segmentFrameSteps({ positions, index, offset, orientationSign: signedVolume(positions, index) < 0 ? -1 : 1, faceOf, settings, matrix, morph: longest ? yield* morphOf() : null, specimenFrame: st.specimen.frame?.matrix ?? null });
+    const frame = yield* segmentFrameSteps({ positions, index, offset, orientationSign: sign, faceOf, settings, matrix, morph: longest ? yield* morphOf() : null, specimenFrame: st.specimen.frame?.matrix ?? null });
     const result = yield* retouchIndexSteps({ positions, index, offset, faceOf, pieceOfFace: layers.lower.region, pieces, curves: along, unit, meanEdge, volume, fitPct: retouch_fit_pct, frame });
     out.workingEdges = workingEdgeDetails({ curves: lines.map((l) => ({ ...l, stations: stationsOf(l.id) })), edges: st.workingEdges, unit, retouch: result, volume }).map((d) => d.row);
     out.retouch = { indices: result.indices, angles: layerAngles };

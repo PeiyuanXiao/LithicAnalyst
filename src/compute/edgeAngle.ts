@@ -346,6 +346,8 @@ export interface SectionWay {
   points: Vec3[];
   /** How far along each point lies. */
   along: number[];
+  /** The triangle the stretch from each point to the next lies on (absent on a line that is no section of a curve's). */
+  faces?: number[];
 }
 
 /** A station's section, in the coordinates of the positions. */
@@ -379,8 +381,8 @@ const SIDE_EDGES = 5;
 /** How far sections must go for these distances (all in the coordinate unit): the chord of the two lines goes half its length past them. */
 export const reachFor = (distances: readonly number[], mm: number): number => (distances.length ? Math.max(...distances) + TWO_LINES_LENGTH_MM / mm / 2 : 0);
 
-/** A way as far as `reach`, and the point next after it. */
-function wayTo(points: Vec3[], reach: number): SectionWay {
+/** A way as far as `reach`, and the point next after it; `faceOf`: the triangle of its j-th stretch. */
+function wayTo(points: Vec3[], reach: number, faceOf: (j: number) => number): SectionWay {
   const along = [0];
   let n = 1;
   while (n < points.length && along[n - 1] < reach) {
@@ -388,8 +390,14 @@ function wayTo(points: Vec3[], reach: number): SectionWay {
     along.push(along[n - 1] + Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]));
     n++;
   }
-  return { points: points.slice(0, n), along };
+  return { points: points.slice(0, n), along, faces: Array.from({ length: n - 1 }, (_, j) => faceOf(j)) };
 }
+
+/** The triangle of the j-th stretch of a way that goes along a section line from its stretch `seg`, forward or back. */
+const faceAlong = (line: SectionLine, seg: number, step: 1 | -1, j: number): number => {
+  const n = line.faces.length;
+  return line.faces[(((seg + step * j) % n) + n) % n];
+};
 
 /** The sections along a curve, cut square to it as far as `reach` from the edge; null without a stated unit, or for a curve too short for a station. */
 export function* edgeSectionsSteps(input: EdgeCurveInput, reach: number): Steps<EdgeSections | null> {
@@ -405,12 +413,11 @@ export function* edgeSectionsSteps(input: EdgeCurveInput, reach: number): Steps<
   const far = Math.max(reach, beside);
   /** Adds the normals of the triangles a way goes over beside the edge, each by the length of its stretch; the stretches go along the line from `seg` by `step`. */
   const addNormals = (line: SectionLine, way: readonly Vec3[], seg: number, step: 1 | -1, into: Vec3) => {
-    const n = line.faces.length;
     for (let j = 0, s = 0; j + 1 < way.length && s < beside; j++) {
       const a = way[j], b = way[j + 1];
       const l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
       s += l;
-      const f = line.faces[(((seg + step * j) % n) + n) % n];
+      const f = faceAlong(line, seg, step, j);
       const u = 3 * idx[3 * f], v = 3 * idx[3 * f + 1], w = 3 * idx[3 * f + 2];
       const px = pos[v] - pos[u], py = pos[v + 1] - pos[u + 1], pz = pos[v + 2] - pos[u + 2];
       const qx = pos[w] - pos[u], qy = pos[w + 1] - pos[u + 1], qz = pos[w + 2] - pos[u + 2];
@@ -448,7 +455,7 @@ export function* edgeSectionsSteps(input: EdgeCurveInput, reach: number): Steps<
     const sq: Vec3 = [m[0] - mt * t[0], m[1] - mt * t[1], m[2] - mt * t[2]];
     const ml = Math.hypot(sq[0], sq[1], sq[2]);
     const out: Vec3 | null = ml > 0 ? [sq[0] / ml, sq[1] / ml, sq[2] / ml] : null;
-    const f = wayTo(forward, far), b = wayTo(back, far);
+    const f = wayTo(forward, far, (j) => faceAlong(near.line, near.seg, 1, j)), b = wayTo(back, far, (j) => faceAlong(near.line, near.seg, -1, j));
     let swap = false;
     if (out) {
       const e3: Vec3 = [t[1] * out[2] - t[2] * out[1], t[2] * out[0] - t[0] * out[2], t[0] * out[1] - t[1] * out[0]];
@@ -467,6 +474,28 @@ export function sectionPointsAt(s: EdgeSection, d: number): [Vec3 | null, Vec3 |
   const on = (w: SectionWay): Vec3 | null => (d <= w.along[w.along.length - 1] ? pointAtArc(w.points, false, w.along, d) : null);
   return [on(s.ways[0]), on(s.ways[1])];
 }
+
+/** The triangles those points lie on. */
+function sectionFacesAt(s: EdgeSection, d: number): [number | null, number | null] {
+  if (!s.ways || (s.around !== null && 2 * d > s.around)) return [null, null];
+  const on = ({ along, faces }: SectionWay): number | null => {
+    const next = along.findIndex((x, j) => j > 0 && x >= d);
+    return next < 0 ? null : (faces?.[next - 1] ?? null);
+  };
+  return [on(s.ways[0]), on(s.ways[1])];
+}
+
+/**
+ * The triangles beside each station, at `d` from the edge along its section: on the left and on the right as the curve runs, seen from
+ * outside the specimen (null: the surface ends before that, or which side is which cannot be told). `sign`: −1 when the mesh's triangles are wound inward.
+ */
+export const facesBeside = (sections: EdgeSections, d: number, sign: 1 | -1): Array<[left: number | null, right: number | null]> =>
+  sections.stations.map((s) => {
+    if (!s.out) return [null, null];
+    // (the first way goes to the side normal × out: the right, where `out` does point out)
+    const [first, second] = sectionFacesAt(s, d);
+    return sign > 0 ? [second, first] : [first, second];
+  });
 
 /** The chords of the two lines at `d`: on each side the stretch of the section half of `chord` either way of the point there, pointing away from the edge; null where either does not fit. */
 export function sectionChordsAt(s: EdgeSection, d: number, chord: number): [[Vec3, Vec3], [Vec3, Vec3]] | null {

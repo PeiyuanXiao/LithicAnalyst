@@ -15,7 +15,7 @@ import { domeAt, flakeT8, reordered, SEGMENTS, steppedTool, T8, t8Arcs, t8Dorsal
 
 /** Stage 34l: a summary goes by the folder's settings. What a project file stored with others is measured again on its model. */
 
-const ALL: ResultsAsked = { angles: true, measures: true, retouch: true, regions: true };
+const ALL: ResultsAsked = { angles: true, measures: true, retouch: true, regions: true, sinuosity: true };
 const plain = { excelBom: false };
 const resultsOf = (st: ProjectState, m: Mesh, asked = ALL): ProjectResults => runSync(projectResultsSteps(st, { positions: m.positions, index: m.index, offset: [0, 0, 0] }, asked));
 
@@ -65,7 +65,7 @@ function savedProject({ store, mesh }: { store: ProjectStore; mesh: Mesh }): { p
   const base = surfaceMeasures(mesh.positions, mesh.index), { auto } = autoMeasurements(mesh.positions, base);
   const r = resultsOf(store.state, mesh);
   const file = JSON.parse(JSON.stringify(serializeProject(store.state, 'test', {
-    measurements: auto, vertices: base.vertices, regions: r.regions, startRegions: r.regions!.startRegions, symmetry: r.regions!.symmetry, edgeAngles: r.angles!.edge, flakeAngles: r.angles!.flake,
+    measurements: auto, vertices: base.vertices, regions: r.regions, startRegions: r.regions!.startRegions, symmetry: r.regions!.symmetry, edgeAngles: r.angles!.edge, stationRegions: r.regions!.stationRegions, edgeSinuosity: r.sinuosity, flakeAngles: r.angles!.flake,
     flake: { measures: r.measures, geometry: {}, ipaBand: null, bsaReference: null, bsaLevel: store.state.sampling.bsa_level_mm } as unknown as FlakeResult,
     retouchIndices: r.retouch?.indices, retouchAngles: r.retouch?.angles, workingEdges: r.workingEdges,
     regionFits: new Map(r.regions!.planes.map((p) => [p.id, p.regions ? p.regions.map((f) => fitOf(f, f.regionId)) : p.method === 'region' ? [fitOf(p, null)] : []])),
@@ -116,7 +116,7 @@ describe('the settings a folder shares, in its summary', () => {
   it('another fitted length: ERP and the rest of it, the stations and the working edges are those measured with it', () => {
     const sampling = folder((s) => setRetouchFitPct(s, 30));
     const { asked, specimen } = inFolder(toolSaved, T.mesh, sampling);
-    expect(asked).toEqual({ angles: false, measures: false, retouch: true, regions: false });
+    expect(asked).toEqual({ angles: false, measures: false, retouch: true, regions: false, sinuosity: false });
     const st = { ...T.store.state, sampling };
     const { retouch: want, workingEdges } = resultsOf(st, T.mesh);
     const [row] = table([specimen], 'flakes.csv'), [before] = table([toolSaved], 'flakes.csv');
@@ -141,7 +141,7 @@ describe('the settings a folder shares, in its summary', () => {
     const sampling = folder((s) => setBsaLevel(s, 0.3));
     const { asked, specimen } = inFolder(bulbedSaved, B.mesh, sampling);
     // (it has no retouch, but its row says the fitted length of the folder: the same here)
-    expect(asked).toEqual({ angles: false, measures: true, retouch: false, regions: false });
+    expect(asked).toEqual({ angles: false, measures: true, retouch: false, regions: false, sinuosity: false });
     const want = resultsOf({ ...B.store.state, sampling }, B.mesh).measures!;
     const [row] = table([specimen], 'flakes.csv'), [before] = table([bulbedSaved], 'flakes.csv');
     expect([before.bsa_level_mm, row.bsa_level_mm]).toEqual(['0.1', '0.3']);
@@ -161,8 +161,8 @@ describe('the settings a folder shares, in its summary', () => {
 
   it('results that do not say which settings they were measured with are measured again', () => {
     const older: BatchSpecimen = { ...toolSaved, retouchIndices: { ...toolSaved.retouchIndices!, fitPct: undefined as unknown as number } };
-    expect(resultsToMeasure(withSampling(older, defaultSampling()))).toEqual({ angles: false, measures: false, retouch: true, regions: false });
-    expect(resultsToMeasure(withSampling({ ...bulbedSaved, bsaLevel: null }, defaultSampling()))).toEqual({ angles: false, measures: true, retouch: false, regions: false });
+    expect(resultsToMeasure(withSampling(older, defaultSampling()))).toEqual({ angles: false, measures: false, retouch: true, regions: false, sinuosity: false });
+    expect(resultsToMeasure(withSampling({ ...bulbedSaved, bsaLevel: null }, defaultSampling()))).toEqual({ angles: false, measures: true, retouch: false, regions: false, sinuosity: false });
   });
 
   it('one that could not be measured again: what goes by the settings is empty, the rest stays', () => {
@@ -191,7 +191,7 @@ describe('the settings a folder shares, in its summary', () => {
       addSamplingValue(s, 'bulb', 4);
     });
     const { asked, specimen } = inFolder(bulbedSaved, B.mesh, added);
-    expect(asked).toEqual({ angles: true, measures: false, retouch: false, regions: false });
+    expect(asked).toEqual({ angles: true, measures: false, retouch: false, regions: false, sinuosity: false });
     const flakeRows = table([specimen], 'flake_angles.csv');
     expect(flakeRows.map((r) => [r.angle, r.method, r.distance_pct, r.angle_deg !== ''])).toEqual([['epa', 'three_points', '10', true], ['epa', 'two_lines', '10', true], ['bulb', 'three_points', '4', true], ['bulb', 'two_lines', '4', true]]);
     expect(new Set(table([specimen], 'edge_angles.csv').map((r) => r.distance_pct))).toEqual(new Set(['10']));
@@ -280,7 +280,7 @@ describe('a project file written before its results were out', { timeout: 30_000
     const cut = batchSpecimen('x.ply', early(whole), []);
     expect([cut.planes.map((p) => [p, ...(p.regions ?? [])].some((f) => f.valid)), cut.configuration]).toEqual([[false, false, true], null]);
     const { asked, specimen } = inFolder(cut, C.mesh, C.store.state.sampling);
-    expect(asked).toEqual({ angles: true, measures: false, retouch: false, regions: true });
+    expect(asked).toEqual({ angles: true, measures: false, retouch: false, regions: true, sinuosity: true });
     const now = texts(specimen);
     expect(now).toEqual(texts(finished));
     // (with something in each of them)
@@ -313,7 +313,7 @@ describe('a project file written before its results were out', { timeout: 30_000
     ];
     for (const change of cases) {
       const old = before(change), { asked, specimen } = inFolder(old, C.mesh, C.store.state.sampling);
-      expect(asked).toEqual({ angles: false, measures: false, retouch: false, regions: true });
+      expect(asked).toEqual({ angles: false, measures: false, retouch: false, regions: true, sinuosity: false });
       expect(texts(specimen)).toEqual(finished);
       // it cannot be: what the file has, the rest empty
       expect(texts(withResults(old, asked!, null))['regions.csv']).toBe(finished['regions.csv']);
@@ -323,6 +323,52 @@ describe('a project file written before its results were out', { timeout: 30_000
     none.state.scars = [];
     delete none.derived.startRegions;
     expect(resultsToMeasure(batchSpecimen('x.ply', { project: none, measures: whole.measures }, []))).toBeNull();
+  });
+
+  it('a file of before stage 34p, without the edges\' waviness and roughness, or without where the regions lie and which of them the stations have beside them: measured again', () => {
+    for (const x of [T, coreOf()]) {
+      const whole = savedProject(x), sampling = folder((s) => addSamplingValue(s, 'edge', 10));
+      // (as the folder's distances ask for the angles of either anyway)
+      const finished = inFolder(batchSpecimen('x.ply', whole, []), x.mesh, sampling).specimen, want = texts(finished);
+      const before = (change: (d: any) => void): BatchSpecimen => { // eslint-disable-line @typescript-eslint/no-explicit-any
+        const derived = structuredClone(whole.project.derived);
+        change(derived);
+        return batchSpecimen('x.ply', { project: { ...whole.project, derived }, measures: whole.measures }, []);
+      };
+      const noWaves = before((d) => { delete d.edgeSinuosity; });
+      const noPlaces = (also: string[] = []) => before((d) => {
+        for (const k of ['stationRegions', ...also]) delete d[k];
+        d.regions.forEach((r: Record<string, unknown>) => delete r.centroid);
+      });
+      const asked = (s: BatchSpecimen) => resultsToMeasure(withSampling(s, sampling));
+      expect(asked(noWaves)).toMatchObject({ regions: false, sinuosity: true });
+      expect(asked(noPlaces())).toMatchObject({ regions: true, sinuosity: false });
+      for (const old of [noWaves, noPlaces(['edgeSinuosity'])]) {
+        const { specimen } = inFolder(old, x.mesh, sampling);
+        expect(texts(specimen)).toEqual(want);
+        expect(resultsToMeasure(specimen)).toBeNull();
+      }
+      // what they are measured again for is in the tables
+      const [row] = table([finished], 'edge_sinuosity.csv');
+      expect([Number(row.waviness_pct) >= 0, Number(row.sharp_pct) > 0, Number(row.extent) > 55]).toEqual([true, true, true]);
+      const beside = table([finished], 'edge_angles.csv');
+      expect(beside.length).toBeGreaterThan(100);
+      expect(beside.every((r) => r.region_left !== '' || r.region_right !== '')).toBe(true);
+      expect(table([finished], 'regions.csv').every((r) => r.centroid_z !== '')).toBe(true);
+      expect(table([finished], 'curves.csv').some((r) => r.sharp === 'true')).toBe(true);
+
+      // it cannot be measured: the row is there, without values
+      const lost = withResults(withSampling(noWaves, sampling), asked(noWaves)!, null);
+      const [empty] = table([lost], 'edge_sinuosity.csv');
+      expect([empty.curve_id, empty.extent, empty.waviness_pct, empty.roughness_pct, empty.sharp_pct]).toEqual([row.curve_id, '', '', '', '']);
+      expect(table([lost], 'curves.csv').every((r) => r.waviness === '' && r.sharp === '')).toBe(true);
+    }
+    // a curve that is not closed has nothing to measure: it is not asked for
+    const half = flake('half');
+    addCurveOfType(half, { anchors: [[0, 0, 0], [5, 0, 0]], points: [[0, 0, 0], [5, 0, 0]], anchorIndex: [0, 1], closed: false }, 'edge');
+    const file = savedProject({ store: half, mesh: T.mesh });
+    delete (file.project.derived as Record<string, unknown>).edgeSinuosity;
+    expect(resultsToMeasure(batchSpecimen('x.ply', file, []))).toBeNull();
   });
 
   it('whatever the order of the model\'s triangles: the page\'s tree has another than the file, and the tables are the same', () => {
@@ -354,7 +400,7 @@ describe('a project file written before its results were out', { timeout: 30_000
     for (const sampling of [defaultSampling(), folder((s) => setRetouchFitPct(s, 30))]) {
       const own = withSampling(old, sampling);
       expect(own.retouchIndices!.fitPct).toBe(15);
-      expect(resultsToMeasure(own)).toEqual({ angles: false, measures: false, retouch: true, regions: false });
+      expect(resultsToMeasure(own)).toEqual({ angles: false, measures: false, retouch: true, regions: false, sinuosity: false });
     }
     expect(texts(inFolder(old, T.mesh, defaultSampling()).specimen)).toEqual(texts(toolSaved));
     // nothing marked: 0 is what it is, by whatever fitted length

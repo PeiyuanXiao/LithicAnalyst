@@ -158,7 +158,7 @@ describe('the summary export by type', () => {
     for (const type of SPECIMEN_TYPES) {
       const out = exported(type);
       for (const name of ['edge_sharp.csv', 'edge_angle_means.csv', 'edge_angle_sweep.csv', 'flake_angle_sweep.csv', 'retouch_sections.csv', 'retouch_segments.csv']) expect(out.map((f) => f.suffix)).not.toContain(name);
-      for (const f of out) expect(f.text.split('\n')[0], f.suffix).not.toMatch(/nodule|sharp|mean_deg/);
+      for (const f of out) expect(f.text.split('\n')[0], f.suffix).not.toMatch(/nodule|sharp_length|mean_deg/);
     }
   });
 });

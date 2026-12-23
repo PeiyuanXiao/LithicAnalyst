@@ -108,7 +108,8 @@ test('of sharp edges, mean edge angles and a cortex sphere nothing is left, for 
     await page.evaluate(() => window.lithicanalyst.selectForTest('ring'));
     await page.locator('#app-mode-measure').click();
     await expect(page.locator('#edge-chart .edge-chart-line')).toHaveCount(1);
-    await expect(page.locator('#sec-nodule, [id^="nodule"], [id*="sharp"], [id^="edge-mean"], #edge-color')).toHaveCount(0);
+    // (the sharp part of an edge, in the card of its waviness and roughness, is another thing)
+    await expect(page.locator('#sec-nodule, [id^="nodule"], [id*="sharp"]:not([id^="sinuosity-"]), [id^="edge-mean"], #edge-color')).toHaveCount(0);
     const said = async (): Promise<string> => {
       const side = await page.locator('#sidebar').evaluate((e) => {
         for (const d of e.querySelectorAll('details')) d.open = true;
@@ -122,12 +123,12 @@ test('of sharp edges, mean edge angles and a cortex sphere nothing is left, for 
     };
     const en = await said();
     expect(en).toContain('Edge angles');
-    expect(en).not.toMatch(/sharp|\bmeans?\b|sphere|nodule/i);
+    expect(en).not.toMatch(/sharp (edge|length)|threshold|\bmeans?\b|sphere|nodule/i);
     await language('zh');
     await expect(page.locator('#app-mode-measure')).toContainText('测量');
     const zh = await said();
     expect(zh).toContain('边缘角度');
-    expect(zh).not.toMatch(/刃角|锋利|均值|拟合球/);
+    expect(zh).not.toMatch(/刃角|锋利(边缘|长度)|阈值|均值|拟合球/);
     await language('en');
   }
 });

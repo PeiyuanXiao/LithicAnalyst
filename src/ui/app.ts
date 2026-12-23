@@ -17,7 +17,7 @@ import { computePlane, type PlaneChoice, type PlaneResult, type RegionFit } from
 import { runSliced, runSync, slicedRunning, type Steps } from '../compute/steps';
 import { SNAP_MODES, type SnapMode } from '../compute/surfacePath';
 import { addSamplingValue, addSections, removeSamplingValue, setSamplingSweep, applyDefaultFrame, wantsDefaultFrame, importScars, addWorkingEdge, deleteWorkingEdge, generateWorkingEdges, otherWorkingEdgeStretch, updateWorkingEdge, addLandmark, completeCurveLoop, withPlatformEnds, withRetouchCurvesKept, deleteTechnologicalAxis, setGmConfig, setRegionRetouchLayer, setRetouchAxis, setRetouchFitPct, setRetouchFlip, placePlatformEnd, setSpecimenType, setTechnologicalAxis, setBsaEnds, setBsaLevel, TECHNOLOGICAL_FRAME, useBiconeCurve, deleteSymmetry, deleteLandmark, deleteSemilandmarkSet, addPlane, addRegion, addSequence, deleteCurve, deleteMeasurement, deletePlane, deleteRegion, deleteRelation, deleteScar, deleteSection, deleteSequence, fillRegions, relationBetween, setCurveAttribute, setRegionType, setRelation, setScarAttribute, setScarSequence, updateSection, updateSpecimen } from '../core/actions';
-import type { AutoMeasurements, GmDerived, MeshResults } from '../core/derived';
+import type { AutoMeasurements, EdgeSinuosityCurve, GmDerived, MeshResults } from '../core/derived';
 import { flipFrame, frameAxes, frameFromView, frameMatrix, frameWithVertical, modelFileFrame, rotateFrameAbout, turnedSource, type FrameAxes, type FrameAxis } from '../core/frame';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { annotationStatus, type StatusKey } from '../core/annotationStatus';
@@ -26,10 +26,10 @@ import { parseDefaultFrame, parseGmConfig, parseProjectFile, parseSampling, seri
 import { emptyProject, ProjectStore, type Change } from '../core/store';
 import { hasVector, retouchSettingsOf, scarsToCheck, type DefaultFrame, type SpecimenFrame, SAMPLING_KINDS, type RetouchAxisChoice, type Curve, type Measurement, type ProjectState, type RegionType, type Sampling, type SamplingKind, type Scar, type Section, type GmConfig, type MeshInfo, type TechnologicalAxis, type Vec3 } from '../core/types';
 import { autosaveAvailable, clearAutosave, readAutosave, readPref, writeAutosave, writePref } from '../io/autosave';
-import { configurationCsv, curveCsv, edgeAnglesCsv, flakeAnglesCsv, invasivenessCsv, retouchAnglesCsv, retouchRegionsCsv, retouchStationsCsv, flakesCsv, flakingSurfacesCsv, framesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv, type CsvOptions } from '../io/csv';
+import { configurationCsv, curveCsv, edgeAnglesCsv, edgeSinuosityCsv, flakeAnglesCsv, invasivenessCsv, retouchAnglesCsv, retouchRegionsCsv, retouchStationsCsv, flakesCsv, flakingSurfacesCsv, framesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv, type CsvOptions } from '../io/csv';
 import { buildLoadedMesh, extensionOf, MeshLoadError, readMeshFile, type LoadedMesh } from '../io/loadMesh';
 import { APP_DIR, baseName, DEFAULT_FRAME_FILE, GM_CONFIG_FILE, SAMPLING_FILE, folderPicker, igesFor, freshFolder, legacyProjectPathFor, projectPathFor, specimenIds, timeStamp, workspaceFromFiles, workspaceFromHandle, type DirectoryHandle, type Workspace } from '../io/workspace';
-import { batchOutputs, gmOutputs, batchSpecimens, isPrimary, resultsToMeasure, storedMeshResults, failuresCsv, manifestJson, savedMeasures, savedResultsUsable, withResults, withSampling, type BatchFailure, type BatchProject, type BatchSpecimen, type Manifest, type ModelMeasures } from '../io/batch';
+import { batchOutputsSteps, gmOutputs, batchSpecimens, isPrimary, resultsToMeasure, storedMeshResults, failuresCsv, manifestJson, savedMeasures, savedResultsUsable, withResults, withSampling, type BatchFailure, type BatchProject, type BatchSpecimen, type Manifest, type ModelMeasures } from '../io/batch';
 import { ProjectIndex, type IndexedProject } from '../io/projectIndex';
 import { createMeasurer, type MeshMeasurer } from '../io/meshMeasurer';
 import type { IgesCheck } from '../io/meshJobs';
@@ -60,14 +60,14 @@ import { chainEdges, scarBordersSteps, type ScarBorder } from '../compute/adjace
 import { BorderLayer } from '../render/borderLayer';
 import { arcLengths, landmarkName, landmarkTable, nearestArc, platformSides, pointAtArc, shownLandmarks, type LandmarkTable } from '../compute/landmarks';
 import { distanceToFaces, EPA_METHODS, FLAKE_PARAMETERS, flakeAngles, flakeMeasuresSteps, morphDimensionsSteps, platformReach, FLAKE_ANGLES, type EpaMethod, type FlakeAngleKind, type FlakeAngles, type FlakeMeasure, type FlakeMeasures, type FlakeResult, type MorphConstruction, type MorphDimensions } from '../compute/flake';
-import { coarseMeshMm, EDGE_ANGLE_METHODS, EDGE_ANGLE_PARAMETERS, edgeAnglesOnSteps, edgeCoverage, edgeSectionsSteps, pickPcts, reachFor, stationsBeyond, surfaceAverageStation, valuesAlongCurve, wayWithin, type EdgeAngleMethod, type EdgeAngleResult, type EdgeCurveInput, type EdgeSections, type SectionWay, type SurfaceAverage } from '../compute/edgeAngle';
+import { coarseMeshMm, EDGE_ANGLE_METHODS, EDGE_ANGLE_PARAMETERS, edgeAnglesOnSteps, edgeCoverage, edgeSectionsSteps, facesBeside, pickPcts, reachFor, stationsBeyond, surfaceAverageStation, valuesAlongCurve, wayWithin, type EdgeAngleMethod, type EdgeAngleResult, type EdgeCurveInput, type EdgeSections, type SectionWay, type SurfaceAverage } from '../compute/edgeAngle';
 import { allPcts, distanceAt, FLAKE_ANGLE_SAMPLING, SAMPLING_PARAMETERS, specimenSize, sweepValues, tooCoarseFor } from '../compute/sampling';
 import { expectedAngleRows, type ProjectResults } from '../compute/projectResults';
 import { CoverageLayer, type CoverageItem, type CoverageRole } from '../render/coverageLayer';
 import { EdgeSectionPage } from './edgeSectionPage';
 import { gmAnchorRows, gmLandPairs, gmMissingInputs, gmSteps, type GmMissing, type GmResult } from '../compute/gm';
 import { anchorsHashOf, gmCacheKey, gmConfigSummary, gmInUse, gmManifest, gmStanding, GM_TEMPLATE_PARAMETERS, layPatchSteps, regionsHashOf, sameGmConfig, usesTemplate } from '../compute/gmTemplate';
-import { bandGroupsOf, facePieces, inLowerLayer, regionFitsSteps, regionPieces, regionSourceOf, retouchLayerPieces, startRegionsOf, upperComponentsOf, type StartRegion } from '../compute/projectRegions';
+import { bandGroupsOf, facePieces, inLowerLayer, regionFitsSteps, regionPieces, regionSourceOf, retouchLayerPieces, startRegionsOf, STATION_SIDE_PARAMETERS, stationRegionsOf, stationSideDistance, upperComponentsOf, type StartRegion, type StationRegions } from '../compute/projectRegions';
 import { TPS_PARAMETERS } from '../compute/tps';
 import type { TriangleBvh } from '../compute/triangleBvh';
 import { retouchSectionsSteps, sectionAtStation, type RetouchAngleResult, type RetouchPiece, type StationSection } from '../compute/retouchAngle';
@@ -106,7 +106,8 @@ import { dot, sub } from '../core/vec';
 import { agreementCsv, agreementSummaryCsv } from '../io/csv';
 import type { HitProvider } from '../tools/tool';
 import { facesOfPiecesSteps, overPiecesSteps, pieceSeedSteps, piecesBesideSteps, joinOpenEndsSteps, JOIN_REACH_EDGES, polylineEdgesSteps, regionsSteps, resolveRegions, scarCandidates, smallerPieceSteps, startPiece, type ArrowEnds, type CurveEnd, type JoinedCurves, type Partition, type RegionResult, type RegionTotals } from '../compute/regions';
-import { dimensionsHint, flakeAngleHint, flakeHint, MEASURE_HINT_PARAMETERS, stationsHint, surfaceAverageHint, symmetryHint, wholeModelHint, type MeasureHint } from '../compute/measureHint';
+import { dimensionsHint, flakeAngleHint, flakeHint, MEASURE_HINT_PARAMETERS, sinuosityHint, stationsHint, surfaceAverageHint, symmetryHint, wholeModelHint, type MeasureHint, type SinuosityItem } from '../compute/measureHint';
+import { edgeSinuositySteps, edgeWaves, SINUOSITY_PARAMETERS, type EdgeSinuosity } from '../compute/sinuosity';
 import { HintLayer } from '../render/hintLayer';
 import { assembleCurve, curveSegments } from '../core/curveGeometry';
 
@@ -327,7 +328,7 @@ type ProfilePage = (typeof PROFILE_PAGES)[number];
 
 /** A curve's edge angles as kept: what they depend on (`key`), its stations' sections, and the angles of the distances computed so far (those taken away too, for undo). */
 /** What a project file stores as results (`derived`), by what computes it on the page; the symmetry references have a worker of their own (`SymmetryRunner`). */
-type StoredResult = 'measures' | 'regions' | 'planes' | 'flake' | 'gm' | 'edgeAngles' | 'retouchAngles' | 'retouchIndices';
+type StoredResult = 'measures' | 'regions' | 'planes' | 'flake' | 'gm' | 'edgeAngles' | 'edgeSinuosity' | 'retouchAngles' | 'retouchIndices';
 
 interface EdgeAngleEntry {
   key: string;
@@ -703,6 +704,9 @@ export class App implements AppApi {
   private edgeAt: { curveId: string; position: number } | null = null;
   private flakeAnglesKept: { flake: FlakeResult; key: string; angles: FlakeAngles } | null = null;
   private edgeToken = 0;
+  /** Each measured curve's waviness and roughness, and the line they were computed from. */
+  private sinuosityResults = new Map<string, { points: Vec3[]; closed: boolean; result: EdgeSinuosity }>();
+  private sinuosityToken = 0;
   /** The method the edge angles are shown by (chart, colours): a preference, never in the file; all are exported. */
   edgeMethod: EdgeAngleMethod = savedMethod('edgeMethod', EDGE_ANGLE_METHODS);
   /** The method a flake's EPA and bulb angle are shown by: a preference too. */
@@ -1930,8 +1934,12 @@ export class App implements AppApi {
       this.rails = null;
       this.updatePartition();
       this.scheduleEdgeAngles();
+      this.scheduleSinuosity();
     }
-    if (c.kind === 'curves' || c.kind === 'reset') this.scheduleEdgeAngles();
+    if (c.kind === 'curves' || c.kind === 'reset') {
+      this.scheduleEdgeAngles();
+      this.scheduleSinuosity();
+    }
     if (['flake', 'specimen', 'reset'].includes(c.kind)) this.scheduleRetouchIndices();
     if (c.kind === 'sampling') this.samplingChanged();
     if (c.kind === 'gm') this.keepFolderGm();
@@ -2061,7 +2069,7 @@ export class App implements AppApi {
     if (hint) {
       const css = getComputedStyle(document.documentElement);
       const colour = (name: string) => css.getPropertyValue(name).trim();
-      layer!.show(hint, { current: colour('--accent'), other: colour('--hint-other'), otherHalo: colour('--hint-other-halo') }, loaded!.offset, loaded!.geometry.getAttribute('position') as THREE.BufferAttribute, loaded!.geometry.index!, fadeIn);
+      layer!.show(hint, { current: colour('--accent'), second: colour('--hint-second'), other: colour('--hint-other'), otherHalo: colour('--hint-other-halo') }, loaded!.offset, loaded!.geometry.getAttribute('position') as THREE.BufferAttribute, loaded!.geometry.index!, fadeIn);
     } else layer?.clear(true);
     this.paintHintRows();
   }
@@ -2079,7 +2087,9 @@ export class App implements AppApi {
         const row = el.parentElement as HTMLTableRowElement;
         const head = row.querySelector('th');
         if (head) lit.add(head);
-        const col = el.closest('table')?.tHead?.rows[0]?.cells[el.cellIndex];
+        // (a cell before it may stand for several columns)
+        const at = [...row.cells].slice(0, el.cellIndex).reduce((n, c) => n + c.colSpan, 0);
+        const col = el.closest('table')?.tHead?.rows[0]?.cells[at];
         if (col) lit.add(col);
       }
     }
@@ -2116,6 +2126,13 @@ export class App implements AppApi {
       case 'edge': {
         const c = this.store.curve(item), r = this.edgeAngleResult(item);
         return c && r && !this.isHidden(c.id) ? stationsHint(this.lineOf(c), r.stations) : null;
+      }
+      // an edge's waviness, its roughness or its sharp part (`curve|item`): the lines it was measured between
+      case 'sinuosity': {
+        const [id, what] = item.split('|');
+        const r = this.isHidden(id) ? undefined : this.sinuosityResults.get(id);
+        const waves = r?.closed ? edgeWaves(r.points) : null;
+        return waves ? sinuosityHint(what as SinuosityItem, waves, r!.result) : null;
       }
       // the surface average at one station and distance (`curve|station|%`): its two groups of triangles
       case 'edgesfa': {
@@ -2196,8 +2213,10 @@ export class App implements AppApi {
     const st = this.store.state;
     if (!this.isCore() || st.configuration.model !== 'bicone' || this.configResult || !this.hasMesh()) return null;
     const ref = biconeRefOf(st);
-    if (!this.measureBase || (ref && this.symmetry.hasSource(ref.id) && !this.symmetry.shown(ref, this.loaded?.offset ?? null).done.sides)) return 'computing';
-    return this.measureBase.topology.closed === false ? 'not_closed' : 'split_invalid';
+    const sides = ref && this.symmetry.hasSource(ref.id) ? this.symmetry.shown(ref, this.loaded?.offset ?? null) : null;
+    if (!this.measureBase || (sides && !sides.done.sides)) return 'computing';
+    if (this.measureBase.topology.closed === false) return 'not_closed';
+    return sides?.now?.reasons.volume === 'curve_crosses' ? 'curve_crosses' : 'split_invalid';
   }
 
   symmetryUpHint(curveId: string): Vec3 {
@@ -3442,7 +3461,7 @@ export class App implements AppApi {
   }
 
   private meshResults(): MeshResults {
-    return { unfinished: this.resultsDue(), measurements: this.auto, vertices: this.vertexAxes(), regions: this.regions, startRegions: this.startRegions(), symmetry: this.symmetryValues(), box: this.configBox, flake: this.flake, flakeAngles: this.flakeAngles(), regionFits: this.regionFits, edgeAngles: this.edgeAngleCurves(), retouchAngles: this.retouchAngleCurves(), retouchIndices: this.retouchIndex?.indices ?? null, gm: this.gm, workingEdges: this.workingEdgeDetails().map((d) => d.row) };
+    return { unfinished: this.resultsDue(), measurements: this.auto, vertices: this.vertexAxes(), regions: this.regions, startRegions: this.startRegions(), stationRegions: this.stationRegions(), symmetry: this.symmetryValues(), box: this.configBox, flake: this.flake, flakeAngles: this.flakeAngles(), regionFits: this.regionFits, edgeAngles: this.edgeAngleCurves(), edgeSinuosity: this.edgeSinuosityCurves(), retouchAngles: this.retouchAngleCurves(), retouchIndices: this.retouchIndex?.indices ?? null, gm: this.gm, workingEdges: this.workingEdgeDetails().map((d) => d.row) };
   }
 
   regionInfo(): { results: RegionResult[]; totals: RegionTotals } | null {
@@ -3466,6 +3485,18 @@ export class App implements AppApi {
   private startRegions(): StartRegion[] | null {
     const up = this.upper;
     return up && this.surfaceSnap ? startRegionsOf(this.store.state, this.upperComponent, (v) => this.startPieceIn(up.partition, up.boundary, v)) : null;
+  }
+
+  /** The regions beside the stations of the curves measured; null before the layers are known. */
+  private stationRegions(): StationRegions[] | null {
+    const loaded = this.loaded, base = this.measureBase, lower = this.partition;
+    if (!loaded || !base || !lower) return null;
+    const far = stationSideDistance(base.meanEdge, this.specimenSizeS());
+    const curves = this.store.state.curves.flatMap((c) => {
+      const sections = this.edgeResults.get(c.id)?.sections;
+      return sections ? [{ curveId: c.id, faces: facesBeside(sections, far, loaded.orientationSign < 0 ? -1 : 1) }] : [];
+    });
+    return stationRegionsOf(this.store.state, { lower, upper: this.upper?.partition ?? null, lowerComponent: this.seedComponent, upperComponent: this.upperComponent }, curves);
   }
 
   /** The triangle closest to a point (original coordinates), or −1. */
@@ -4202,6 +4233,10 @@ export class App implements AppApi {
   }
 
   // ------------------------------------------------------------ edge angles
+
+  edgeSinuosity(curveId: string): EdgeSinuosity | null {
+    return this.sinuosityResults.get(curveId)?.result ?? null;
+  }
 
   edgeAngleResult(curveId: string): EdgeAngleResult | null {
     return this.edgeResults.get(curveId)?.result ?? null;
@@ -5350,6 +5385,40 @@ export class App implements AppApi {
     this.refreshHint();
   }
 
+  // ------------------------------------------------------------ waviness and roughness
+
+  /** Measure them again shortly: nothing but the curves and the mesh counts, neither the unit nor the distances. */
+  private scheduleSinuosity(): void {
+    this.deriveSoon('edgeSinuosity', 40, () => this.updateSinuosity());
+  }
+
+  /** The waviness and roughness of the curves whose angles are measured (in slices), of those whose line changed. The last request wins. */
+  private async updateSinuosity(): Promise<void> {
+    const token = ++this.sinuosityToken, loaded = this.loaded;
+    if (!loaded) return;
+    const st = this.store.state, g = loaded.geometry;
+    const mesh = { positions: g.getAttribute('position').array, normals: g.getAttribute('normal').array, offset: loaded.offset };
+    const curves = st.curves.filter((c) => measuresEdgeAngle(c, st.specimen.type));
+    for (const id of [...this.sinuosityResults.keys()]) if (!curves.some((c) => c.id === id)) this.sinuosityResults.delete(id);
+    for (const { id, points, closed } of curves) {
+      const had = this.sinuosityResults.get(id);
+      if (had?.points === points && had.closed === closed) continue;
+      const result = await runSliced(edgeSinuositySteps({ points, closed }, mesh));
+      if (token !== this.sinuosityToken || this.loaded !== loaded) return;
+      this.sinuosityResults.set(id, { points, closed, result });
+    }
+    this.sidebar.refresh('sinuosity');
+    this.refreshHint();
+  }
+
+  /** The curves' waviness and roughness as the derived results hold them. */
+  private edgeSinuosityCurves(): EdgeSinuosityCurve[] {
+    return this.store.state.curves.flatMap((c) => {
+      const r = this.edgeSinuosity(c.id);
+      return r ? [{ curveId: c.id, ...r }] : [];
+    });
+  }
+
   // ------------------------------------------------------------ working edges
 
   workingEdgeDetails(): WorkingEdgeDetail[] {
@@ -5927,15 +5996,15 @@ export class App implements AppApi {
   /** Which piece each region's seed falls in; areas, totals and conflicts; repaint. */
   private resolveRegionsNow(): void {
     let part = this.partition;
-    const base = this.measureBase;
-    if (!part || !base) return;
+    const base = this.measureBase, loaded = this.loaded;
+    if (!part || !base || !loaded) return;
     const st = this.store.state;
     this.applyBands();
     part = this.partition ?? part;
     this.seedComponent = st.regions.map((r) => (!this.inLowerLayer(st, r) ? -1 : r.curveId ? (this.bandPiece.get(r.id) ?? -1) : this.componentAt(r.seed)));
     const up = this.upper;
     this.upperComponent = up ? this.upperComponents(st, up.partition, this.platformOutline() ? (this.platformAuto?.seed ?? null) : null) : st.regions.map(() => -1);
-    this.regions = resolveRegions(st.regions, this.seedComponent, part, base.surfaceArea, up && !this.isGeneric() ? { component: this.upperComponent, partition: up.partition, over: up.over } : null);
+    this.regions = resolveRegions(st.regions, this.seedComponent, part, base.surfaceArea, up && !this.isGeneric() ? { component: this.upperComponent, partition: up.partition, over: up.over } : null, loaded.offset);
     const conflicts = this.regions.results.filter((r) => r.conflict).map((r) => r.id).join(',');
     if (conflicts && conflicts !== this.conflictKey) this.feedback.toast(t('toast.regionConflict'), 'warn', 4000);
     this.conflictKey = conflicts;
@@ -6564,7 +6633,7 @@ export class App implements AppApi {
       folder: this.workspace?.name ?? null,
       kind,
       options,
-      parameters: { flake: FLAKE_PARAMETERS, symmetry: SYMMETRY_PARAMETERS, edgeAngle: EDGE_ANGLE_PARAMETERS, measuredLine: MEASURED_LINE_PARAMETERS, retouchIndex: RETOUCH_INDEX_PARAMETERS, workingEdge: WORKING_EDGE_PARAMETERS, sampling: { ...SAMPLING_PARAMETERS, settings: this.folderSampling ?? this.store.state.sampling }, gm: gmConfigSummary(this.folderGm ?? this.store.state.gm), gmTemplate: GM_TEMPLATE_PARAMETERS, tps: TPS_PARAMETERS, normalFrame: NORMAL_FRAME, ...(this.workspace ? { defaultFrame: this.defaultFrame() } : {}) },
+      parameters: { flake: FLAKE_PARAMETERS, symmetry: SYMMETRY_PARAMETERS, edgeAngle: EDGE_ANGLE_PARAMETERS, stationRegion: STATION_SIDE_PARAMETERS, edgeSinuosity: SINUOSITY_PARAMETERS, measuredLine: MEASURED_LINE_PARAMETERS, retouchIndex: RETOUCH_INDEX_PARAMETERS, workingEdge: WORKING_EDGE_PARAMETERS, sampling: { ...SAMPLING_PARAMETERS, settings: this.folderSampling ?? this.store.state.sampling }, gm: gmConfigSummary(this.folderGm ?? this.store.state.gm), gmTemplate: GM_TEMPLATE_PARAMETERS, tps: TPS_PARAMETERS, normalFrame: NORMAL_FRAME, ...(this.workspace ? { defaultFrame: this.defaultFrame() } : {}) },
       gm: this.gmManifestOfOpen(),
       duplicateNames: this.wsDuplicates,
     };
@@ -6619,7 +6688,9 @@ export class App implements AppApi {
       if (batch.cancelled) return;
       // (one entry a specimen, in their order)
       listed.forEach((x, i) => (x.surface_slab_mm = measured[i].edgeAngles[0]?.slab_mm ?? null));
-      for (const f of batchOutputs(measured, { excelBom: bom })) await sink.put(f.suffix, f.text);
+      const files = await runSliced(batchOutputsSteps(measured, { excelBom: bom }));
+      if (batch.cancelled) return;
+      for (const f of files) await sink.put(f.suffix, f.text);
       // the same points on every flake (each model's first project file)
       await this.gmOfFolder(measured.filter(isPrimary), this.folderGm ?? this.store.state.gm, measurer, failures);
       const gm = gmOutputs(measured, { excelBom: bom });
@@ -6878,7 +6949,7 @@ export class App implements AppApi {
               csv('flaking-surfaces', t('export.flakingSurfaces'), 'flaking_surfaces.csv', !!this.configResult?.surfaces.length, () => flakingSurfacesCsv(st, this.configResult, opts)),
             ]
           : []),
-        csv('curves', t('export.curvesCsv'), 'curves.csv', st.curves.length > 0, () => curveCsv(st, opts)),
+        csv('curves', t('export.curvesCsv'), 'curves.csv', st.curves.length > 0, () => curveCsv(st, opts, this.edgeSinuosityCurves())),
         csv('regions', t('export.regions'), 'regions.csv', !!this.regions?.results.length, () => regionsCsv(st, this.regions?.results ?? [], opts)),
         frames,
         ...(this.isGeneric()
@@ -6933,18 +7004,20 @@ export class App implements AppApi {
         ...csv(edge.key, t(edge.label), edge.name, allPcts(st.sampling.edge).length > 0 && this.edgeAngleCurves().length > 0, () => this.edgeAnglesText(opts)),
         ...expected(edge),
       };
+      const sinuosity = csv('edge-sinuosity', t('export.edgeSinuosity'), 'edge_sinuosity.csv', st.curves.some((c) => measuresEdgeAngle(c, st.specimen.type)), () => edgeSinuosityCsv(st, this.edgeSinuosityCurves(), opts));
       return [
-        // a flake's files; a core and a generic specimen have edge angles alone
+        // a flake's files; a core and a generic specimen have their edges' alone
         ...(this.isFlake()
           ? [
               csv('flakes', t('export.flakes'), 'flakes.csv', !!this.flake, () => flakesCsv(st, this.flake?.measures ?? null, opts, indices)),
               { ...csv(flake.key, t(flake.label), flake.name, !!this.flake && allPcts(st.sampling.edge).length + allPcts(st.sampling.bulb).length > 0, () => this.flakeAnglesText(opts)), ...expected(flake) },
               edgeAngles,
+              sinuosity,
               csv('retouch-angles', t('export.retouchAngles'), 'retouch_angles.csv', this.retouchAngleCurves().length > 0, () => retouchAnglesCsv(st, this.retouchAngleCurves(), opts)),
               ...retouchFiles(),
               workingEdges(),
             ]
-          : [edgeAngles]),
+          : [edgeAngles, sinuosity]),
         csv('measurements', t('export.measurements'), 'measurements.csv', !!this.auto, () => measurementsCsv(st, this.auto, opts, this.regions?.totals ?? null, this.currentFile())),
         frames,
         csv('manual', t('export.manualMeasurements'), 'manual_measurements.csv', st.measurements.length > 0, () => manualMeasurementsCsv(st, opts)),
@@ -6967,7 +7040,7 @@ export class App implements AppApi {
   /** edge_angles.csv and flake_angles.csv of the open specimen: at the distances added, and a sweep's. */
   private async edgeAnglesText(opts: CsvOptions): Promise<string> {
     const st = this.store.state;
-    return edgeAnglesCsv(st, takesSweep(st, 'edge') ? await this.sweptEdgeAngles() : this.edgeAngleCurves(), opts);
+    return edgeAnglesCsv(st, takesSweep(st, 'edge') ? await this.sweptEdgeAngles() : this.edgeAngleCurves(), opts, this.stationRegions());
   }
 
   private flakeAnglesText(opts: CsvOptions): string {
@@ -8531,6 +8604,8 @@ export class App implements AppApi {
     this.flakeToken++;
     this.edgeResults.clear();
     this.edgeToken++;
+    this.sinuosityResults.clear();
+    this.sinuosityToken++;
     this.edgeAt = null;
     this.samplingTyped = { edge: null, bulb: null };
     this.coverageLayer?.clear();
@@ -9401,6 +9476,8 @@ export class App implements AppApi {
       setBsaLevel: (mm: number) => setBsaLevel(this.store, mm),
       /** A curve's edge angles (null: not measured, or no unit stated). */
       edgeAngles: (curveId: string) => this.edgeAngleResult(curveId),
+      edgeSinuosity: (curveId: string) => this.edgeSinuosity(curveId),
+      exportEdgeSinuosityCsvText: () => edgeSinuosityCsv(this.store.state, this.edgeSinuosityCurves(), { excelBom: false }),
       /** What the edge-angle colours show (null: none), and the two ends of their scale. */
       edgeColors: () => (this.edgeColorKey ? { key: this.edgeColorKey, min: this.edgeLegend?.querySelector('#edge-legend-min')?.textContent ?? null, max: this.edgeLegend?.querySelector('#edge-legend-max')?.textContent ?? null } : null),
       exportEdgeAnglesCsvText: () => this.edgeAnglesText({ excelBom: false }),
@@ -9474,7 +9551,7 @@ export class App implements AppApi {
       configPanelShown: () => !!this.configEl && !this.configEl.hidden,
       exportConfigurationCsvText: () => configurationCsv(this.store.state, this.configResult, { excelBom: false }),
       exportFlakingSurfacesCsvText: () => flakingSurfacesCsv(this.store.state, this.configResult, { excelBom: false }),
-      exportCurvesCsvText: () => curveCsv(this.store.state, { excelBom: false }),
+      exportCurvesCsvText: () => curveCsv(this.store.state, { excelBom: false }, this.edgeSinuosityCurves()),
       autoMeasurements: () => this.auto,
       /** Tests: when the flake's card warns of a sparse mesh round P (mm; null: as set). */
       setMeshWarnMm: (mm: number | null) => {

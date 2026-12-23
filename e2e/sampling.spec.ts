@@ -276,7 +276,7 @@ test('a sweep: how many values, none over fifty; in the export alone, among the 
   await expect(page.locator('.modal')).toHaveCount(0);
   const out = await exportFile(page, 'edge-angles');
   expect(out.name).toBe('t4_edge_angles.csv');
-  expect(out.text.split('\n')[0]).toBe('specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg,working_edge');
+  expect(out.text.split('\n')[0]).toBe('specimen_id,curve_id,curve_type,station,position,x,y,z,region_left,region_right,distance_pct,distance,method,angle_deg,working_edge');
   const rows = parseCsv(out.text);
   expect(rows).toHaveLength(expected);
   // at each station from the least to the greatest, each value once

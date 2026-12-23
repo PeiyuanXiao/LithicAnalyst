@@ -257,7 +257,7 @@ describe('the settings as data', () => {
   });
 });
 
-const ANGLES: ResultsAsked = { angles: true, measures: false, retouch: false, regions: false };
+const ANGLES: ResultsAsked = { angles: true, measures: false, retouch: false, regions: false, sinuosity: false };
 type Angles = NonNullable<ProjectResults['angles']>;
 
 describe('which curves are measured', () => {
@@ -331,7 +331,7 @@ describe('the tables', () => {
   it('edge_angles.csv: a sweep\'s rows among those of the values added, a station\'s distances smallest first, each once', () => {
     const { store, angles } = both;
     const text = edgeAnglesCsv(store.state, angles.edge, plain), rows = table(text);
-    expect(headOf(text)).toBe('specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg,working_edge');
+    expect(headOf(text)).toBe('specimen_id,curve_id,curve_type,station,position,x,y,z,region_left,region_right,distance_pct,distance,method,angle_deg,working_edge');
     const { stations } = angles.edge[0];
     // 10 % is both an added value and one of the sweep
     const pcts = ['5', '10', '12.5', '15', '20', '25'];

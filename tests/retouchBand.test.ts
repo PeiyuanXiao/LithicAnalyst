@@ -130,12 +130,13 @@ describe('bands and pieces', () => {
     expect(groups.has('b')).toBe(false);
   });
 
-  const part = (): Partition => ({ region: Uint32Array.from([0, 1, 2, 1, 3]), count: 4, areas: Float64Array.from([1, 2, 3, 4]) });
+  const part = (): Partition => ({ region: Uint32Array.from([0, 1, 2, 1, 3]), count: 4, areas: Float64Array.from([1, 2, 3, 4]), moments: Float64Array.from([1, 0, 2, 4, 4, 4, 6, 3, 0, 0, 8, 4]) });
 
-  it('pieces made one: their triangles and their area together, the others numbered on', () => {
+  it('pieces made one: their triangles, their area and where it lies together, the others numbered on', () => {
     const { partition, map } = mergePieces(part(), [[0, 2]]);
     expect(partition.count).toBe(3);
     expect([...partition.areas]).toEqual([4, 2, 4]);
+    expect([...partition.moments]).toEqual([7, 3, 2, 4, 4, 4, 0, 8, 4]);
     expect([...partition.region]).toEqual([0, 1, 0, 1, 2]);
     expect([...map]).toEqual([0, 1, 0, 2]);
   });

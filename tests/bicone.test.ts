@@ -18,9 +18,9 @@ const mesh = bicone(R, UP, DOWN, SEG, 6);
 const point = (v: number): Vec3 => [mesh.positions[3 * v], mesh.positions[3 * v + 1], mesh.positions[3 * v + 2]];
 const rim = Array.from({ length: SEG }, (_, j) => point(mesh.rim + j));
 
-/** The sides of the rim's symmetry reference, A toward +z (as the app parts them along a closed curve), before any swap. */
-function rimSymmetry(m = mesh): Required<SymmetryComputed> {
-  const chain: number[] = [];
+/** The sides of the rim's symmetry reference, A toward +z (as the app parts them along a closed curve), before any swap; `more`: edges the curve goes along besides. */
+function rimSymmetry(m = mesh, more: number[] = []): Required<SymmetryComputed> {
+  const chain: number[] = [...more];
   for (let j = 0; j < SEG; j++) chain.push(m.rim + j, m.rim + ((j + 1) % SEG));
   const closed = meshTopology(m.index, m.positions.length / 3).closed;
   const sm = runSync(symmetryMeshSteps(m.positions, m.index, closed));
@@ -115,6 +115,28 @@ describe('choosing the curve', () => {
 });
 
 describe('bicone', () => {
+  it('a curve that goes round a triangle on its way still has its two volumes; one that crosses itself has none', () => {
+    const { store } = setup();
+    scarAt(store, 0, true);
+    const ref = biconeRefOf(store.state)!;
+    const from = (c: Required<SymmetryComputed>) => biconeVolumes(store.state, [symmetryValues(ref, c, [0, 0, 0])]);
+    // the ring above the rim: a triangle on the rim with its corner there (0.08 % of the surface)
+    const above = mesh.rim - SEG;
+    const slip = rimSymmetry(mesh, [above + 7, mesh.rim + 7, above + 7, mesh.rim + 8]);
+    const v = from(slip)!, plain = rimSplit();
+    expect(v.upper + v.lower).toBeCloseTo(plain.upper + plain.lower, 6);
+    // (closed to the mean of the curve's 97 points, one of them now 1.7 above the rim)
+    expect(Math.abs(v.upper / plain.upper - 1)).toBeLessThan(0.002);
+    const r = computeBicone(store.state, v)!;
+    expect(Math.abs(r.upperHeight - UP)).toBeLessThan(0.02);
+    expect(Math.abs(r.lowerHeight - DOWN)).toBeLessThan(0.02);
+    // round ten squares of the band above the rim
+    const strip = [above + 10, mesh.rim + 10, above + 20, mesh.rim + 20, ...Array.from({ length: 10 }, (_, j) => [above + 10 + j, above + 11 + j]).flat()];
+    const crossed = rimSymmetry(mesh, strip);
+    expect(crossed.sides).toMatchObject({ volumes: null, areas: null, volumeReason: 'curve_crosses', areaReason: 'curve_crosses' });
+    expect(from(crossed)).toBeNull();
+  });
+
   it('takes the base from the reference’s curve and the heights from its volumes; swapped, they change places', () => {
     const { store, result } = setup();
     scarAt(store, 0, true);

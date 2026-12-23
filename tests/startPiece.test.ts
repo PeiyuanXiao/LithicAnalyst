@@ -149,7 +149,7 @@ describe('the scars of a core drawn by hand, a millimetre off at most', () => {
       const [a, b, pole] = corners(k.outline), edge = toward(a, b, 0.12 + 0.76 * random());
       arrowOf(s, edge, onward(edge, pole, 8));
     }
-    const { startRegions } = runSync(projectResultsSteps(s.state, { positions: c.positions, index: c.index, offset: [0, 0, 0] }, { angles: false, measures: false, retouch: false, regions: true })).regions!;
+    const { startRegions } = runSync(projectResultsSteps(s.state, { positions: c.positions, index: c.index, offset: [0, 0, 0] }, { angles: false, measures: false, retouch: false, regions: true, sinuosity: false })).regions!;
     expect(startRegions.map((x) => x.regionId)).toEqual(c.scars.map((k) => (k.side === 'up' ? flaking.id : platform.id)));
   });
 });

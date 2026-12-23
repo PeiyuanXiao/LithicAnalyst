@@ -78,8 +78,11 @@ export function mergePieces(part: Partition, groups: ReadonlyArray<readonly numb
   let count = 0;
   for (let i = 0; i < part.count; i++) if (into[i] === i) numbered[i] = count++;
   const map = Int32Array.from(into, (t) => numbered[t]);
-  const areas = new Float64Array(count);
-  for (let i = 0; i < part.count; i++) areas[map[i]] += part.areas[i];
+  const areas = new Float64Array(count), moments = new Float64Array(3 * count);
+  for (let i = 0; i < part.count; i++) {
+    areas[map[i]] += part.areas[i];
+    for (let k = 0; k < 3; k++) moments[3 * map[i] + k] += part.moments[3 * i + k];
+  }
   const region = Uint32Array.from(part.region, (r) => map[r]);
-  return { partition: { region, count, areas }, map };
+  return { partition: { region, count, areas, moments }, map };
 }

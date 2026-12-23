@@ -72,6 +72,8 @@ export interface LithicApi {
     typed: number | null;
     segments: Array<{ segment: number; model: number[] }> | null;
   };
+  edgeSinuosity(curveId: string): import('../src/compute/sinuosity').EdgeSinuosity | null;
+  exportEdgeSinuosityCsvText(): string;
   edgeAngles(curveId: string): import('../src/compute/edgeAngle').EdgeAngleResult | null;
   edgeColors(): { key: string; min: string | null; max: string | null } | null;
   /** (a sweep that is on is measured for it) */

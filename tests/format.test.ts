@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DIGITS, fmtCount, fmtNum, fmtQuantity, MISSING, quantityUnit } from '../src/core/format';
+import { DIGITS, fmtCount, fmtNum, fmtQuantity, fmtShare, MISSING, quantityUnit } from '../src/core/format';
 
 describe('number formatting', () => {
   it('writes fixed decimals without thousands separators', () => {
@@ -26,13 +26,18 @@ describe('number formatting', () => {
   });
 
   it('gives each kind of quantity its own decimals', () => {
-    expect(DIGITS).toEqual({ length: 3, coord: 3, area: 2, volume: 2, angle: 1, ratio: 3 });
+    expect(DIGITS).toEqual({ length: 3, coord: 3, area: 2, volume: 2, percent: 2, angle: 1, ratio: 3 });
     expect(fmtQuantity('length', 20)).toBe('20.000');
     expect(fmtQuantity('coord', -1.23456)).toBe('-1.235');
     expect(fmtQuantity('area', 2800)).toBe('2800.00');
     expect(fmtQuantity('volume', 8000)).toBe('8000.00');
     expect(fmtQuantity('angle', 37.24)).toBe('37.2');
     expect(fmtQuantity('ratio', 0.92857)).toBe('0.929');
+    expect(fmtQuantity('percent', 0.92714)).toBe('0.93');
+  });
+
+  it('writes a share of a whole in whole percent', () => {
+    expect([fmtShare(88.9), fmtShare(0), fmtShare(100), fmtShare(null)]).toEqual(['89%', '0%', '100%', '—']);
   });
 
   it('writes counts with thousands separators', () => {
@@ -54,6 +59,7 @@ describe('number formatting', () => {
     expect(quantityUnit('angle', 'mm')).toBe('°');
     expect(quantityUnit('angle', '')).toBe('°');
     expect(quantityUnit('ratio', 'mm')).toBe('');
+    expect(quantityUnit('percent', '')).toBe('%');
     // no stated unit, none shown
     expect(quantityUnit('length', '')).toBe('');
     expect(quantityUnit('area', '')).toBe('');

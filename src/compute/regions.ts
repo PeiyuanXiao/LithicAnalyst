@@ -290,21 +290,25 @@ export interface Partition {
   count: number;
   /** Surface area of each region. */
   areas: Float64Array;
+  /** Of each region the sum of its triangles' centres, each by its area (three numbers a region, the positions' coordinates): over the area, its centroid. */
+  moments: Float64Array;
 }
 
-/** Regions of the surface separated by the `barrier` edges, with their areas. */
+/** Regions of the surface separated by the `barrier` edges, with their areas and where they lie. */
 export function* regionsSteps(positions: ArrayLike<number>, index: ArrayLike<number>, edges: EdgeTable, barrier: ArrayLike<number>): Steps<Partition> {
   const { region, count } = yield* partitionFacesSteps(index, barrier, edges);
-  const areas = new Float64Array(count);
+  const areas = new Float64Array(count), moments = new Float64Array(3 * count);
   const p = positions;
   for (let t = 0; 3 * t + 2 < index.length; t++) {
     if (t % YIELD_EVERY === 0) yield;
     const a = 3 * index[3 * t], b = 3 * index[3 * t + 1], c = 3 * index[3 * t + 2];
     const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
     const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
-    areas[region[t]] += 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+    const r = region[t], area = 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+    areas[r] += area;
+    for (let k = 0; k < 3; k++) moments[3 * r + k] += (area * (p[a + k] + p[b + k] + p[c + k])) / 3;
   }
-  return { region, count, areas };
+  return { region, count, areas, moments };
 }
 
 /** The pieces a line borders: `barrier` its mesh edges, as vertex pairs (only the pieces the line touches: a mesh may have others apart from it). */
@@ -449,6 +453,8 @@ export interface RegionResult {
   scarId: string | null;
   /** Area of the piece of surface holding the seed (null when the seed is off the mesh). */
   area: number | null;
+  /** The centroid of that piece's triangles by their area, original coordinates (it need not lie on the surface); null as the area is, or for a piece without area. */
+  centroid: Vec3 | null;
   /** Another region's seed lies in the same piece (of the same layer). */
   conflict: boolean;
   /** The upper region this one lies in (its id); null in the upper layer, or where there is none. */
@@ -483,9 +489,10 @@ export interface UpperLayer {
  * Regions from their seeds: `component[i]` is the piece of surface holding the seed of `regions[i]` (−1
  * when none), in the layer the region belongs to. Upper regions go by `upper`, when given; a lower region
  * then knows the upper region it lies in. Within a layer a piece counts once in the totals, for the first
- * region in it; the layers overlap, so an area may count in both. The user's own types have no total.
+ * region in it; the layers overlap, so an area may count in both. The user's own types have no total. `offset`:
+ * from the positions' coordinates to the original ones.
  */
-export function resolveRegions(regions: readonly Region[], component: readonly number[], partition: Partition, totalArea: number, upper: UpperLayer | null = null): { results: RegionResult[]; totals: RegionTotals } {
+export function resolveRegions(regions: readonly Region[], component: readonly number[], partition: Partition, totalArea: number, upper: UpperLayer | null = null, offset: Vec3 = [0, 0, 0]): { results: RegionResult[]; totals: RegionTotals } {
   const isUp = (r: Region) => !!upper && isUpperRegion(r.type);
   const piece = (i: number) => (isUp(regions[i]) ? upper!.component[i] : component[i]);
   const owner = new Map<number, number>();
@@ -498,7 +505,8 @@ export function resolveRegions(regions: readonly Region[], component: readonly n
   const results = regions.map((r, i) => {
     const c = piece(i);
     const up = isUp(r);
-    const area = c < 0 ? null : (up ? upper!.partition : partition).areas[c];
+    const part = up ? upper!.partition : partition;
+    const area = c < 0 ? null : part.areas[c];
     const above = !up && upper && c >= 0 ? ownerUp.get(upper.over[c]) : undefined;
     return {
       id: r.id,
@@ -506,6 +514,7 @@ export function resolveRegions(regions: readonly Region[], component: readonly n
       type: r.type,
       scarId: r.scarId,
       area,
+      centroid: area ? (offset.map((o, k) => o + part.moments[3 * c + k] / area) as Vec3) : null,
       conflict: c >= 0 && regions.some((o, j) => j !== i && isUp(o) === up && piece(j) === c),
       parent: above === undefined ? null : regions[above].id,
       retouchLayer: r.type === 'retouch' ? r.retouchLayer ?? 1 : null,

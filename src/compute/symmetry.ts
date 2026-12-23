@@ -4,7 +4,7 @@ import { dot, normalize, scale } from '../core/vec';
 import { buildEdgesSteps, fitPlane, type EdgeTable } from './meshGeometry';
 import type { PlaneResult } from './planes';
 import { weightedQuantile } from './robust';
-import { splitByLoopSteps, splitByPlaneSteps, type SplitParts, type SplitResult } from './split';
+import { LOOP_FRAGMENT_SHARE, splitByLoopSteps, splitByPlaneSteps, type SplitParts, type SplitResult } from './split';
 import { YIELD_EVERY, type Steps } from './steps';
 import { triangleBvhSteps, type TriangleBvh } from './triangleBvh';
 
@@ -24,6 +24,8 @@ export const SYMMETRY_PARAMETERS = {
   DEVIATION_QUANTILE: 0.95,
   /** A side with less than this share of the surface is empty: the plane does not cut the mesh. */
   EMPTY_SIDE_SHARE: 1e-9,
+  /** A piece of the surface a closed curve goes round besides its two sides belongs to one of them when it is no larger a share of the surface; else the curve crosses itself. */
+  LOOP_FRAGMENT_SHARE,
   /** Inside or not: the crossings of a ray along each (none along an axis), odd = inside, the majority of the three. Unit vectors. */
   SYM_RAY_DIRECTIONS: [
     [0.826439, 0.441721, 0.349116],
@@ -32,8 +34,8 @@ export const SYMMETRY_PARAMETERS = {
   ],
 } as const;
 
-/** Why a value is empty: no plane from the source; the mesh is open (volume and shape); the plane leaves one side empty. */
-export type SymmetryReason = 'no_source' | 'not_closed' | 'no_cut';
+/** Why a value is empty: no plane from the source; the mesh is open (volume and shape); the plane leaves one side empty; the curve crosses itself, so that it has more sides than two. */
+export type SymmetryReason = 'no_source' | 'not_closed' | 'no_cut' | 'curve_crosses';
 
 export interface SymmetryPlane {
   point: Vec3;
@@ -327,16 +329,21 @@ export interface DeviationStats {
 export function* symmetrySidesSteps(m: SymmetryMesh, input: SymmetryInput, progress?: Progress): Steps<SymmetrySides> {
   const plane: SymmetryPlane = { point: [...input.plane.point] as Vec3, normal: normalize(input.plane.normal) };
   const nv = m.positions.length / 3, nt = m.index.length / 3;
-  let split: SplitResult | null;
-  if (input.chain) split = input.chain.length >= 3 ? yield* counted(splitByLoopSteps(m.positions, m.index, m.edges, input.chain, plane.normal), (3 * nt) / YIELD_EVERY + 4, progress, 0, 1) : null;
-  else split = yield* counted(splitByPlaneSteps(m.positions, m.index, plane.point, plane.normal), (nv + nt) / YIELD_EVERY, progress, 0, 1);
+  let split: SplitResult | null = null;
+  let without: SymmetryReason = 'no_cut';
+  if (!input.chain) split = yield* counted(splitByPlaneSteps(m.positions, m.index, plane.point, plane.normal), (nv + nt) / YIELD_EVERY, progress, 0, 1);
+  else if (input.chain.length >= 3) {
+    const parted = yield* counted(splitByLoopSteps(m.positions, m.index, m.edges, input.chain, plane.normal), (3 * nt) / YIELD_EVERY + 4, progress, 0, 1);
+    if (parted === 'curve_crosses') without = parted;
+    else split = parted;
+  }
   const totalArea = split ? split.areas.upper + split.areas.lower : 0;
   const cut = !!split && Math.min(split.areas.upper, split.areas.lower) > SYMMETRY_PARAMETERS.EMPTY_SIDE_SHARE * totalArea;
   return {
     volumes: cut && input.closed ? [split!.upper, split!.lower] : null,
     areas: cut ? [split!.areas.upper, split!.areas.lower] : null,
-    volumeReason: !cut ? 'no_cut' : input.closed ? null : 'not_closed',
-    areaReason: cut ? null : 'no_cut',
+    volumeReason: !cut ? without : input.closed ? null : 'not_closed',
+    areaReason: cut ? null : without,
     parts: split?.parts ?? null,
   };
 }

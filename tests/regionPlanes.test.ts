@@ -101,7 +101,7 @@ describe('a plane for each region of a type', () => {
     expect(rows.every((r) => r.scar_id && !r.curve_ids)).toBe(true);
     rows.forEach((r, i) => expect(Number(r.area)).toBeCloseTo(pieces.lower.areas[pieces.lowerComponent[i]], 5));
     // (as the table of the regions has them)
-    const { results } = runSync(projectResultsSteps(s.state, { positions: c.positions, index: c.index, offset: [0, 0, 0] }, { angles: false, measures: false, retouch: false, regions: true })).regions!;
+    const { results } = runSync(projectResultsSteps(s.state, { positions: c.positions, index: c.index, offset: [0, 0, 0] }, { angles: false, measures: false, retouch: false, regions: true, sinuosity: false })).regions!;
     expect(rowsOf(regionsCsv(s.state, results, { excelBom: false })).map((r) => r.area)).toEqual(rows.map((r) => r.area));
     // no reference: none of the three
     expect(referencePlane(s.state)).toBeNull();
@@ -233,7 +233,7 @@ describe('the region of the upper layer an arrow starts in', () => {
     return s;
   };
   const starts = (s: ProjectStore) => {
-    const r = runSync(projectResultsSteps(s.state, { positions: FLAT.positions, index: FLAT.index, offset: [0, 0, 0] }, { angles: false, measures: false, retouch: false, regions: true })).regions!;
+    const r = runSync(projectResultsSteps(s.state, { positions: FLAT.positions, index: FLAT.index, offset: [0, 0, 0] }, { angles: false, measures: false, retouch: false, regions: true, sinuosity: false })).regions!;
     return rowsOf(scarVectorCsv(s.state, { excelBom: false }, null, r.startRegions)).map((x) => x.start_region);
   };
 

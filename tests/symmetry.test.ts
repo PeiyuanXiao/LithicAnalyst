@@ -26,6 +26,7 @@ import { measurementsCsv, symmetryCsv } from '../src/io/csv';
 import { gmLandPairsCsv } from '../src/io/landmarks';
 import { pageBackend, type SymmetryReply, type SymmetryRequest } from '../src/io/symmetryJobs';
 import { SYMMETRY_CACHE_SIZE, SymmetryRunner, type SymmetryModel } from '../src/ui/symmetryRunner';
+import { gridCube } from './gridCube';
 import { flakeT1, reordered, S_BODY, sphere, symmetryS1, symmetryS2, T1, type Mesh } from './meshes';
 
 /** S1: an ellipsoid of three different half-axes, symmetric about each coordinate plane; S2: with a bump on its +X end. */
@@ -214,14 +215,35 @@ describe('the three symmetries', () => {
     expect(v.deviationMean!).toBeGreaterThan(A);
   });
 
+  it('along a closed curve: a few triangles it goes round cost nothing; a curve that crosses itself leaves the three empty and says so', () => {
+    const { mesh, ring, block } = gridCube(40);
+    const along = (chain: number[]) => valuesOf(runSync(symmetrySteps(prepared(mesh), { plane: { point: [0, 0, 0.5], normal: [0, 0, 1] }, chain, closed: true })));
+    const plain = along(ring(30));
+    expect([plain.volumeSymmetry, plain.areaSymmetry]).toEqual([expect.closeTo(1 / 3, 5), expect.closeTo(0.5, 5)]);
+    const slip = along([...ring(30), ...block(20, 22, 30, 31)]);
+    expect(slip.reasons).toEqual({ volume: null, area: null, shape: null, deviation: null });
+    expect(slip.volumeA! + slip.volumeB!).toBeCloseTo(8, 6);
+    expect(slip.areaSymmetry).toBeCloseTo(plain.areaSymmetry!, 9);
+    expect(Math.abs(slip.volumeSymmetry! - plain.volumeSymmetry!)).toBeLessThan(0.001);
+    // (the shape goes by the plane: the same)
+    expect(slip.shapeSymmetry).toBe(plain.shapeSymmetry);
+    expect(slip.shapeSymmetry).not.toBeNull();
+    const eight = along([...block(5, 15, 5, 15), ...block(15, 25, 15, 25)]);
+    expect([eight.volumeSymmetry, eight.areaSymmetry, eight.shapeSymmetry, eight.volumeA, eight.areaA]).toEqual([null, null, null, null, null]);
+    expect(eight.reasons).toEqual({ volume: 'curve_crosses', area: 'curve_crosses', shape: 'curve_crosses', deviation: null });
+    expect(eight.deviationMean).not.toBeNull();
+    // as a project file has it
+    expect(storedSymmetry({ symmetry: { refs: [JSON.parse(JSON.stringify(eight))] } }, { symmetry: [] })).toEqual([eight]);
+  });
+
   it('the parameters are named and as asked', () => {
-    expect(SYMMETRY_PARAMETERS).toMatchObject({ SYM_OVERLAP_SAMPLES: 50000, SYM_DEVIATION_SAMPLES: 50000, DEVIATION_QUANTILE: 0.95, EMPTY_SIDE_SHARE: 1e-9 });
+    expect(SYMMETRY_PARAMETERS).toMatchObject({ SYM_OVERLAP_SAMPLES: 50000, SYM_DEVIATION_SAMPLES: 50000, DEVIATION_QUANTILE: 0.95, EMPTY_SIDE_SHARE: 1e-9, LOOP_FRAGMENT_SHARE: 0.001 });
     // three unit directions, none along an axis
     for (const d of SYMMETRY_PARAMETERS.SYM_RAY_DIRECTIONS) {
       expect(Math.hypot(...d)).toBeCloseTo(1, 5);
       for (const x of d) expect(Math.abs(x)).toBeGreaterThan(0.1);
     }
-    expect(Object.keys(SYMMETRY_PARAMETERS).sort()).toEqual(['DEVIATION_QUANTILE', 'EMPTY_SIDE_SHARE', 'SYM_DEVIATION_SAMPLES', 'SYM_OVERLAP_SAMPLES', 'SYM_RAY_DIRECTIONS']);
+    expect(Object.keys(SYMMETRY_PARAMETERS).sort()).toEqual(['DEVIATION_QUANTILE', 'EMPTY_SIDE_SHARE', 'LOOP_FRAGMENT_SHARE', 'SYM_DEVIATION_SAMPLES', 'SYM_OVERLAP_SAMPLES', 'SYM_RAY_DIRECTIONS']);
   });
 
   it('the weighted quantile', () => {

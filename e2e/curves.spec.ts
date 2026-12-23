@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { offCrest, OFFSET, ROOF, roofPly, roofPoint, type Vec3 } from './fixtures/meshes';
 import { counts, curveClick, dist, draftLength, expect, exportAvailable, exportFile, fileMenu, loadMesh, openApp, parseCsv, state, test, toScreen, viewFromTop } from './helpers';
 
-const CURVE_CSV_HEADER = 'specimen_id,curve_id,point_index,x,y,z,arc_length,anchor,closed,length,type,note,unit';
+const CURVE_CSV_HEADER = 'specimen_id,curve_id,point_index,x,y,z,arc_length,anchor,waviness,roughness,sharp,closed,length,type,note,unit';
 
 /** Screen position `px` pixels to the right of the ridge, at model height y. */
 async function besideRidge(page: Page, y: number, px: number): Promise<{ x: number; y: number }> {

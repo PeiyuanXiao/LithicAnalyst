@@ -23,6 +23,34 @@ function triangleArea(p: ArrayLike<number>, a: number, b: number, c: number): nu
   return 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
 }
 
+/**
+ * The vertices' unit normals: the sum of their triangles' normals by area. The same numbers, to the last bit, as the open model's
+ * (three.js `computeVertexNormals`, kept in 32 bits as they are added up), for where there is no view: the batch worker.
+ */
+export function* vertexNormalsSteps(positions: ArrayLike<number>, index: ArrayLike<number>): Steps<Float32Array> {
+  const p = positions, out = new Float32Array(positions.length);
+  for (let t = 0; t + 2 < index.length; t += 3) {
+    if (t % YIELD_EVERY === 0) yield;
+    const a = 3 * index[t], b = 3 * index[t + 1], c = 3 * index[t + 2];
+    const ux = p[c] - p[b], uy = p[c + 1] - p[b + 1], uz = p[c + 2] - p[b + 2];
+    const vx = p[a] - p[b], vy = p[a + 1] - p[b + 1], vz = p[a + 2] - p[b + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    for (const v of [a, b, c]) {
+      out[v] += nx;
+      out[v + 1] += ny;
+      out[v + 2] += nz;
+    }
+  }
+  for (let v = 0; v + 2 < out.length; v += 3) {
+    if (v % YIELD_EVERY === 0) yield;
+    const x = out[v], y = out[v + 1], z = out[v + 2], k = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+    out[v] = x * k;
+    out[v + 1] = y * k;
+    out[v + 2] = z * k;
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- edges
 
 /** The undirected edges of a triangle mesh. */

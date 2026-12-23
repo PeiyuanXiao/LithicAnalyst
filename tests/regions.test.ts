@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildAdjacency } from '../src/compute/curvature';
 import { buildEdges, surfaceArea } from '../src/compute/meshGeometry';
 import { polylineEdges, regionsSteps, resolveRegions, scarCandidates, startPiece } from '../src/compute/regions';
+import { mergePieces } from '../src/compute/retouchBand';
 import { runSync } from '../src/compute/steps';
 import { PathSearch } from '../src/compute/surfacePath';
 import { addRegion, addScarVector, deleteRegion, setRegionScar, setRegionType, setRelation } from '../src/core/actions';
@@ -59,6 +60,29 @@ describe('regions bounded by curves', () => {
     expect(runSync(regionsSteps(b.positions, b.index, edges, open)).count).toBe(1);
   });
 
+  it('know where they lie: a face of the box is about its centre, and moves with the mesh; pieces taken together weigh by their areas', () => {
+    const face: Vec3[] = [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
+    const part = runSync(regionsSteps(b.positions, b.index, edges, polylineEdges(face, true, nearest, edges, path)));
+    const s = new ProjectStore();
+    addRegion(s, [0.1, 0.1, 1], 'cortex', null);
+    addRegion(s, [0.1, 0.1, -1], 'joint', null);
+    // (and one whose place is not on the mesh)
+    addRegion(s, [9, 9, 9], 'damage', null);
+    const at = [part.region[faceOf([0, 0, 1])], part.region[faceOf([0, 0, -1])], -1];
+    const near = (got: Vec3 | null, want: Vec3) => got!.forEach((x, k) => expect(x).toBeCloseTo(want[k], 9));
+    for (const offset of [[0, 0, 0], [120, -45, 3]] as Vec3[]) {
+      const { results } = resolveRegions(s.state.regions, at, part, 24, null, offset);
+      expect(results.map((r) => r.area)).toEqual([4, 20, null]);
+      near(results[0].centroid, [offset[0], offset[1], offset[2] + 1]);
+      // the other five faces: four about the middle, one at −1
+      near(results[1].centroid, [offset[0], offset[1], offset[2] - 1 / 5]);
+      expect(results[2].centroid).toBeNull();
+    }
+    const { partition: whole } = mergePieces(part, [[0, 1]]);
+    expect([whole.count, ...whole.areas]).toEqual([1, 24]);
+    whole.moments.forEach((x) => expect(x).toBeCloseTo(0, 9));
+  });
+
   it('take their type from seeds, count each piece once, and flag two seeds in one piece', () => {
     const s = new ProjectStore();
     const arrow = addScarVector(s, { start: [0, 0, 1], end: [0.5, 0, 1], startNormal: [0, 0, 1], endNormal: [0, 0, 1] });
@@ -102,7 +126,7 @@ describe('regions bounded by curves', () => {
     expect(back.regions).toEqual(s.state.regions);
     expect(back.nextRegionNumber).toBe(4);
 
-    expect(regionsCsv(s.state, results, { excelBom: false })).toBe('specimen_id,region_id,type,scar_id,area,unit,parent_region,retouch_layer,note\n,R1,scar,S1,12,mm,,,\n,R2,cortex,,12,mm,,,\n');
+    expect(regionsCsv(s.state, results, { excelBom: false })).toBe('specimen_id,region_id,type,scar_id,area,unit,centroid_x,centroid_y,centroid_z,parent_region,retouch_layer,note\n,R1,scar,S1,12,mm,0,0,0.666667,,,\n,R2,cortex,,12,mm,0,0,-0.666667,,,\n');
     expect(measurementsCsv(s.state, null, { excelBom: false }, totals).split('\n')[1].endsWith(',12,12,0,0,0.5,')).toBe(true);
   });
 });

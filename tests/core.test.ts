@@ -383,15 +383,15 @@ describe('curves in the project', () => {
     setCurveAttribute(s, open.id, 'type', 'ridge');
     addCurve(s, loopShape());
     const lines = curveCsv(s.state, { excelBom: false }).trimEnd().split('\n');
-    expect(lines[0]).toBe('specimen_id,curve_id,point_index,x,y,z,arc_length,anchor,closed,length,type,note,unit');
+    expect(lines[0]).toBe('specimen_id,curve_id,point_index,x,y,z,arc_length,anchor,waviness,roughness,sharp,closed,length,type,note,unit');
     expect(lines.length).toBe(1 + 6 + 5);
-    expect(lines[1]).toBe('LB-1023,C1,0,0,0,0,0,true,false,5,ridge,,mm');
-    expect(lines[2]).toBe('LB-1023,C1,1,1,0,0,1,false,false,5,ridge,,mm');
-    expect(lines[6]).toBe('LB-1023,C1,5,5,0,0,5,true,false,5,ridge,,mm');
+    expect(lines[1]).toBe('LB-1023,C1,0,0,0,0,0,true,,,,false,5,ridge,,mm');
+    expect(lines[2]).toBe('LB-1023,C1,1,1,0,0,1,false,,,,false,5,ridge,,mm');
+    expect(lines[6]).toBe('LB-1023,C1,5,5,0,0,5,true,,,,false,5,ridge,,mm');
     // a new curve's type is not filled in; the user's own text is written as typed
-    expect(lines[7]).toBe('LB-1023,C2,0,0,0,0,0,true,true,8,,,mm');
+    expect(lines[7]).toBe('LB-1023,C2,0,0,0,0,0,true,,,,true,8,,,mm');
     setCurveAttribute(s, s.state.curves[1].id, 'type', 'retouch, inverse');
-    expect(curveCsv(s.state, { excelBom: false }).split('\n')[7]).toBe('LB-1023,C2,0,0,0,0,0,true,true,8,"retouch, inverse",,mm');
+    expect(curveCsv(s.state, { excelBom: false }).split('\n')[7]).toBe('LB-1023,C2,0,0,0,0,0,true,,,,true,8,"retouch, inverse",,mm');
     expect(curveCsv(s.state, { excelBom: true }).charCodeAt(0)).toBe(0xfeff);
   });
 });

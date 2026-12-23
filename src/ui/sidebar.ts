@@ -59,6 +59,8 @@ import { BACK_RIDGE, BICONE_ROLES, CONFIG_MODELS, CONFIG_ROLES, CURVE_FIELDS, cu
 import { biconeRefOf, edgeCurves, isBicone, soleEdgeCurve, type BiconeResult } from '../compute/bicone';
 import type { SymmetryReason, SymmetryValues } from '../compute/symmetry';
 import { EDGE_ANGLE_METHODS, type EdgeAngleMethod, type EdgeAngleResult } from '../compute/edgeAngle';
+import type { SinuosityItem } from '../compute/measureHint';
+import type { EdgeSinuosity } from '../compute/sinuosity';
 import { RETOUCH_ANGLE_METHODS, type RetouchAngleResult } from '../compute/retouchAngle';
 import type { RetouchSummaryKey } from '../compute/retouchIndex';
 import { FLAKE_ANGLE_SAMPLING, parsePct } from '../compute/sampling';
@@ -70,7 +72,7 @@ import { FLAKE_TEMPLATE_PATCHES, gmConfigSummary, GM_TEMPLATE_PARAMETERS, usesTe
 import { landmarkName, platformSides, shownLandmarks } from '../compute/landmarks';
 import type { ConfigurationResult, FlakingSurface } from '../compute/configuration';
 import { SECTION_DIRECTIONS, SECTION_MIDDLE_PCT, SECTION_QUARTERS, type SectionDirection } from '../compute/sectionPlane';
-import { fmtCount, fmtDuration, fmtNum, fmtPct, fmtQuantity, fmtSampling, MISSING, quantityUnit, type Quantity } from '../core/format';
+import { fmtCount, fmtDuration, fmtNum, fmtPct, fmtQuantity, fmtSampling, fmtShare, MISSING, quantityUnit, type Quantity } from '../core/format';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { vectorLength } from '../core/store';
 import { deleteWorkingEdge, updateWorkingEdge } from '../core/actions';
@@ -104,7 +106,7 @@ import { keepFocus } from './boxes';
 /** The trash can, in the danger colour. */
 const deleteButton = (id: string, onClick: () => void) => iconButton(ICONS.trash, t('arrows.delete'), onClick, { id, danger: true });
 
-export type RefreshKind = 'hidden' | 'retouch' | 'station' | 'all' | 'flake' | 'edge' | 'arrows' | 'curves' | 'measurements' | 'measure' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'configuration' | 'compare' | 'workspace' | 'symmetry' | 'figure' | 'selection' | 'specimen' | 'display' | 'mesh' | 'mode' | 'symmetryProgress' | 'figurePreview' | 'sectionDrag' | 'sampling' | 'edgeStation';
+export type RefreshKind = 'hidden' | 'retouch' | 'station' | 'all' | 'flake' | 'edge' | 'sinuosity' | 'arrows' | 'curves' | 'measurements' | 'measure' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'configuration' | 'compare' | 'workspace' | 'symmetry' | 'figure' | 'selection' | 'specimen' | 'display' | 'mesh' | 'mode' | 'symmetryProgress' | 'figurePreview' | 'sectionDrag' | 'sampling' | 'edgeStation';
 
 interface Section {
   el: HTMLElement;
@@ -1028,6 +1030,9 @@ const emptyGroup = (title: string, why: string, id?: string): HTMLElement =>
     h('div', { class: 'measure-group-empty' }, h('h3', { class: 'measure-group-title' }, title), h('span', { class: 'measure-empty-dash' }, MISSING), h('span', { class: 'measure-empty-why' }, why)),
   );
 
+/** The same without a title: "—" and why. */
+const emptyLine = (why: string, id?: string): HTMLElement => h('div', { class: 'measure-group-empty', id }, h('span', { class: 'measure-empty-dash' }, MISSING), h('span', { class: 'measure-empty-why' }, why));
+
 /** The one reason all these values are empty for, or null (one has a value, or they are empty for different reasons, or for none said). */
 function oneReason(values: ReadonlyArray<number | null>, reasons: ReadonlyArray<string | undefined>): string | null {
   if (!values.length || values.some((v) => v !== null)) return null;
@@ -1046,6 +1051,10 @@ interface MeasureCell {
   reason?: string;
   /** How it is written, when not as the row or the table says (a ratio in a row of volumes). */
   kind?: Quantity;
+  /** What is written instead. */
+  text?: string;
+  /** Empty in so many columns together: the reason stands there with the dash. */
+  span?: number;
 }
 
 /**
@@ -1053,10 +1062,11 @@ interface MeasureCell {
  * its unit (no cell repeats it). Each cell is a measure of its own: the pointer on it or the focus shows how it was taken, a
  * click fixes that; its row's name and its column's head are lit with it. A cell null: no measure there (left blank).
  */
-function measureTable(id: string, corner: string, kind: Quantity, columns: string[], rows: Array<{ head: string; kind?: Quantity; cells: Array<MeasureCell | null> }>): HTMLTableElement {
+function measureTable(id: string, corner: string, kind: Quantity, columns: string[], rows: Array<{ head: string | HTMLElement[]; kind?: Quantity; cells: Array<MeasureCell | null> }>): HTMLTableElement {
   const cell = (c: MeasureCell | null, rowKind: Quantity | undefined) => {
     if (!c) return h('td', { class: 'is-blank' });
-    const td = h('td', { class: `num${c.value === null ? ' is-missing' : ''}`, id: c.id, 'aria-label': c.label }, fmtQuantity(c.kind ?? rowKind ?? kind, c.value));
+    if (c.span) return h('td', { class: 'measure-why', id: c.id, colspan: c.span }, emptyLine(c.reason ?? ''));
+    const td = h('td', { class: `num${c.value === null ? ' is-missing' : ''}`, id: c.id, 'aria-label': c.label }, c.text ?? fmtQuantity(c.kind ?? rowKind ?? kind, c.value));
     if (c.value !== null) {
       td.dataset.hint = c.hint;
       td.tabIndex = 0;
@@ -1068,7 +1078,7 @@ function measureTable(id: string, corner: string, kind: Quantity, columns: strin
     'table',
     { class: 'measure-table', id },
     h('thead', {}, h('tr', {}, h('th', { scope: 'col', class: 'measure-corner' }, corner), ...columns.map((c) => h('th', { scope: 'col' }, c)))),
-    h('tbody', {}, ...rows.map((r) => h('tr', {}, h('th', { scope: 'row', class: 'measure-row-head' }, r.head), ...r.cells.map((c) => cell(c, r.kind))))),
+    h('tbody', {}, ...rows.map((r) => h('tr', {}, h('th', { scope: 'row', class: 'measure-row-head' }, ...[r.head].flat()), ...r.cells.map((c) => cell(c, r.kind))))),
   );
 }
 
@@ -1448,6 +1458,41 @@ function edgeAngleSection(api: AppApi): Section {
   };
   refresh('all');
   return { el, refresh };
+}
+
+/**
+ * The waviness and roughness of the closed edges among the curves whose angles are measured, and how much of each is sharp: a row for each
+ * of these curves. One that has no such values says why in their place; when none has any, and all for one reason, a line does.
+ */
+function edgeSinuositySection(api: AppApi): Section {
+  const { el, body } = section('edge-sinuosity', t('sec.edgeSinuosity'));
+  const box = h('div', { class: 'measure-groups', id: 'edge-sinuosity' });
+  body.append(box);
+  watchHints(api, box);
+  const flash = valueFlash(api, box);
+  const measured = () => api.store.state.curves.filter((c) => measuresEdgeAngle(c, api.store.state.specimen.type));
+  const rowOf = (c: Curve, r: EdgeSinuosity | null, why: string | undefined) => {
+    const cell = (what: SinuosityItem, more: Partial<MeasureCell> = {}): MeasureCell => ({ id: `sinuosity-${c.id}-${what}`, hint: `sinuosity:${c.id}|${what}`, value: r?.[what] ?? null, label: `${c.label} ${t(`sinuosity.${what}`)}`, ...(r ? {} : { text: '…' }), ...more });
+    const sharp = cell('sharp', r ? { text: fmtShare(r.sharp) } : {});
+    // (open: nothing at all; no sharp part: 0% of it is)
+    const cells = !why ? [cell('waviness'), cell('roughness'), sharp] : r?.sharp == null ? [cell('waviness', { reason: why, span: 3 })] : [cell('waviness', { reason: why, span: 2 }), sharp];
+    return { head: [h('span', { class: 'chip chip-line', style: `--chip:${curveColor(c)}` }), h('span', { class: 'mono' }, c.label)], cells };
+  };
+  const refresh = (kind: RefreshKind) => {
+    if (!['all', 'mesh', 'curves', 'specimen', 'sinuosity'].includes(kind)) return;
+    rebuildHints(api, box, () => {
+      const rows = measured().map((c) => {
+        const r = api.edgeSinuosity(c.id);
+        return { c, r, why: r?.empty ? t(`sinuosity.reason.${r.empty}`) : undefined };
+      });
+      const one = oneReason(rows.map(({ r }) => r?.sharp ?? null), rows.map(({ why }) => why));
+      if (one) box.append(emptyLine(one, 'edge-sinuosity-empty'));
+      else if (rows.length) box.append(measureTable('edge-sinuosity-table', t('sinuosity.unit'), 'percent', [t('sinuosity.waviness'), t('sinuosity.roughness'), t('sinuosity.sharp')], rows.map(({ c, r, why }) => rowOf(c, r, why))));
+    });
+    flash();
+  };
+  refresh('all');
+  return { el, refresh, visible: () => measured().length > 0 };
 }
 
 /** The lines of a curve's retouch layers in a method: one per layer and side of the edge. */
@@ -2486,7 +2531,7 @@ function configurationPanel(api: AppApi): Section & { pill: HTMLElement } {
     swap.hidden = !bicone || !current;
     const reason = api.configStatus();
     status.hidden = !reason;
-    const reasons = { computing: 'config.computing', not_closed: 'config.notClosed', split_invalid: 'config.splitInvalid' } as const;
+    const reasons = { computing: 'config.computing', not_closed: 'config.notClosed', split_invalid: 'config.splitInvalid', curve_crosses: 'symmetry.reason.curve_crosses' } as const;
     status.textContent = reason ? t(reasons[reason]) : '';
     const wasHidden = sketch.hidden;
     sketch.hidden = traits.hidden = !!reason;
@@ -3890,6 +3935,7 @@ const SECTIONS: Array<[(api: AppApi) => Section, AppMode[]]> = [
   [flakeSection, ['measure']],
   [measureAutoSection, ['measure']],
   [edgeAngleSection, ['measure']],
+  [edgeSinuositySection, ['measure']],
   [measureManualSection, ['measure']],
   [planesSection, ['measure']],
   [symmetrySection, ['measure']],

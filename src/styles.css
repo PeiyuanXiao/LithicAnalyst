@@ -26,6 +26,8 @@
   /* the grey of what goes with a measure's drawing, and its edge */
   --hint-other: #686866;
   --hint-other-halo: #ffffff;
+  /* a second line drawn with the one in the accent: what the value is measured from. The same in both shells, as the model it lies on is */
+  --hint-second: #1f5fbf;
   --danger: #b3261e;
   --danger-line: #e0a9a3;
   --ok: #2e7322;
@@ -2683,6 +2685,19 @@ input[type="checkbox"]:disabled {
 /* a cell with no measure in it: nothing in it */
 .measure-table td.is-blank {
   padding: 0;
+}
+
+/* a row named by a curve: its colour before its label */
+.measure-row-head .chip {
+  display: inline-block;
+  margin-right: 8px;
+  vertical-align: middle;
+}
+
+/* several columns empty for one reason: "—" and why, ending where the numbers do */
+.measure-why .measure-group-empty {
+  justify-content: flex-end;
+  white-space: nowrap;
 }
 
 [data-hint]:focus-visible {

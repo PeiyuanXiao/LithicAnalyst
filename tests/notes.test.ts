@@ -81,9 +81,9 @@ describe('notes on regions, landmarks and working edges', () => {
     setWorkingEdgeNote(store, e.id, 'notch');
     addSemilandmarkSet(store, c.id, 3);
     const st = store.state;
-    const regions = regionsCsv(st, [{ id: r.id, label: r.label, type: 'cortex', scarId: null, area: 4, conflict: false, parent: null, retouchLayer: null }], plain).trim().split('\n');
+    const regions = regionsCsv(st, [{ id: r.id, label: r.label, type: 'cortex', scarId: null, area: 4, centroid: [1, 2, 0.5], conflict: false, parent: null, retouchLayer: null }], plain).trim().split('\n');
     expect(regions[0].endsWith(',retouch_layer,note')).toBe(true);
-    expect(regions[1]).toBe('A1,R1,cortex,,4,mm,,,"cortex, rolled"');
+    expect(regions[1]).toBe('A1,R1,cortex,,4,mm,1,2,0.5,,,"cortex, rolled"');
     const lm = landmarksCsv(st, landmarkTable(st), plain).trim().split('\n');
     expect(lm[0]).toBe('specimen_id,index,name,kind,set_id,x,y,z,note');
     expect(lm[1]).toBe('A1,1,LM1,fixed,,2,0,0,apex');

@@ -83,7 +83,7 @@ export type DisplayAspect = 'height' | 'symmetry' | 'retouch' | 'gm' | 'light' |
 export type ConfigPick = import('../core/fields').ConfigFace | import('../core/fields').BiconeCone;
 
 /** Why the bicone shows nothing: its symmetry reference is being computed, the mesh is not closed, or the curve gives no volumes. */
-export type ConfigStatus = 'computing' | 'not_closed' | 'split_invalid';
+export type ConfigStatus = 'computing' | 'not_closed' | 'split_invalid' | 'curve_crosses';
 
 /** What the retouch mode's chart of the layers shows: one of their methods. */
 export type EdgeChartMethod = import('../compute/retouchAngle').RetouchAngleMethod;
@@ -292,6 +292,8 @@ export interface AppApi {
   facesOpen(): boolean;
   /** A curve's edge angles (null: not measured, or not yet). */
   edgeAngleResult(curveId: string): import('../compute/edgeAngle').EdgeAngleResult | null;
+  /** A curve's waviness and roughness (null: not measured, or not yet). */
+  edgeSinuosity(curveId: string): import('../compute/sinuosity').EdgeSinuosity | null;
   /** The mesh's mean edge length in mm when it is too coarse for the surface average at a distance, in % of S (null: it is not). */
   coarseMesh(pct: number): number | null;
   /** The method the chart and the colours show. */

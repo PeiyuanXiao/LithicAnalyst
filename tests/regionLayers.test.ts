@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildEdges, type EdgeTable } from '../src/compute/meshGeometry';
-import { flakeFacePieces, overPiecesSteps, polylineEdges, regionsSteps, resolveRegions, type Partition } from '../src/compute/regions';
+import { flakeFacePieces, overPiecesSteps, polylineEdges, regionsSteps, resolveRegions, type Partition, type RegionResult } from '../src/compute/regions';
 import { runSync } from '../src/compute/steps';
 import { addCurve, addRegion, addScarVector, deleteCurve, deleteTechnologicalAxis, setCurveAttribute, setCurveEdgeAngle, setRegionScar, setRegionType, setSpecimenType, setTechnologicalAxis } from '../src/core/actions';
 import { customValue, isBoundaryCurve, isUpperRegion, keyedOptions, measuresEdgeAngle, numberKeyField, REGION_FIELDS } from '../src/core/fields';
@@ -107,26 +107,26 @@ describe('two layers of regions', () => {
     expect(flakeFacePieces(upper, platform, -1)).toEqual({ ventral: -1, dorsal: -1 });
     expect(flakeFacePieces(upper, platform, platform)).toEqual({ ventral: -1, dorsal: -1 });
     // only the platform and the rest: nothing to tell the two faces apart
-    const two: Partition = { region: new Uint32Array(0), count: 2, areas: Float64Array.of(300, 4200) };
+    const two: Partition = { region: new Uint32Array(0), count: 2, areas: Float64Array.of(300, 4200), moments: new Float64Array(6) };
     expect(flakeFacePieces(two, 0, 1)).toEqual({ ventral: -1, dorsal: -1 });
     // a crumb is not the other face
-    const crumb: Partition = { region: new Uint32Array(0), count: 3, areas: Float64Array.of(300, 4200, 1) };
+    const crumb: Partition = { region: new Uint32Array(0), count: 3, areas: Float64Array.of(300, 4200, 1), moments: new Float64Array(9) };
     expect(flakeFacePieces(crumb, 0, 1)).toEqual({ ventral: -1, dorsal: -1 });
     // a point platform: the edge alone parts the two
-    const none: Partition = { region: new Uint32Array(0), count: 2, areas: Float64Array.of(2000, 2200) };
+    const none: Partition = { region: new Uint32Array(0), count: 2, areas: Float64Array.of(2000, 2200), moments: new Float64Array(6) };
     expect(flakeFacePieces(none, -1, 0)).toEqual({ ventral: 0, dorsal: 1 });
   });
 
   it('regions.csv ends with the upper region; the user\'s own type is written as it is', () => {
     const s = new ProjectStore(emptyProject());
-    const results = [
-      { id: 'a', label: 'R1', type: 'dorsal', scarId: null, area: 100, conflict: false, parent: null, retouchLayer: null },
-      { id: 'b', label: 'R2', type: 'retouch, fine', scarId: null, area: 10, conflict: false, parent: 'a', retouchLayer: null },
+    const results: RegionResult[] = [
+      { id: 'a', label: 'R1', type: 'dorsal', scarId: null, area: 100, centroid: [10, -2.5, 0], conflict: false, parent: null, retouchLayer: null },
+      { id: 'b', label: 'R2', type: 'retouch, fine', scarId: null, area: null, centroid: null, conflict: false, parent: 'a', retouchLayer: null },
     ];
     const rows = regionsCsv(s.state, results, { excelBom: false }).trim().split('\n');
-    expect(rows[0]).toBe('specimen_id,region_id,type,scar_id,area,unit,parent_region,retouch_layer,note');
-    expect(rows[1]).toBe(',R1,dorsal,,100,mm,,,');
-    expect(rows[2]).toBe(',R2,"retouch, fine",,10,mm,R1,,');
+    expect(rows[0]).toBe('specimen_id,region_id,type,scar_id,area,unit,centroid_x,centroid_y,centroid_z,parent_region,retouch_layer,note');
+    expect(rows[1]).toBe(',R1,dorsal,,100,mm,10,-2.5,0,,,');
+    expect(rows[2]).toBe(',R2,"retouch, fine",,,mm,,,,R1,,');
   });
 });
 
@@ -213,7 +213,7 @@ describe('the regions that follow other annotations', () => {
     const edge = addCurve(s, shape());
     setCurveAttribute(s, edge.id, 'type', 'edge');
     setTechnologicalAxis(s, axis);
-    const results = s.state.regions.map((r) => ({ id: r.id, label: r.label, type: r.type, scarId: null, area: 1, conflict: false, parent: null, retouchLayer: null }));
+    const results = s.state.regions.map((r) => ({ id: r.id, label: r.label, type: r.type, scarId: null, area: 1, centroid: null, conflict: false, parent: null, retouchLayer: null }));
     const rows = () => regionsCsv(s.state, results, { excelBom: false }).trim().split('\n').length - 1;
     expect(rows()).toBe(2);
     setSpecimenType(s, 'core');
@@ -272,8 +272,8 @@ describe('measuring edge angles', () => {
     const s = new ProjectStore(emptyProject());
     const c = addCurve(s, shape);
     setCurveAttribute(s, c.id, 'type', 'core_edge');
-    const rows = edgeAnglesCsv(s.state, [{ curveId: c.id, size: 20, empty: null, pcts: [10, 25], distances: [2, 5], slab_mm: 1, length: 0, stations: [{ position: 0, point: [0, 0, 0], three_points: [30.5, null], two_lines: [31, null], surface_average: [32, null] }] }], { excelBom: false }).trim().split('\n');
-    expect(rows[0]).toBe('specimen_id,curve_id,curve_type,station,position,distance_pct,distance,method,angle_deg,working_edge');
-    expect(rows.slice(1)).toEqual([',C1,core_edge,0,0,10,2,three_points,30.5,', ',C1,core_edge,0,0,10,2,two_lines,31,', ',C1,core_edge,0,0,10,2,surface_average,32,', ',C1,core_edge,0,0,25,5,three_points,,', ',C1,core_edge,0,0,25,5,two_lines,,', ',C1,core_edge,0,0,25,5,surface_average,,']);
+    const rows = edgeAnglesCsv(s.state, [{ curveId: c.id, size: 20, empty: null, pcts: [10, 25], distances: [2, 5], slab_mm: 1, length: 0, stations: [{ position: 0, point: [1, -2, 0.5], three_points: [30.5, null], two_lines: [31, null], surface_average: [32, null] }] }], { excelBom: false }).trim().split('\n');
+    expect(rows[0]).toBe('specimen_id,curve_id,curve_type,station,position,x,y,z,region_left,region_right,distance_pct,distance,method,angle_deg,working_edge');
+    expect(rows.slice(1)).toEqual([',C1,core_edge,0,0,1,-2,0.5,,,10,2,three_points,30.5,', ',C1,core_edge,0,0,1,-2,0.5,,,10,2,two_lines,31,', ',C1,core_edge,0,0,1,-2,0.5,,,10,2,surface_average,32,', ',C1,core_edge,0,0,1,-2,0.5,,,25,5,three_points,,', ',C1,core_edge,0,0,1,-2,0.5,,,25,5,two_lines,,', ',C1,core_edge,0,0,1,-2,0.5,,,25,5,surface_average,,']);
   });
 });

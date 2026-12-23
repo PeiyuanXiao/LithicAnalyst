@@ -13,8 +13,9 @@ import type { CurvatureService } from '../src/compute/curvatureService';
 import { buildAdjacency, meanCurvature, robustAbsRange, smoothField } from '../src/compute/curvature';
 import { frameMeasures, surfaceMeasuresSteps } from '../src/compute/measure';
 import { fitPlane } from '../src/compute/meshGeometry';
-import { edgeAnglesOnSteps, edgeCoverage, edgeSectionsSteps, reachFor, stationsBeyond } from '../src/compute/edgeAngle';
+import { edgeAnglesOnSteps, edgeCoverage, edgeSectionsSteps, facesBeside, reachFor, stationsBeyond } from '../src/compute/edgeAngle';
 import { specimenSize, sweepValues } from '../src/compute/sampling';
+import { edgeSinuositySteps } from '../src/compute/sinuosity';
 import { gmSteps } from '../src/compute/gm';
 import { retouchAnglesSteps, retouchSectionsSteps, sectionAtStation } from '../src/compute/retouchAngle';
 import { FACE_DORSAL, FACE_VENTRAL, retouchIndexSteps, segmentFrameSteps, segmentOutlineSteps } from '../src/compute/retouchIndex';
@@ -293,6 +294,8 @@ async function benchGenerated(triangles: number): Promise<void> {
   steps('7e a distance added: the angles at 30 %', edgeAnglesOnSteps({ ...edgeInput, size, pcts: [30] }, farther));
   const sweep = sweepValues({ on: true, start: 2, end: 30, step: 2 });
   const swept = steps(`7f a sweep of ${sweep.length} distances, 2 to 30 %`, edgeAnglesOnSteps({ ...edgeInput, size, pcts: sweep }, farther));
+  once('7g the triangles beside each station', () => facesBeside(edgeSections, mmAt(1), 1));
+  steps(`7h the waviness and roughness of the edge (${rim.length} points)`, edgeSinuositySteps({ points: rim, closed: true }, { positions: pos, normals: nor, offset: o }));
   console.log(`${swept.stations.length} stations`);
 
   // ⑧ the retouch layers along it: both sides of the edge a layer, as far as the whole section

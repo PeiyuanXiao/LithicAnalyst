@@ -1,12 +1,15 @@
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { describe, expect, it } from 'vitest';
 import { EPA_METHODS, flakeMeasures, FLAKE_MEASURES, morphDimensions, type FlakeMeasure, type FlakeResult } from '../src/compute/flake';
-import { arcAngle, dimensionsHint, flakeAngleHint, flakeHint, HINT_LOOK, hintLook, stationsHint, symmetryHint, wholeModelHint, type HintArc, type HintDots, type HintFaces, type HintLine, type HintPrim, type MeasureHint } from '../src/compute/measureHint';
+import { arcAngle, dimensionsHint, flakeAngleHint, flakeHint, HINT_LOOK, hintLook, sinuosityHint, stationsHint, symmetryHint, wholeModelHint, type HintArc, type HintDots, type HintFaces, type HintLine, type HintPrim, type MeasureHint } from '../src/compute/measureHint';
 import { buildEdges, surfaceArea, signedVolume } from '../src/compute/meshGeometry';
 import { autoMeasurements, surfaceMeasures } from '../src/compute/measure';
-import { splitByLoopSteps, splitByPlaneSteps, type SplitParts } from '../src/compute/split';
+import { edgeWaves } from '../src/compute/sinuosity';
+import { splitByLoopSteps, splitByPlaneSteps, type SplitParts, type SplitResult } from '../src/compute/split';
 import { runSync } from '../src/compute/steps';
 import { technologicalFrame } from '../src/compute/technologicalFrame';
 import type { Vec3 } from '../src/core/types';
+import { ROUND_ENDS } from '../src/render/hintLayer';
 import { anglesAtMm } from './proximal';
 import { box, facesFacing, flakeT1, mapped, rigid, sphere, T1, type Mesh } from './meshes';
 
@@ -313,7 +316,7 @@ describe('the other measures', () => {
     const z = (w: number) => cube.positions[3 * w + 2];
     const ring: number[] = [];
     for (let e = 0; e < edges.v0.length; e++) if (z(edges.v0[e]) === 0.5 && z(edges.v1[e]) === 0.5) ring.push(edges.v0[e], edges.v1[e]);
-    const s = runSync(splitByLoopSteps(cube.positions, cube.index, edges, ring, [0, 0, 1]))!;
+    const s = runSync(splitByLoopSteps(cube.positions, cube.index, edges, ring, [0, 0, 1])) as SplitResult;
     const parts = s.parts as Extract<SplitParts, { kind: 'loop' }>;
     const tet = (t: number) => {
       const pt = (w: number) => sub([cube.positions[3 * w], cube.positions[3 * w + 1], cube.positions[3 * w + 2]], parts.reference);
@@ -346,5 +349,57 @@ describe('the other measures', () => {
     const h = stationsHint({ points: pts, closed: false }, [...stations, { point: null }]);
     expect(line(h, 'curve').points).toBe(pts);
     expect(dots(h, 'stations')).toHaveLength(4);
+  });
+});
+
+describe('an edge\'s waviness and roughness', () => {
+  const w = edgeWaves(Array.from({ length: 720 }, (_, i): Vec3 => {
+    const t = (Math.PI * i) / 360;
+    return [50 * Math.cos(t), 40 * Math.sin(t), 0.6 * Math.sin(6 * t) + 0.3 * Math.sin(12 * t)];
+  }))!;
+  // sharp but for a quarter; the stretch across the start is the longest
+  const blunt = (i: number) => i >= 250 && i < 500;
+  const mean = (v: Float64Array) => v.reduce((s, x, i) => s + (blunt(i) ? 0 : x), 0) / 750;
+  const r = { waviness: (100 * mean(w.waviness)) / w.extent, roughness: (100 * mean(w.roughness)) / w.extent, sharp: 75, stretches: [[0, 249], [500, 999]] as Array<[number, number]> };
+  const parts = (h: MeasureHint) => h.map((p) => [p.part, 'role' in p ? p.role : '', hintLook(p)]);
+  const strong = { opacity: 1, label: false }, named = { opacity: 1, label: true }, faint = { opacity: HINT_LOOK.OTHER_OPACITY, label: false };
+
+  it('draws the two lines it is measured between, the blunt stretch of both faint; what lies between them is the value', () => {
+    const cases = [
+      ['waviness', 'low', 'high', w.low, w.high],
+      ['roughness', 'high', 'full', w.high, w.full],
+    ] as const;
+    for (const [item, from, to, a, b] of cases) {
+      const h = sinuosityHint(item, w, r);
+      expect(parts(h)).toEqual([[`${from}-blunt`, 'second', faint], [from, 'second', strong], [`${to}-blunt`, 'current', faint], [to, 'current', named]]);
+      // the whole way round, by the stretches from place to place: 249 + 500 of them between two sharp places, and the one across the start
+      for (const [part, points] of [[from, a], [to, b]] as const) {
+        const sharp = line(h, part), rest = line(h, `${part}-blunt`);
+        expect([sharp.segments, rest.segments, sharp.points.length / 2, rest.points.length / 2]).toEqual([true, true, 749, 251]);
+        expect(sharp.points[0]).toBe(points[0]);
+        expect(rest.points[0]).toBe(points[249]);
+      }
+      const [p, q] = [line(h, from).points, line(h, to).points];
+      let apart = 0;
+      for (let k = 0; k < p.length; k++) apart += size(sub(p[k], q[k])) / p.length;
+      expect(Math.abs((100 * apart) / w.extent / r[item] - 1)).toBeLessThan(0.01);
+      // the value at the middle of the longest sharp stretch, which goes across the start
+      expect(line(h, to).label).toBe(`${r[item].toFixed(2)}%`);
+      expect(line(h, to).labelAt).toBe(b[874]);
+    }
+  });
+
+  it('its sharp part: the edge, the blunt stretch faint', () => {
+    const h = sinuosityHint('sharp', w, r);
+    expect(parts(h)).toEqual([['edge-blunt', 'current', faint], ['edge', 'current', named]]);
+    expect([line(h, 'edge').label, line(h, 'edge').labelAt]).toEqual(['75%', w.places[874]]);
+    // sharp all round: one line and nothing faint; nowhere: the edge, faint, and nothing written
+    expect(parts(sinuosityHint('sharp', w, { ...r, sharp: 100, stretches: [[0, 999]] }))).toEqual([['edge', 'current', named]]);
+    expect(line(sinuosityHint('sharp', w, { ...r, sharp: 100, stretches: [[0, 999]] }), 'edge').points).toHaveLength(2000);
+    expect(parts(sinuosityHint('sharp', w, { ...r, sharp: 0, stretches: [] }))).toEqual([['edge-blunt', 'current', faint]]);
+  });
+
+  it('the round ends that the faint lines are drawn without are still what the shader calls them', () => {
+    expect(new LineMaterial().fragmentShader.split(ROUND_ENDS)).toHaveLength(2);
   });
 });
