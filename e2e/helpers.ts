@@ -139,6 +139,13 @@ export interface LithicApi {
   cameraUp(): Vec3 | null;
   sectionFigure(id: string, format: 'png' | 'svg'): Promise<{ layout: import('../src/render/figure').FigureLayout; data: string } | null>;
   clipping(): number;
+  /** The planes that cut the model open: [nx, ny, nz, constant], the kept side positive. */
+  clipPlanes(): number[][];
+  /** A section as it is drawn: while it is dragged, where it has come to. */
+  sectionDrawn(id: string): (Pick<ProjectState['sections'][number], 'point' | 'normal' | 'across' | 'keep'> & { lines: Array<{ points: Vec3[]; closed: boolean }> }) | null;
+  /** The selected section's handles that can be taken hold of in this view; the outline of one on the page. */
+  sectionHandles(): Array<'move' | 'across' | 'square'>;
+  sectionHandleOutline(handle: 'move' | 'across' | 'square'): Array<{ x: number; y: number }>;
   regions(): { results: import('../src/compute/regions').RegionResult[]; totals: import('../src/compute/regions').RegionTotals } | null;
   regionCount(): number | null;
   /** The symmetry references' values (those computed in full; `partial`: whatever parts are there), whether any is being computed, and whether in the worker. */

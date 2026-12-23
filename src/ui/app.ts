@@ -16,9 +16,9 @@ import { fillPlan, pieceBordersSteps, pieceSeedsSteps, piecesLeftOut, pieceView,
 import { computePlane, type PlaneChoice, type PlaneResult, type RegionFit } from '../compute/planes';
 import { runSliced, runSync, slicedRunning, type Steps } from '../compute/steps';
 import { SNAP_MODES, type SnapMode } from '../compute/surfacePath';
-import { addSamplingValue, removeSamplingValue, setSamplingSweep, applyDefaultFrame, wantsDefaultFrame, importScars, addWorkingEdge, deleteWorkingEdge, generateWorkingEdges, otherWorkingEdgeStretch, updateWorkingEdge, addLandmark, completeCurveLoop, withPlatformEnds, withRetouchCurvesKept, deleteTechnologicalAxis, setGmConfig, setRegionRetouchLayer, setRetouchAxis, setRetouchFitPct, setRetouchFlip, placePlatformEnd, setSpecimenType, setTechnologicalAxis, setBsaEnds, setBsaLevel, TECHNOLOGICAL_FRAME, useBiconeCurve, deleteSymmetry, deleteLandmark, deleteSemilandmarkSet, addPlane, addRegion, addSequence, deleteCurve, deleteMeasurement, deletePlane, deleteRegion, deleteRelation, deleteScar, deleteSection, deleteSequence, fillRegions, relationBetween, setCurveAttribute, setRegionType, setRelation, setScarAttribute, setScarSequence, updateSpecimen } from '../core/actions';
+import { addSamplingValue, addSections, removeSamplingValue, setSamplingSweep, applyDefaultFrame, wantsDefaultFrame, importScars, addWorkingEdge, deleteWorkingEdge, generateWorkingEdges, otherWorkingEdgeStretch, updateWorkingEdge, addLandmark, completeCurveLoop, withPlatformEnds, withRetouchCurvesKept, deleteTechnologicalAxis, setGmConfig, setRegionRetouchLayer, setRetouchAxis, setRetouchFitPct, setRetouchFlip, placePlatformEnd, setSpecimenType, setTechnologicalAxis, setBsaEnds, setBsaLevel, TECHNOLOGICAL_FRAME, useBiconeCurve, deleteSymmetry, deleteLandmark, deleteSemilandmarkSet, addPlane, addRegion, addSequence, deleteCurve, deleteMeasurement, deletePlane, deleteRegion, deleteRelation, deleteScar, deleteSection, deleteSequence, fillRegions, relationBetween, setCurveAttribute, setRegionType, setRelation, setScarAttribute, setScarSequence, updateSection, updateSpecimen } from '../core/actions';
 import type { AutoMeasurements, GmDerived, MeshResults } from '../core/derived';
-import { flipFrame, frameAxes, frameFromView, frameMatrix, frameWithVertical, modelFileFrame, rotateFrameAbout, turnedSource, type FrameAxis } from '../core/frame';
+import { flipFrame, frameAxes, frameFromView, frameMatrix, frameWithVertical, modelFileFrame, rotateFrameAbout, turnedSource, type FrameAxes, type FrameAxis } from '../core/frame';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { annotationStatus, type StatusKey } from '../core/annotationStatus';
 import { backRidges, keyIndex, CURVE_FIELDS, GENERIC_REGION_TYPE, isBoundaryCurve, isCustomValue, isUpperRegion, keyedOptions, layerCurves, measuresEdgeAngle, numberKeyField, PLATFORM_OUTLINE, REGION_FIELDS, RETOUCH_LAYERS, SCAR_FIELDS, shiftNumberKeyField, SPECIMEN_TYPES, takesWorkingEdges, type ConfigFace, type FieldDef, type SpecimenType } from '../core/fields';
@@ -45,7 +45,9 @@ import { ArrowLayer, arrowColor, arrowColorModeOf, ARROW_COLORS, DEFAULT_ARROW_D
 import { CurveLayer } from '../render/curveLayer';
 import { MeasureLayer } from '../render/measureLayer';
 import { PlaneLayer, planeColor, PlaneVisual, type PlaneStyleInfo } from '../render/planeLayer';
+import { SectionHandles, type SectionHandle } from '../render/sectionHandles';
 import { SectionLayer, sectionLoops2D } from '../render/sectionLayer';
+import type { SectionCut, SectionGrip } from '../tools/sectionDrag';
 import { SectionTool } from '../tools/sectionTool';
 import { ClickTool } from '../tools/clickTool';
 import { RegionLayer, regionColorOf, type RegionPaint } from '../render/regionLayer';
@@ -79,7 +81,9 @@ import { clampedEnd, curveStretch, edgeAxis, ownerAt, placedEdges, pointOnCurve,
 import { drawingPng, RetouchPlanPanel, RetouchSectionPanel, type PlanFace, type SectionReading } from './retouchPanels';
 import { faceOfTrianglesSteps, onPlan, RETOUCH_INDEX_PARAMETERS, retouchIndexSteps, segmentFrameSteps, segmentOutlineSteps, stationFaces, stationFits, type RetouchCurve, type RetouchIndexInput, type RetouchIndexResult, type RetouchStationDetail, type RetouchStationRow, type SegmentFrameResult, type SegmentOutline } from '../compute/retouchIndex';
 import { EDGE_ANGLE_FLAT_DEG, EDGE_ANGLE_RAMP, EdgeAngleLayer, rampPaint } from '../render/edgeAngleLayer';
-import { crossSectionAt, type CrossSection, type SectionLine } from '../compute/meshSection';
+import { crossSectionAt, sectionByPlane, type CrossSection, type SectionLine } from '../compute/meshSection';
+import { axisExtents, extentAlong, type AxisExtents } from '../compute/extents';
+import { freePlaces, handleCentre, keepSide, orientPlane, pointAtDistance, pointAtPct, samePlane, sectionPlace, standardPlane, type SectionDirection, type SectionPlace } from '../compute/sectionPlane';
 import { technologicalFrameSteps } from '../compute/technologicalFrame';
 import { frameSource } from '../core/derived';
 import { bvhPlaneCandidates, bvhRayCandidates, bvhSurface } from '../render/bvhPlane';
@@ -98,6 +102,7 @@ import { declutterLabels } from '../render/labelLayout';
 import { LandmarkTool } from '../tools/landmarkTool';
 import { AGREEMENT_CURVE_MATCH_SAMPLES, AGREEMENT_CURVE_SAMPLES, compareObservers, FACE_TYPES, landmarksByName, summarize, type AgreementRow, type FaceLabels, type ObserverData, type SummaryRow } from '../compute/agreement';
 import { uuid } from '../core/ids';
+import { dot, sub } from '../core/vec';
 import { agreementCsv, agreementSummaryCsv } from '../io/csv';
 import type { HitProvider } from '../tools/tool';
 import { facesOfPiecesSteps, overPiecesSteps, pieceSeedSteps, piecesBesideSteps, joinOpenEndsSteps, JOIN_REACH_EDGES, polylineEdgesSteps, regionsSteps, resolveRegions, scarCandidates, smallerPieceSteps, startPiece, type ArrowEnds, type CurveEnd, type JoinedCurves, type Partition, type RegionResult, type RegionTotals } from '../compute/regions';
@@ -418,6 +423,12 @@ export class App implements AppApi {
   /** Where the model is cut by each plane and each section, keyed by their id; `key` is the plane it was cut by. */
   private cuts = new Map<string, { key: string; lines: Polyline[] | null }>();
   private sectionLayer: SectionLayer | null = null;
+  private sectionHandles: SectionHandles | null = null;
+  /**
+   * The section taken hold of by its handles, as it was then; where the cursor has it now, and as it is drawn, cut there (once a frame,
+   * and null before it is moved). The project has it only once it is let go.
+   */
+  private sectionDrag: { section: Section; to: SectionCut | null; drawn: { section: Section; lines: Polyline[] } | null } | null = null;
   private regionLayer: RegionLayer | null = null;
   /** Pieces of surface between the curves, and the regions found in them. */
   private partition: Partition | null = null;
@@ -907,6 +918,7 @@ export class App implements AppApi {
     this.measures.onLabelClick = (id) => this.selection.set(id);
     this.planesLayer = new PlaneLayer(viewer);
     this.sectionLayer = new SectionLayer(viewer);
+    this.sectionHandles = new SectionHandles(viewer);
     this.regionRoot = new THREE.Group();
     viewer.scene.add(this.regionRoot);
     this.upperLayer = new RegionLayer(this.regionRoot, true);
@@ -949,6 +961,7 @@ export class App implements AppApi {
       }, { capture: true });
 
     viewer.onFrame(() => {
+      this.drawSectionDrag();
       this.lights!.update(viewer.camera, viewer.controls.target, viewer.diagonal * 3);
       if (this.occlusionDirty && performance.now() - this.lastOcclusion > 90) {
         this.occlusionDirty = false;
@@ -986,6 +999,7 @@ export class App implements AppApi {
       curves: this.curves,
       measures: this.measures,
       landmarks: this.landmarkLayer,
+      sections: this.sectionLayer,
       selection: this.selection,
       snap: () => this.surfaceSnap,
       snapMode: () => this.display.curveSnap,
@@ -1005,6 +1019,13 @@ export class App implements AppApi {
         highlight: (end) => this.workingEdgeLayer?.highlight(end),
         drag: (end, x, y) => this.dragEdgeEnd(end, x, y),
         finish: (commit) => this.finishEdgeDrag(commit),
+      },
+      sectionGrips: {
+        at: (x, y) => this.sectionHandles?.at(x, y) ?? null,
+        highlight: (h, round) => this.sectionHandles?.highlight(h, round),
+        grab: () => this.grabSection(),
+        preview: (to) => this.dragSection(to),
+        finish: (commit) => this.finishSectionDrag(commit),
       },
     };
     this.tools = new ToolController(ctx, this.viewportEl);
@@ -2392,8 +2413,7 @@ export class App implements AppApi {
       this.display.arrows.showHidden,
     );
     const mesh = this.store.state.mesh;
-    this.sectionLayer?.sync(this.store.state.sections, (id) => this.cuts.get(id)?.lines ?? null, this.selection.id, this.mode === 'present');
-    this.applyClipping();
+    this.syncSections();
     this.planesLayer?.sync(
       this.store.state.planes,
       this.planes,
@@ -3005,7 +3025,7 @@ export class App implements AppApi {
   private applyClipping(on = true): void {
     const mv = this.meshView;
     if (!mv) return;
-    const planes = on && this.mode === 'present' ? SectionLayer.clipPlanes(this.store.state.sections).map((c) => c.plane) : [];
+    const planes = on && this.mode === 'present' ? SectionLayer.clipPlanes(this.drawnSections()).map((c) => c.plane) : [];
     mv.material.clippingPlanes = planes;
     this.viewer?.requestRender();
   }
@@ -3071,11 +3091,151 @@ export class App implements AppApi {
     })();
   }
 
-  /** Where each section cuts the model (in slices). */
+  /** Where each section cuts the model (once per position). */
   private updateSections(): void {
-    for (const sec of this.store.state.sections) this.cutModel(sec.id, sec.point, sec.normal);
+    for (const { id, point, normal } of this.store.state.sections) {
+      const key = JSON.stringify([point, normal]);
+      if (this.loaded && this.cuts.get(id)?.key !== key) this.cuts.set(id, { key, lines: this.cutAt(point, normal) });
+    }
     for (const id of [...this.cuts.keys()]) if (!this.store.plane(id) && !this.store.section(id)) this.cuts.delete(id);
-    this.sidebar?.refresh('sections');
+  }
+
+  /** Where a plane cuts the model, at once: only the triangles the BVH has near it are looked at (some milliseconds on millions). */
+  private cutAt(point: Vec3, normal: Vec3): Polyline[] {
+    const loaded = this.loaded;
+    if (!loaded) return [];
+    const g = loaded.geometry, o = loaded.offset;
+    const lines = sectionByPlane(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array, [point[0] - o[0], point[1] - o[1], point[2] - o[2]], normal, bvhPlaneCandidates(g));
+    return lines.map((l) => ({ closed: l.closed, points: l.points.map((p) => [p[0] + o[0], p[1] + o[1], p[2] + o[2]] as Vec3) }));
+  }
+
+  // ------------------------------------------------------------ a section's handles, direction and position
+
+  /** The sections as they are drawn: the one being dragged where it has come to. */
+  private drawnSections(): readonly Section[] {
+    const drawn = this.sectionDrag?.drawn?.section;
+    const { sections } = this.store.state;
+    return drawn ? sections.map((s) => (s.id === drawn.id ? drawn : s)) : sections;
+  }
+
+  private drawnSection(id: string): Section | undefined {
+    return this.drawnSections().find((s) => s.id === id);
+  }
+
+  private sectionLines(id: string): Polyline[] | null {
+    const drawn = this.sectionDrag?.drawn;
+    return drawn?.section.id === id ? drawn.lines : (this.cuts.get(id)?.lines ?? null);
+  }
+
+  /** The section with handles: the one selected, in the present mode with the select tool. */
+  private handledSection(): Section | null {
+    if (this.mode !== 'present' || this.tools?.activeId !== 'select' || !this.loaded) return null;
+    return this.store.section(this.selection.id ?? '') ?? null;
+  }
+
+  /** Draw the sections, the model cut open by them and the selected one's handles. A drag ends when its section was changed or left meanwhile. */
+  private syncSections(): void {
+    const held = this.handledSection();
+    if (this.sectionDrag && this.sectionDrag.section !== held) this.sectionDrag = null;
+    this.sectionLayer?.sync(this.drawnSections(), (id) => this.sectionLines(id), this.selection.id, this.mode === 'present');
+    this.applyClipping();
+    // (dragged, they stay with the cursor)
+    const drawn = this.sectionDrag?.drawn?.section;
+    if (drawn) this.sectionHandles?.show(drawn, drawn.point);
+    else this.sectionHandles?.show(held, held && handleCentre(held, this.sectionLines(held.id) ?? [], this.loaded!.diagonal));
+  }
+
+  private specimenAxes(): FrameAxes | null {
+    const f = this.store.state.specimen.frame;
+    return f ? frameAxes(f.matrix) : null;
+  }
+
+  /** The model's extent along the axes of a frame. */
+  private modelExtents(axes: FrameAxes): AxisExtents {
+    const { geometry, offset } = this.loaded!;
+    return axisExtents(geometry.getAttribute('position').array as Float32Array, offset, axes);
+  }
+
+  private grabSection(): SectionGrip | null {
+    const section = this.handledSection(), centre = this.modelCentre();
+    if (!section || !centre) return null;
+    this.sectionDrag = { section, to: null, drawn: null };
+    const { diagonal } = this.loaded!;
+    const point = handleCentre(section, this.sectionLines(section.id) ?? [], diagonal);
+    // out of the model on either side, and no farther than that
+    const off = dot(sub(point, centre), section.normal);
+    return { from: { point, normal: section.normal, across: section.across, keep: section.keep }, range: [-diagonal - off, diagonal - off], axes: this.specimenAxes() };
+  }
+
+  /** The cursor has the section here: drawn on the next frame, however many moves come before it. */
+  private dragSection(to: SectionCut): boolean {
+    const d = this.sectionDrag;
+    if (!d || d.section !== this.handledSection()) return false;
+    d.to = to;
+    return true;
+  }
+
+  private drawSectionDrag(): void {
+    const d = this.sectionDrag;
+    if (!d?.to) return;
+    d.drawn = { section: { ...d.section, ...d.to }, lines: this.cutAt(d.to.point, d.to.normal) };
+    d.to = null;
+    this.syncSections();
+    this.sidebar.refresh('sectionDrag');
+  }
+
+  private finishSectionDrag(commit: boolean): void {
+    const d = this.sectionDrag;
+    this.sectionDrag = null;
+    const to = d?.to ?? d?.drawn?.section;
+    if (!d || !to) return;
+    if (commit && this.cutSection(d.section, to)) return;
+    this.syncSections();
+    this.sidebar.refresh('sectionDrag');
+  }
+
+  /** Have a section cut somewhere else, in one step; false, and no step, when that is where it cuts already. */
+  private cutSection(section: Section, to: SectionCut): boolean {
+    if (samePlane(to, section, this.loaded!.diagonal)) return false;
+    updateSection(this.store, section.id, { point: to.point, normal: to.normal, across: to.across, keep: to.keep });
+    return true;
+  }
+
+  sectionWhere(id: string): (SectionPlace & { cuts: boolean }) | null {
+    const section = this.drawnSection(id), centre = this.modelCentre();
+    if (!section || !centre || !this.loaded) return null;
+    const axes = this.specimenAxes();
+    return { ...sectionPlace(section, axes, axes && this.modelExtents(axes), centre), cuts: !!this.sectionLines(id)?.length };
+  }
+
+  orientSection(id: string, direction: SectionDirection): void {
+    const section = this.store.section(id), axes = this.specimenAxes();
+    if (!section || !axes) return;
+    const to = orientPlane(section, direction, axes);
+    this.cutSection(section, { ...to, keep: keepSide(section.keep, section.normal, to.normal) });
+  }
+
+  placeSection(id: string, value: number): void {
+    const section = this.store.section(id), centre = this.modelCentre();
+    if (!section || !centre || !this.loaded) return;
+    const axes = this.specimenAxes();
+    const direction = this.sectionWhere(id)?.direction;
+    const { geometry, offset } = this.loaded;
+    const point =
+      axes && direction
+        ? pointAtPct(section.point, direction, axes, this.modelExtents(axes), value)
+        : pointAtDistance(section, centre, value, extentAlong(geometry.getAttribute('position').array as Float32Array, offset, section.normal));
+    this.cutSection(section, { point, normal: section.normal, across: section.across, keep: section.keep });
+  }
+
+  addSectionsAt(direction: SectionDirection, pcts: readonly number[]): void {
+    const axes = this.specimenAxes(), centre = this.modelCentre();
+    if (!axes || !centre || !this.loaded) return;
+    const extents = this.modelExtents(axes);
+    const single = pcts.length === 1;
+    const places = single ? pcts : freePlaces(this.store.state.sections, direction, pcts, axes, extents);
+    const made = addSections(this.store, places.map((p) => standardPlane(direction, p, axes, extents, centre)));
+    if (single) this.selection.set(made[0].id);
   }
 
   /** Compute (once per position) where the plane through `point` with `normal` cuts the model. */
@@ -3095,7 +3255,6 @@ export class App implements AppApi {
       const shifted = lines.map((l) => ({ closed: l.closed, points: l.points.map((p) => [p[0] + o[0], p[1] + o[1], p[2] + o[2]] as Vec3) }));
       this.cuts.set(id, { key, lines: shifted });
       this.syncAnnotations();
-      this.sidebar.refresh('sections');
     });
   }
 
@@ -7978,7 +8137,6 @@ export class App implements AppApi {
       this.measureBase = base;
       this.updateAuto();
       this.updatePlanes();
-      this.updateSections();
       this.updatePartition();
       this.updateSymmetry();
       this.syncAnnotations();
@@ -9022,7 +9180,7 @@ export class App implements AppApi {
     if (!item) return;
     this.hoverTipTimer = window.setTimeout(() => {
       const s = this.store;
-      const scar = s.scar(item.id), curve = s.curve(item.id), landmark = s.landmark(item.id), m = s.measurement(item.id);
+      const scar = s.scar(item.id), curve = s.curve(item.id), landmark = s.landmark(item.id), m = s.measurement(item.id), section = s.section(item.id);
       const shownName = landmark ? this.labelledLandmarks(this.store.state).find((l) => l.id === landmark.id)?.name : '';
       const label = s.state.flake.axis?.id === item.id
         ? t('hover.axis')
@@ -9034,7 +9192,9 @@ export class App implements AppApi {
             ? `${shownName} · ${t('hover.landmark')}`
             : m
               ? `${m.label} · ${t(`measure.type.${m.type}`)}`
-              : null;
+              : section
+                ? `${section.label} · ${t('tool.section')}`
+                : null;
       if (label) tips.showAt(item.x, item.y, { label });
     }, 300);
   }
@@ -9056,10 +9216,11 @@ export class App implements AppApi {
       spec.split(/( \/ | · | – )/).forEach((part, i) => dt.append(i % 2 ? h('span', { class: 'help-key-sep' }, part) : h('kbd', {}, part)));
       return dt;
     };
+    /** A key or keys (`true`: held down), or what the mouse does (a text's key). */
     type Row = [string, string, boolean?];
-    const group = (title: string, rows: Row[], mouse = false): HTMLElement[] => [
+    const group = (title: string, rows: Row[]): HTMLElement[] => [
       h('h3', {}, title),
-      h('dl', {}, ...rows.flatMap(([k, v, hold]) => [mouse ? h('dt', { class: 'help-mouse' }, t(k)) : keys(k, !!hold), h('dd', {}, t(v))])),
+      h('dl', {}, ...rows.flatMap(([k, v, hold]) => [k.startsWith('help.') ? h('dt', { class: 'help-mouse' }, t(k)) : keys(k, !!hold), h('dd', {}, t(v))])),
     ];
     const left = h(
       'div',
@@ -9079,18 +9240,14 @@ export class App implements AppApi {
         ['PageUp / PageDown', 'help.k.workspace'],
         ['Shift+PageDown', 'help.k.nextNew'],
       ]),
-      ...group(
-        t('help.group.mouse'),
-        [
-          ['help.m.leftDrag', 'help.m.rotate'],
-          ['help.m.rightDrag', 'help.m.rotateDrawing'],
-          ['help.m.middleDrag', 'help.m.pan'],
-          ['help.m.wheel', 'help.m.zoom'],
-          ['help.m.dblclick', 'help.m.centre'],
-          ['help.m.firstPoint', 'help.m.close'],
-        ],
-        true,
-      ),
+      ...group(t('help.group.mouse'), [
+        ['help.m.leftDrag', 'help.m.rotate'],
+        ['help.m.rightDrag', 'help.m.rotateDrawing'],
+        ['help.m.middleDrag', 'help.m.pan'],
+        ['help.m.wheel', 'help.m.zoom'],
+        ['help.m.dblclick', 'help.m.centre'],
+        ['help.m.firstPoint', 'help.m.close'],
+      ]),
     );
     const right = h(
       'div',
@@ -9131,7 +9288,11 @@ export class App implements AppApi {
             ['Shift+← / Shift+→', 'help.k.stationJump'],
           ])
         : []),
-      ...group(t('appMode.present'), [['X', 'help.k.section']]),
+      ...group(t('appMode.present'), [
+        ['X', 'help.k.section'],
+        ['help.m.handleDrag', 'help.m.moveSection'],
+        ['Shift', 'help.k.unaligned', true],
+      ]),
     );
     const shortcuts = h('div', { class: 'help-cols', id: 'help-cols' }, left, right);
     const about = aboutPanel();
@@ -9329,6 +9490,16 @@ export class App implements AppApi {
         return { layout: fig.layout, data: format === 'svg' ? await fig.svg() : btoa(Array.from(await fig.png(), (c) => String.fromCharCode(c)).join('')) };
       },
       clipping: () => this.meshView?.material.clippingPlanes?.length ?? 0,
+      /** The planes that cut the model open: normal (kept side) and constant. */
+      clipPlanes: () => (this.meshView?.material.clippingPlanes ?? []).map((p) => [...p.normal.toArray(), p.constant]),
+      /** A section as it is drawn (dragged: where it has come to), with where it cuts the model. */
+      sectionDrawn: (id: string) => {
+        const s = this.drawnSection(id);
+        return s ? { point: s.point, normal: s.normal, across: s.across, keep: s.keep, lines: this.sectionLines(id) ?? [] } : null;
+      },
+      /** The selected section's handles that can be taken hold of, and a handle's outline on the page. */
+      sectionHandles: () => this.sectionHandles?.usable() ?? [],
+      sectionHandleOutline: (h: SectionHandle) => this.sectionHandles?.outline(h) ?? [],
       exportPlanesCsvText: () => planesCsv(this.store.state, this.planes, { excelBom: false }),
       towardViewer: () => this.viewer?.towardViewer() ?? null,
       cameraUp: () => this.viewer?.cameraUp() ?? null,

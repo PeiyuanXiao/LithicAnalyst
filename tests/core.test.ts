@@ -3,6 +3,7 @@ import {
   addCurve,
   addScarVector,
   addSection,
+  addSections,
   deleteCurve,
   deleteScar,
   moveEndpoint,
@@ -12,6 +13,7 @@ import {
   setScarAttribute,
   setScarLabel,
   setSectionLabel,
+  updateSection,
   updateSpecimen,
 } from '../src/core/actions';
 import { MERGE_WINDOW_MS } from '../src/core/commands';
@@ -411,5 +413,43 @@ describe('sections', () => {
     setSectionLabel(s, sec.id, 'ab');
     s.history.undo();
     expect(s.section(sec.id)!.label).toBe('X1');
+  });
+
+  const at = (y: number) => ({ point: [0, y, 0] as Vec3, normal: [0, 1, 0] as Vec3, across: [1, 0, 0] as Vec3 });
+
+  it('several at once are one step, numbered on; none is no step', () => {
+    const s = new ProjectStore(emptyProject());
+    addSection(s, at(0));
+    expect(s.history.undoLabelKey).toBe('cmd.addSection');
+    const made = addSections(s, [at(1), at(2), at(3)]);
+    expect(made.map((x) => x.label)).toEqual(['X2', 'X3', 'X4']);
+    expect(s.state.sections.map((x) => [x.label, x.point[1], x.keep, x.fill, x.inFigure])).toEqual([0, 1, 2, 3].map((y) => [`X${y + 1}`, y, 'both', 'hatch', true]));
+    expect(s.state.nextSectionNumber).toBe(5);
+    expect(s.history.undoLabelKey).toBe('cmd.addSections');
+    s.history.undo();
+    expect(s.state.sections.map((x) => x.label)).toEqual(['X1']);
+    expect(s.state.nextSectionNumber).toBe(2);
+    s.history.redo();
+    expect(s.state.sections.map((x) => x.id)).toEqual([s.state.sections[0].id, ...made.map((x) => x.id)]);
+    s.history.undo();
+    expect(addSections(s, [])).toEqual([]);
+    s.history.undo();
+    expect(s.state.sections).toEqual([]);
+  });
+
+  it('move, turn and change sides in one step, and back', () => {
+    const s = new ProjectStore(emptyProject());
+    const { id } = addSection(s, at(0));
+    updateSection(s, id, { keep: 'front' });
+    const before = structuredClone(s.section(id)!);
+    const to = { point: [4, 0, 1] as Vec3, normal: [-1, 0, 0] as Vec3, across: [0, 1, 0] as Vec3, keep: 'back' as const };
+    updateSection(s, id, to);
+    expect(s.section(id)).toMatchObject({ ...to, label: 'X1', fill: 'hatch', inFigure: true });
+    s.history.undo();
+    expect(s.section(id)).toEqual(before);
+    // where it is already: no step
+    updateSection(s, id, { point: [0, 0, 0], normal: [0, 1, 0], across: [1, 0, 0] });
+    s.history.undo();
+    expect(s.section(id)!.keep).toBe('both');
   });
 });

@@ -1,11 +1,19 @@
 import * as THREE from 'three';
-import { nestLoops } from '../compute/contour';
+import { nestLoops, simplifyLoop } from '../compute/contour';
 import type { Polyline } from '../compute/meshGeometry';
 import type { Section, Vec3 } from '../core/types';
-import { CurveVisual, WIDTH, WIDTH_SELECTED } from './curveLayer';
+import { CurveVisual, HIDDEN_BEHIND, pickPolylines, WIDTH, WIDTH_HOVER, WIDTH_SELECTED } from './curveLayer';
 import type { Viewer } from './viewer';
 
 export const SECTION_COLORS = { line: '#1d2421', selected: '#ffc61a', fill: '#8d9690' };
+
+/** The hatching's spacing, as a share of the model's diagonal. */
+const HATCH_SIZE = 0.012;
+/**
+ * How far the edge of a cut face may be from the outline, as a share of the model's diagonal: far less than a pixel. The points left out
+ * make its triangles some fifty times quicker, so that a section can be dragged through a large model cut open.
+ */
+const CAP_TOLERANCE = 5e-5;
 
 /** 2D coordinates in the section plane: x along the drawn line, y = normal × x. */
 export function sectionBasis(s: Section): { x: Vec3; y: Vec3 } {
@@ -53,35 +61,68 @@ function hatch(): THREE.CanvasTexture {
 /** One section on screen: its outline, and (when the model is cut open) the cut face. */
 class SectionVisual {
   readonly root = new THREE.Group();
-  private outlines: CurveVisual[] = [];
-  private cap: THREE.Mesh | null = null;
-  private key: unknown = null;
+  outlines: CurveVisual[] = [];
+  cap: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | null = null;
+  private lines: Polyline[] | null = null;
+  private key = '';
 
-  update(s: Section, lines: Polyline[] | null, selected: boolean, origin: Vec3, hatchSize: number, clip: THREE.Plane[]): void {
-    const key = [lines, s.fill, s.keep, hatchSize];
-    if (JSON.stringify(key.slice(1)) !== JSON.stringify((this.key as unknown[] | null)?.slice(1)) || (this.key as unknown[] | null)?.[0] !== lines) {
+  /** `size`: the model's diagonal. */
+  update(s: Section, lines: Polyline[] | null, selected: boolean, hovered: boolean, origin: Vec3, size: number, clip: THREE.Plane[]): void {
+    // (the hatching runs along `across`)
+    const key = JSON.stringify([s.fill, s.keep, s.across, size]);
+    if (key !== this.key || lines !== this.lines) {
       this.key = key;
-      this.rebuild(s, lines ?? [], origin, hatchSize);
+      this.lines = lines;
+      this.setOutlines(lines ?? [], origin);
+      this.setCap(s.fill, s.keep === 'both' ? null : this.cutFace(s, lines ?? [], origin, size));
     }
     const color = selected ? SECTION_COLORS.selected : SECTION_COLORS.line;
-    for (const o of this.outlines) o.style(color, selected ? WIDTH_SELECTED : WIDTH, false);
-    if (this.cap) (this.cap.material as THREE.MeshBasicMaterial).clippingPlanes = clip;
+    for (const o of this.outlines) o.style(color, selected ? WIDTH_SELECTED : hovered ? WIDTH_HOVER : WIDTH, false);
+    if (this.cap) this.cap.material.clippingPlanes = clip;
   }
 
-  private rebuild(s: Section, lines: Polyline[], origin: Vec3, hatchSize: number): void {
-    this.dispose();
-    this.outlines = lines.map((l) => {
-      const v = new CurveVisual(false);
+  /** (What is drawn already takes the new lines, and one stays when there are none: a drag would compile its materials anew in every frame.) */
+  private setOutlines(lines: Polyline[], origin: Vec3): void {
+    while (this.outlines.length > Math.max(1, lines.length)) this.drop(this.outlines.pop()!);
+    lines.forEach((l, i) => {
+      const v = this.outlines[i] ?? new CurveVisual(false);
+      if (!this.outlines[i]) {
+        this.outlines.push(v);
+        this.root.add(v.root);
+      }
       v.setPoints(l.points, l.closed, origin);
-      this.root.add(v.root);
-      return v;
     });
-    if (s.keep === 'both') return;
-    // the cut face: the closed loops, triangulated in the plane
+    if (!lines.length) this.outlines[0]?.setPoints([], false, origin);
+  }
+
+  private setCap(fill: Section['fill'], face: THREE.BufferGeometry | null): void {
+    if (this.cap && face && !!this.cap.material.map === (fill === 'hatch')) {
+      this.cap.geometry.dispose();
+      this.cap.geometry = face;
+      return;
+    }
+    if (this.cap) {
+      this.cap.geometry.dispose();
+      this.cap.material.dispose();
+      this.root.remove(this.cap);
+      this.cap = null;
+    }
+    if (!face) return;
+    const m = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    if (fill === 'hatch') m.map = hatch();
+    else m.color.set(SECTION_COLORS.fill);
+    this.cap = new THREE.Mesh(face, m);
+    this.cap.renderOrder = 4;
+    this.root.add(this.cap);
+  }
+
+  /** The cut face: the closed loops, triangulated in the plane (without triangles where nothing is cut). */
+  private cutFace(s: Section, lines: Polyline[], origin: Vec3, size: number): THREE.BufferGeometry {
+    const hatchSize = size * HATCH_SIZE;
     const { x, y } = sectionBasis(s);
     const pos: number[] = [];
     const uv: number[] = [];
-    for (const shape of nestLoops(sectionLoops2D(s, lines))) {
+    for (const shape of nestLoops(sectionLoops2D(s, lines).map((l) => simplifyLoop(l, size * CAP_TOLERANCE)))) {
       const contour = shape.outer.map(([u, v]) => new THREE.Vector2(u, v));
       const holes = shape.holes.map((h) => h.map(([u, v]) => new THREE.Vector2(u, v)));
       const all = [contour, ...holes].flat();
@@ -96,30 +137,21 @@ class SectionVisual {
           uv.push(p.x / hatchSize, p.y / hatchSize);
         }
     }
-    if (!pos.length) return;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    const m = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-    if (s.fill === 'hatch') m.map = hatch();
-    else m.color.set(SECTION_COLORS.fill);
-    this.cap = new THREE.Mesh(g, m);
-    this.cap.renderOrder = 4;
-    this.root.add(this.cap);
+    return g;
+  }
+
+  private drop(outline: CurveVisual): void {
+    outline.dispose();
+    this.root.remove(outline.root);
   }
 
   dispose(): void {
-    for (const o of this.outlines) {
-      o.dispose();
-      this.root.remove(o.root);
-    }
+    for (const o of this.outlines) this.drop(o);
     this.outlines = [];
-    if (this.cap) {
-      this.cap.geometry.dispose();
-      (this.cap.material as THREE.Material).dispose();
-      this.root.remove(this.cap);
-      this.cap = null;
-    }
+    this.setCap('hatch', null);
   }
 }
 
@@ -128,6 +160,9 @@ export class SectionLayer {
   readonly group = new THREE.Group();
   private visuals = new Map<string, SectionVisual>();
   private origin: Vec3 = [0, 0, 0];
+  private hoverItem: string | null = null;
+  private last: Parameters<SectionLayer['sync']> | null = null;
+  private readonly ray = new THREE.Raycaster();
 
   constructor(private readonly viewer: Viewer) {
     this.group.name = 'sections';
@@ -153,6 +188,7 @@ export class SectionLayer {
   }
 
   sync(sections: readonly Section[], lines: (id: string) => Polyline[] | null, selected: string | null, shown: boolean): void {
+    this.last = [sections, lines, selected, shown];
     this.group.visible = shown;
     const clips = SectionLayer.clipPlanes(sections);
     const seen = new Set<string>();
@@ -165,7 +201,7 @@ export class SectionLayer {
         this.group.add(v.root);
       }
       const others = clips.filter((c) => c.id !== s.id).map((c) => c.plane);
-      v.update(s, lines(s.id), s.id === selected, this.origin, this.viewer.diagonal * 0.012, others);
+      v.update(s, lines(s.id), s.id === selected, s.id === this.hoverItem, this.origin, this.viewer.diagonal, others);
     }
     for (const [id, v] of this.visuals) {
       if (!seen.has(id)) {
@@ -177,11 +213,37 @@ export class SectionLayer {
     this.viewer.requestRender();
   }
 
+  /** The outline under the cursor with its distance in pixels, as the curves are picked. */
+  pickNearest(clientX: number, clientY: number, maxPx = 9): { id: string; dist: number } | null {
+    if (!this.group.visible || !this.last) return null;
+    const visuals = [...this.visuals];
+    const cut = SectionLayer.clipPlanes(this.last[0]).map((c) => c.plane);
+    const caps = visuals.flatMap(([, v]) => v.cap ?? []);
+    const behind = this.viewer.diagonal * HIDDEN_BEHIND;
+    // behind what is left of the model, or behind a cut face: not behind what is cut away of either
+    const hidden = (p: THREE.Vector3): boolean => {
+      if (this.viewer.isOccluded(p, behind, cut)) return true;
+      const eye = this.viewer.camera.position;
+      this.ray.set(eye, p.clone().sub(eye).normalize());
+      this.ray.far = p.distanceTo(eye) - behind;
+      return this.ray.intersectObjects(caps, false).some((h) => cut.every((c) => c.distanceToPoint(h.point) >= -behind));
+    };
+    return pickPolylines(this.viewer, visuals.flatMap(([id, v]) => v.outlines.map((o): [string, CurveVisual] => [id, o])), clientX, clientY, maxPx, hidden);
+  }
+
+  /** The section under the select tool's cursor: its outline a little wider. */
+  setHoverItem(id: string | null): void {
+    if (id === this.hoverItem) return;
+    this.hoverItem = id;
+    if (this.last) this.sync(...this.last);
+  }
+
   clearAll(): void {
     for (const v of this.visuals.values()) {
       v.dispose();
       this.group.remove(v.root);
     }
     this.visuals.clear();
+    this.last = null;
   }
 }

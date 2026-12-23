@@ -395,16 +395,27 @@ export class Viewer {
     return { point: h.point.clone(), normal, faceIndex: h.faceIndex ?? -1, distance: h.distance };
   }
 
-  /** True if the mesh hides `p` from the camera. */
-  isOccluded(p: THREE.Vector3, tolerance: number): boolean {
+  /** True if the mesh hides `p` from the camera; what the `cut` planes cut away of it (as clippingPlanes do) hides nothing. */
+  isOccluded(p: THREE.Vector3, tolerance: number, cut: readonly THREE.Plane[] = []): boolean {
     if (!this.mesh) return false;
     const origin = this.camera.position;
     const dir = p.clone().sub(origin);
     const dist = dir.length();
     if (dist === 0) return false;
     this.raycaster.set(origin, dir.divideScalar(dist));
-    this.raycaster.far = dist;
+    // what is left of the model lies between two places on the way there
+    let near = 0, far = dist;
+    for (const plane of cut) {
+      const at = plane.distanceToPoint(origin), rise = plane.normal.dot(dir);
+      if (rise > 0) near = Math.max(near, -at / rise);
+      else if (rise < 0) far = Math.min(far, -at / rise);
+      else if (at < 0) return false;
+    }
+    if (near >= far) return false;
+    this.raycaster.near = near;
+    this.raycaster.far = far;
     const hits = this.raycaster.intersectObject(this.mesh, false);
+    this.raycaster.near = 0;
     this.raycaster.far = Infinity;
     return hits.length > 0 && hits[0].distance < dist - tolerance;
   }

@@ -69,6 +69,7 @@ import { gmCounts, gmListTotal, gmMissingInputs, gmTotal, type GmAnchor } from '
 import { FLAKE_TEMPLATE_PATCHES, gmConfigSummary, GM_TEMPLATE_PARAMETERS, usesTemplate } from '../compute/gmTemplate';
 import { landmarkName, platformSides, shownLandmarks } from '../compute/landmarks';
 import type { ConfigurationResult, FlakingSurface } from '../compute/configuration';
+import { SECTION_DIRECTIONS, SECTION_MIDDLE_PCT, SECTION_QUARTERS, type SectionDirection } from '../compute/sectionPlane';
 import { fmtCount, fmtDuration, fmtNum, fmtPct, fmtQuantity, fmtSampling, MISSING, quantityUnit, type Quantity } from '../core/format';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { vectorLength } from '../core/store';
@@ -103,7 +104,7 @@ import { keepFocus } from './boxes';
 /** The trash can, in the danger colour. */
 const deleteButton = (id: string, onClick: () => void) => iconButton(ICONS.trash, t('arrows.delete'), onClick, { id, danger: true });
 
-export type RefreshKind = 'hidden' | 'retouch' | 'station' | 'all' | 'flake' | 'edge' | 'arrows' | 'curves' | 'measurements' | 'measure' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'configuration' | 'compare' | 'workspace' | 'symmetry' | 'figure' | 'selection' | 'specimen' | 'display' | 'mesh' | 'mode' | 'symmetryProgress' | 'figurePreview' | 'sampling' | 'edgeStation';
+export type RefreshKind = 'hidden' | 'retouch' | 'station' | 'all' | 'flake' | 'edge' | 'arrows' | 'curves' | 'measurements' | 'measure' | 'planes' | 'sections' | 'regions' | 'relations' | 'sequences' | 'landmarks' | 'configuration' | 'compare' | 'workspace' | 'symmetry' | 'figure' | 'selection' | 'specimen' | 'display' | 'mesh' | 'mode' | 'symmetryProgress' | 'figurePreview' | 'sectionDrag' | 'sampling' | 'edgeStation';
 
 interface Section {
   el: HTMLElement;
@@ -112,6 +113,8 @@ interface Section {
   progress?: () => void;
   /** Only the figure's preview changed. */
   preview?: () => void;
+  /** Only where the section being dragged lies changed. */
+  dragged?: () => void;
   /** Shown only while this holds (besides the work mode). */
   visible?: () => boolean;
   /** Shown on a specimen of this type, whatever it holds: also what the empty sidebar shows of it before a model is open. */
@@ -3388,20 +3391,117 @@ function symmetrySection(api: AppApi): Section {
   return { el, refresh, progress: onProgress };
 }
 
+/** The standard directions of a section, in the words of the profiles panel. */
+const DIRECTION_TEXT: Record<SectionDirection, string> = { cross: 'profile.cross', long: 'profile.long', parallel: 'section.parallel' };
+
+/** At most one decimal: "50", "33.3". */
+const oneDecimal = (v: number): string => fmtNum(Math.round(v * 10) / 10, 1).replace('.0', '');
+
+/** "Tilted 12°", under 10° with a decimal. */
+const tiltText = (deg: number): string => t('section.tilted', { deg: deg < 10 ? oneDecimal(deg) : fmtNum(deg, 0) });
+
+/** The unit of a section's distances, "units" when none is stated. */
+const sectionUnit = (api: AppApi): string => quantityUnit('length', api.store.state.specimen.unit) || t('section.units');
+
+/** Where a section is, for its row: "Cross-section 50%", "Tilted 12°"; without a specimen frame how far it is from the model's centre. */
+function sectionPlaceText(api: AppApi, id: string): string {
+  const w = api.sectionWhere(id);
+  if (!w) return '';
+  if (!w.cuts) return t('section.cutsNothing');
+  if (w.direction) return `${t(DIRECTION_TEXT[w.direction])} ${oneDecimal(w.pct!)}%`;
+  return w.tilt !== null ? tiltText(w.tilt) : t('section.fromCentre', { d: `${fmtSampling(w.length, api.store.state.specimen.unit, 1)} ${sectionUnit(api)}` });
+}
+
+/**
+ * The selected section's direction and position. They are made once: the position may be being typed while the card is drawn anew, and
+ * both follow a section that is being dragged.
+ */
+function sectionPlaceRows(api: AppApi, id: () => string): { els: HTMLElement[]; refresh: () => void } {
+  const noFrame = () => !api.store.state.specimen.frame;
+  const tilt = h('span', { class: 'section-tilt', id: 'section-tilt' });
+  const direction = segmented('section-dir', null, SECTION_DIRECTIONS.map((d) => ({ value: d, label: t(DIRECTION_TEXT[d]) })), '', (v) => {
+    if (!noFrame()) api.orientSection(id(), v as SectionDirection);
+    refresh();
+  });
+  direction.el.setAttribute('aria-label', t('section.direction'));
+  // not `disabled`: the reason has to show on hover in every browser
+  tips.attach(direction.el, () => (noFrame() ? { label: t('section.noFrame') } : null));
+  const box = h('input', { id: 'section-pos', class: 'ctl-text mono', type: 'text', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
+  const after = h('span', { class: 'mono', id: 'section-pos-after' });
+  /** A position as the box has it: % of the model's extent to one decimal, or the distance from its centre to as many as the unit wants. */
+  const rounded = (v: number, pct: boolean): number => (pct ? Math.round(v * 10) / 10 : Number(fmtSampling(v, api.store.state.specimen.unit, 1)));
+  const boxText = (): string => {
+    const w = api.sectionWhere(id());
+    return w ? String(rounded(w.pct ?? w.length, w.pct !== null)) : '';
+  };
+  box.addEventListener('change', () => {
+    const typed = box.value.trim().replace(/%$/, '').replace(',', '.');
+    const v = typed ? Number(typed) : NaN;
+    const w = api.sectionWhere(id());
+    if (w && Number.isFinite(v)) api.placeSection(id(), rounded(v, w.pct !== null));
+    box.value = boxText();
+  });
+  const refresh = () => {
+    const w = api.sectionWhere(id());
+    const off = noFrame();
+    direction.set(w?.direction ?? '');
+    for (const b of direction.el.children) {
+      b.setAttribute('aria-disabled', String(off));
+      b.classList.toggle('is-disabled', off);
+    }
+    tilt.textContent = w && !w.direction && w.tilt !== null ? tiltText(w.tilt) : '';
+    softSet(box, boxText());
+    const unit = sectionUnit(api);
+    after.textContent = !w ? '' : w.pct !== null ? `% · ${fmtSampling(w.length, api.store.state.specimen.unit, 1)} ${unit}` : `${unit} · ${t('section.centre')}`;
+  };
+  return {
+    els: [
+      h('div', { class: 'ctl' }, h('div', { class: 'section-dir-head' }, h('span', { class: 'ctl-label' }, t('section.direction')), tilt), direction.el),
+      h('div', { class: 'ctl' }, h('label', { class: 'ctl-label', for: 'section-pos' }, t('profile.position')), h('div', { class: 'section-pos-row' }, box, after)),
+    ],
+    refresh,
+  };
+}
+
 function sectionsSection(api: AppApi): Section {
   const badge = h('span', { class: 'badge mono' }, '0');
   const { el, body } = section('sections', t('sec.sections'), badge);
   const list = h('ol', { class: 'arrow-list', id: 'section-list', role: 'listbox', 'aria-label': t('sec.sections') });
+  // one in the middle in each standard direction; the equal divisions
+  const menu = h('div', { class: 'popover menu menu-left', id: 'section-add-menu', role: 'menu', hidden: true });
+  const fillMenu = () => {
+    clear(menu);
+    const off = !api.store.state.specimen.frame;
+    if (off) menu.append(h('p', { class: 'menu-empty', id: 'section-add-why' }, t('section.noFrame')));
+    const item = (key: string, text: string, direction: SectionDirection, pcts: readonly number[]) =>
+      menu.append(h('button', { type: 'button', class: 'menu-item', role: 'menuitem', id: `section-add-${key}`, disabled: off, onclick: () => (api.popovers.close(), api.addSectionsAt(direction, pcts)) }, text));
+    for (const d of SECTION_DIRECTIONS) item(d, t(DIRECTION_TEXT[d]), d, [SECTION_MIDDLE_PCT]);
+    item('quarters', t('section.quarters'), 'cross', SECTION_QUARTERS);
+  };
+  const add = plusButton(t('section.add'), () => {
+    fillMenu();
+    api.popovers.toggle(add, menu);
+    if (!menu.hidden) menu.scrollIntoView({ block: 'nearest' });
+  }, 'section-add');
+  add.setAttribute('aria-haspopup', 'menu');
   const inspector = h('div', { class: 'inspector', id: 'section-inspector' });
-  body.append(list, inspector);
+  body.append(list, h('div', { class: 'menu-wrap' }, add, menu), inspector);
   // the label box stays while the same section is shown: typing in it changes the section, and so this panel
   const head = h('div', { class: 'insp-head' });
+  const place = sectionPlaceRows(api, () => builtFor);
   const rest = h('div', { class: 'section-insp-body' });
   let label: HTMLInputElement | null = null;
   let builtFor = '';
+  const dragged = () => {
+    const row = [...list.children].find((x) => (x as HTMLElement).dataset.id === builtFor);
+    if (!row) return;
+    row.querySelector('.arrow-meta')!.textContent = sectionPlaceText(api, builtFor);
+    place.refresh();
+  };
   const refresh = (kind: RefreshKind) => {
-    if (!['all', 'sections', 'selection', 'mesh'].includes(kind)) return;
+    if (!['all', 'sections', 'selection', 'mesh', 'specimen'].includes(kind)) return;
     const st = api.store.state;
+    add.disabled = !api.hasMesh();
     setCount(badge, st.sections.length);
     list.hidden = st.sections.length === 0;
     clear(list);
@@ -3414,7 +3514,7 @@ function sectionsSection(api: AppApi): Section {
           { class: 'arrow-row section-row', role: 'option', 'aria-selected': String(isSel), 'data-id': s.id, onclick: () => api.selection.set(s.id) },
           h('span', { class: 'chip chip-line', style: `--chip:${isSel ? SECTION_COLORS.selected : SECTION_COLORS.line}` }),
           h('span', { class: 'arrow-id mono' }, s.label),
-          h('span', { class: 'arrow-meta' }, t(`section.keep.${s.keep}`)),
+          h('span', { class: 'arrow-meta' }, sectionPlaceText(api, s.id)),
           h('span', { class: 'arrow-len' }, s.inFigure ? t('section.inFigure') : ''),
         ),
       );
@@ -3434,8 +3534,9 @@ function sectionsSection(api: AppApi): Section {
       head.append(box);
       label = box;
       clear(inspector);
-      inspector.append(head, rest);
+      inspector.append(head, ...place.els, rest);
     } else softSet(label, s.label);
+    place.refresh();
     clear(rest);
     const keep = segmented('section-keep', t('section.keep'), (['both', 'front', 'back'] as const).map((k) => ({ value: k, label: t(`section.keep.${k}`) })), s.keep, (v) =>
       updateSection(api.store, s.id, { keep: v as 'both' | 'front' | 'back' }),
@@ -3458,7 +3559,7 @@ function sectionsSection(api: AppApi): Section {
     );
   };
   refresh('all');
-  return { el, refresh };
+  return { el, refresh, dragged };
 }
 
 // ---------------------------------------------------------------- workspace
@@ -3931,6 +4032,10 @@ export function buildSidebar(api: AppApi): Sidebar {
       }
       if (kind === 'figurePreview') {
         for (const s of sections) s.preview?.();
+        return;
+      }
+      if (kind === 'sectionDrag') {
+        for (const s of sections) s.dragged?.();
         return;
       }
       // a box that had the focus and is drawn anew keeps it (a press drawn anew is kept by keepPresses)

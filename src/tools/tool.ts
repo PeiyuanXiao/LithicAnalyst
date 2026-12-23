@@ -6,7 +6,9 @@ import type { ArrowLayer } from '../render/arrowLayer';
 import type { CurveLayer } from '../render/curveLayer';
 import type { LandmarkLayer } from '../render/landmarkLayer';
 import type { MeasureLayer } from '../render/measureLayer';
+import type { SectionLayer } from '../render/sectionLayer';
 import type { SurfaceHit, Viewer } from '../render/viewer';
+import type { SectionGrips } from './sectionDrag';
 import type { Selection } from './selection';
 import type { SurfaceSnap } from './surfaceSnap';
 
@@ -33,6 +35,7 @@ export interface ToolContext {
   curves: CurveLayer;
   measures: MeasureLayer;
   landmarks: LandmarkLayer;
+  sections: SectionLayer;
   selection: Selection;
   /** Path search and snapping on the current mesh (null before a mesh is loaded). */
   snap: () => SurfaceSnap | null;
@@ -61,6 +64,7 @@ export interface ToolContext {
   /** The technological axis's start is being dragged: where it is now and the cursor (null: let go). */
   axisStartAt: (point: Vec3 | null, x: number, y: number) => void;
   edgeEnds: EdgeEnds;
+  sectionGrips: SectionGrips;
 }
 
 /** Lazily computed surface hit for the current pointer event (one ray cast at most). */

@@ -7,6 +7,7 @@ import type { SurfaceHit } from '../render/viewer';
 import { pointVertex } from './drawArrowTool';
 import { landmarkTarget } from './landmarkTool';
 import { SNAP_PX } from './drawCurveTool';
+import { SectionDrag } from './sectionDrag';
 import type { EdgeEnd, HitProvider, Tool, ToolContext } from './tool';
 
 const CLICK_PX = 4;
@@ -30,9 +31,10 @@ interface CurveDrag {
 }
 
 /**
- * Select arrows, curves, landmarks and measurements, drag arrow endpoints, curve
- * points (the neighbouring stretches are traced again) and landmarks, double-click to set the
- * rotation centre. What a click would select is shown under the cursor (hover).
+ * Select arrows, curves, landmarks, measurements and sections, drag arrow endpoints, curve
+ * points (the neighbouring stretches are traced again), landmarks and the selected section (by its
+ * handles, in SectionDrag), double-click to set the rotation centre. What a click would select is
+ * shown under the cursor (hover).
  */
 export class SelectTool implements Tool {
   readonly id = 'select';
@@ -51,8 +53,11 @@ export class SelectTool implements Tool {
   private hovered: string | null = null;
   private hoverAt: { x: number; y: number } | null = null;
   private hoverFrame = 0;
+  private readonly section: SectionDrag;
 
-  constructor(private readonly ctx: ToolContext) {}
+  constructor(private readonly ctx: ToolContext) {
+    this.section = new SectionDrag(ctx.viewer, ctx.sectionGrips, ctx.changed);
+  }
 
   activate(): void {
     this.ctx.arrows.setHover(null);
@@ -60,6 +65,7 @@ export class SelectTool implements Tool {
 
   deactivate(): void {
     this.clearHover();
+    this.section.reset();
     this.endDrag(false);
     this.endCurveDrag(false);
     this.endEdgeDrag(false);
@@ -77,6 +83,7 @@ export class SelectTool implements Tool {
   pointerDown(e: PointerEvent): boolean {
     this.clearHover();
     if (e.button !== 0) return false;
+    if (this.section.press(e.clientX, e.clientY, e.shiftKey)) return true;
     if (!this.ctx.editable()) {
       this.down = { x: e.clientX, y: e.clientY };
       return false;
@@ -138,6 +145,10 @@ export class SelectTool implements Tool {
   }
 
   pointerMove(e: PointerEvent, hit: HitProvider): void {
+    if (this.section.dragging) {
+      this.section.move(e.clientX, e.clientY, e.shiftKey);
+      return;
+    }
     if (this.edgeDrag) {
       this.ctx.edgeEnds.drag(this.edgeDrag, e.clientX, e.clientY);
       return;
@@ -180,6 +191,11 @@ export class SelectTool implements Tool {
       return;
     }
     if (e.buttons === 0) {
+      if (this.section.hover(e.clientX, e.clientY)) {
+        this.hoverAt = null;
+        this.setHovered(null);
+        return;
+      }
       const anchor = this.ctx.curves.anchorAt(e.clientX, e.clientY);
       const over = anchor === null ? this.ctx.arrows.handleAt(e.clientX, e.clientY) : null;
       // an end of the axis not selected can be taken hold of as well (only the cursor says so)
@@ -206,7 +222,7 @@ export class SelectTool implements Tool {
 
   /** The item nearest the cursor that a click would select (the same pick as a click). */
   private pick(x: number, y: number): { id: string; dist: number } | null {
-    const picks = [this.ctx.arrows.pickNearest(x, y), this.ctx.curves.pickNearest(x, y), this.ctx.landmarks.pickNearest(x, y), this.ctx.measures.pickNearest(x, y)];
+    const picks = [this.ctx.arrows.pickNearest(x, y), this.ctx.curves.pickNearest(x, y), this.ctx.landmarks.pickNearest(x, y), this.ctx.measures.pickNearest(x, y), this.ctx.sections.pickNearest(x, y)];
     return picks.reduce<{ id: string; dist: number } | null>((best, p) => (p && (!best || p.dist < best.dist) ? p : best), null);
   }
 
@@ -231,6 +247,7 @@ export class SelectTool implements Tool {
     this.ctx.curves.setHoverItem(id);
     this.ctx.landmarks.setHoverItem(id);
     this.ctx.measures.setHoverItem(id);
+    this.ctx.sections.setHoverItem(id);
     if (!id) this.ctx.hovered(null);
     this.ctx.changed();
   }
@@ -240,9 +257,19 @@ export class SelectTool implements Tool {
     this.hoverFrame = 0;
     this.hoverAt = null;
     this.setHovered(null);
+    this.section.leave();
+  }
+
+  /** Shift: whether a section being tilted goes onto the axes. */
+  modifiersChanged(e: KeyboardEvent): void {
+    this.section.shift(e.shiftKey);
   }
 
   pointerUp(e: PointerEvent): void {
+    if (this.section.dragging) {
+      this.section.release();
+      return;
+    }
     if (this.edgeDrag) {
       this.endEdgeDrag(true);
       return;
@@ -428,6 +455,10 @@ export class SelectTool implements Tool {
   }
 
   cancel(): boolean {
+    if (this.section.dragging) {
+      this.section.cancel();
+      return true;
+    }
     if (this.edgeDrag) {
       this.endEdgeDrag(false);
       return true;
@@ -457,6 +488,8 @@ export class SelectTool implements Tool {
   }
 
   cursor(): string {
+    const section = this.section.cursor();
+    if (section) return section;
     if (this.drag || this.curveDrag || this.edgeDrag || this.landmarkMove) return 'grabbing';
     if (this.overHandle || this.overAnchor !== null || this.overAxisEnd || this.overEdgeEnd) return 'grab';
     const landmark = this.hovered && this.ctx.editable() ? this.ctx.store.landmark(this.hovered) : undefined;

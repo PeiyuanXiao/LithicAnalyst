@@ -5,7 +5,7 @@ import {
   SetPlaneReferenceCommand,
   AddRegionCommand,
   AddRegionsCommand,
-  AddSectionCommand,
+  AddSectionsCommand,
   AddScarCommand,
   CompoundCommand,
   DeleteCurveCommand,
@@ -592,23 +592,32 @@ export function setPlaneReference(store: ProjectStore, reference: PlaneReference
 
 // ---------------------------------------------------------------- sections
 
-export function addSection(store: ProjectStore, input: { point: Vec3; normal: Vec3; across: Vec3 }): Section {
-  const n = store.state.nextSectionNumber;
+/** A section's plane: a point on it, its unit normal and the horizontal of its drawing. */
+type SectionInput = Pick<Section, 'point' | 'normal' | 'across'>;
+
+export const addSection = (store: ProjectStore, input: SectionInput): Section => addSections(store, [input])[0];
+
+/** Several sections as one undo step (no step for none). */
+export function addSections(store: ProjectStore, inputs: readonly SectionInput[]): Section[] {
+  if (!inputs.length) return [];
+  const first = store.state.nextSectionNumber;
   const t = nowIso();
-  const section: Section = {
-    id: uuid(),
-    label: `X${n}`,
-    point: copy(input.point),
-    normal: copy(input.normal),
-    across: copy(input.across),
-    keep: 'both',
-    fill: 'hatch',
-    inFigure: true,
-    createdAt: t,
-    modifiedAt: t,
-  };
-  store.history.execute(new AddSectionCommand(section, n));
-  return section;
+  const sections = inputs.map(
+    (input, i): Section => ({
+      id: uuid(),
+      label: `X${first + i}`,
+      point: copy(input.point),
+      normal: copy(input.normal),
+      across: copy(input.across),
+      keep: 'both',
+      fill: 'hatch',
+      inFigure: true,
+      createdAt: t,
+      modifiedAt: t,
+    }),
+  );
+  store.history.execute(new AddSectionsCommand(sections, first + sections.length));
+  return sections;
 }
 
 export function deleteSection(store: ProjectStore, id: string): void {
@@ -623,7 +632,8 @@ export function setSectionLabel(store: ProjectStore, id: string, label: string):
   store.history.execute(new SetSectionLabelCommand(structuredClone(before), { ...structuredClone(before), label, modifiedAt: nowIso() }));
 }
 
-export function updateSection(store: ProjectStore, id: string, patch: Partial<Pick<Section, 'keep' | 'fill' | 'inFigure'>>): void {
+/** Change a section: where it cuts (one step for point, normal and across together), what stays, how it is drawn. */
+export function updateSection(store: ProjectStore, id: string, patch: Partial<Pick<Section, 'point' | 'normal' | 'across' | 'keep' | 'fill' | 'inFigure'>>): void {
   const before = store.section(id);
   if (!before) return;
   const after = { ...structuredClone(before), ...patch };

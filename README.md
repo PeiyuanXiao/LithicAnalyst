@@ -98,7 +98,7 @@ Requires Node.js ≥ 20.
 | Fitted planes | Least-squares planes of a core’s edge or other curves, of the whole model, of chosen regions together, or of every region of a type by itself (such as each scar); `planes.csv` has each plane’s angle with a reference plane, such as that of a discoid core’s edge |
 | Volumetric configuration | Cores: faciality, flaking surfaces and their relations, platforms and polarity, on a box or bicone model, drawing on the Logical Analytical System |
 | Symmetry | About a plane the user chooses (a fitted plane, a closed curve or a frame’s mid-plane): volume, area and shape symmetry (shape as mirror overlap, the flip test in 3D; Hardaker & Dunn, 2005), the two sides’ volumes and areas and, as a supplement, mirror deviation |
-| Manual | Distances (straight and along the surface), angles, sections |
+| Manual | Distances (straight and along the surface), angles; sections in any plane, or at a set position across, along or parallel to the front of the specimen |
 
 #### Retouch (flakes)
 

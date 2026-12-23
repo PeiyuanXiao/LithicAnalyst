@@ -439,21 +439,25 @@ export class SetPlaneReferenceCommand implements Command {
   }
 }
 
-export class AddSectionCommand implements Command {
-  readonly labelKey = 'cmd.addSection';
+/** One section, or several at once (the equal divisions): one step. */
+export class AddSectionsCommand implements Command {
+  readonly labelKey: string;
   readonly createdAt = Date.now();
   private prevNext = 0;
-  constructor(private readonly section: Section, private readonly labelNumber: number) {}
+  /** `nextNumber`: the next section's number after them. */
+  constructor(private readonly sections: readonly Section[], private readonly nextNumber: number) {
+    this.labelKey = sections.length > 1 ? 'cmd.addSections' : 'cmd.addSection';
+  }
   apply(store: ProjectStore): void {
     this.prevNext = store.state.nextSectionNumber;
-    store._insertSection(structuredClone(this.section));
-    store._setNextSectionNumber(Math.max(this.prevNext, this.labelNumber + 1));
-    store.notify({ kind: 'sections', ids: [this.section.id] });
+    for (const s of this.sections) store._insertSection(structuredClone(s));
+    store._setNextSectionNumber(Math.max(this.prevNext, this.nextNumber));
+    store.notify({ kind: 'sections', ids: this.sections.map((s) => s.id) });
   }
   revert(store: ProjectStore): void {
-    store._removeSection(this.section.id);
+    for (const s of [...this.sections].reverse()) store._removeSection(s.id);
     store._setNextSectionNumber(this.prevNext);
-    store.notify({ kind: 'sections', ids: [this.section.id] });
+    store.notify({ kind: 'sections', ids: this.sections.map((s) => s.id) });
   }
 }
 

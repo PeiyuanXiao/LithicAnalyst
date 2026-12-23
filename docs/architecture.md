@@ -131,9 +131,9 @@ Curves were added this way; use them as the worked example.
 The top bar switches between work modes (`AppMode` in `ui/appApi.ts`: annotate, measure,
 retouch, present, compare; retouch only on a flake). A mode owns its tools and sidebar sections:
 `App.updateToolbar` shows the toolbar of the current mode, and `SECTIONS` in `ui/sidebar.ts`
-lists which modes show each section. Outside the annotate mode the select tool only navigates
-(`ToolContext.editable()`), and keys that change annotations are ignored. Switching modes
-keeps the selection and the undo history.
+lists which modes show each section. Outside the annotate mode the select tool changes no annotation
+(`ToolContext.editable()`; in the present mode it moves and tilts the selected section, see "Sections"),
+and keys that change annotations are ignored. Switching modes keeps the selection and the undo history.
 
 * **Layers per mode** (`App.syncAnnotations`, `App.applyLayerVisibility`): the measure mode draws
   the annotation layers faded (`dimmed` on the arrow, curve, landmark and region layers; labels
@@ -294,6 +294,10 @@ the workspace but loading, and the 3D view asks for frames only while a tween ru
   outline, a translucent fill; the selected plane shows a sparse grid and a slim normal. A group's planes, one for each region of
   a type, are no larger than their regions and stay in the background, the outline and the faint fill alone; the one of the
   region pointed at or selected is drawn as a selected plane.
+* **A section's handles** (`render/sectionHandles.ts`, see "Sections"): a double arrow of 56 px and two rings of 48 px radius, one
+  size on the screen, in the selected section's yellow on a dark rim, so that they read on the model and on either theme's ground; the one
+  pointed at in the handles' hover colour (`HOT_HANDLE`) on a yellow rim. They fade as they turn end or edge on (8° to 14°), with the view and
+  without an animation of their own.
 * **Measures in the sidebar** (`ui/sidebar.ts`, `styles.css`): a group's title (`.measure-group-title`) is in the
   interface's own type (12 px, 500, `--ink-2`), a fine line above every group but the first; a small table's heads are
   monospaced (11 px, `--ink-3`, no letter spacing) and its corner says what the table measures and its unit
@@ -483,7 +487,8 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
   model (`App.cuts`, the same lines as its drawing) on the views whose line of sight lies within
   `SECTION_TRACE_MAX_DEG` (30°) of its plane, or else on the one nearest to that
   (`sectionTraceViews`, a pure function). Only the seen runs are drawn, as plane sections are,
-  dashed black (`SECTION_DASH_MM`, `class="section"` in the SVG). Its label stands beyond either end
+  dashed black (`SECTION_DASH_MM`, `class="section"` in the SVG); whether a line is seen is looked at a pixel apart, not at
+  each of its thousands of points, or the preview would stop the view for up to 0.6 s on 2 million triangles. Its label stands beyond either end
   of the cut as seen in the view — the extremes along the plane's direction across the line of sight,
   which is the drawn line in the view it was drawn in —, `SECTION_LABEL_GAP_MM` out. With such
   labels the margin and the gaps between views grow to hold them (`planFigure`). Each section
@@ -1156,14 +1161,42 @@ edge and the outline by the order of their points, the grids by row and column.
 
 ## Sections
 
-A `Section` (display only) is the plane through a line drawn on screen and the eye
-(`tools/sectionTool.ts`). The app cuts the model with it in slices (`App.cutModel`, shared with
-the planes) and, in the present mode only, clips the mesh material to the kept side
-(`SectionLayer.clipPlanes`); `render/sectionLayer.ts` draws the outline and the cut face (loops
-nested and triangulated in the plane, solid or hatched). Figures render the views without
-clipping and add the section drawings (`sectionLoops2D`) to the right of the views, and mark the
-sections on the views (see "Figures"). The label ("X1", …) can be changed in the section's details
+A `Section` (display only) is a plane: a point on it, its unit normal, and `across`, the horizontal of its drawing, whose up is
+across × normal. It is made by a line drawn on screen, the plane through the line and the eye (`tools/sectionTool.ts`), or by "+" in
+the card. The app cuts the model with it at once (`App.cutAt`: `sectionByPlane` with the BVH, a few ms on millions of triangles; the
+planes still go by `App.cutModel`, in slices) and, in the present mode only, clips the mesh material to the kept side
+(`SectionLayer.clipPlanes`); `render/sectionLayer.ts` draws the outline and the cut face (loops nested and triangulated in the plane,
+solid or hatched). Figures render the views without clipping and add the section drawings (`sectionLoops2D`) to the right of the
+views, and mark the sections on the views (see "Figures"). The label ("X1", …) can be changed in the section's details
 (`setSectionLabel`, one undo step while typing).
+
+* **The arithmetic** is `compute/sectionPlane.ts` (pure): moving along the normal, tilting about `across` or the direction square to it
+  in the plane, the standard directions, the position on an axis, where the handles stand, what a line of sight says of them. The normal
+  stays a unit vector and `across` square to it. `compute/extents.ts` has the model's extents along the frame's axes, kept per frame (the figure
+  takes them too).
+* **The standard directions** (`DIRECTION_AXES`; X right, Y up, Z toward the viewer in the front view). The first two are what a line drawn
+  on the front view gives, left to right and upward:
+
+  | | `across` | normal | the drawing |
+  |---|---|---|---|
+  | `cross` | +X | +Y | the right side right, the front up |
+  | `long` | +Y | −X | the upper end right, the front up |
+  | `parallel` | +X | −Z | the right side right, the upper end up |
+
+  A section has a direction when its normal is within 0.05° of an axis, either way; put onto one, it takes both vectors of the table, and
+  `keepSide` changes front and back round when the normal is reversed, so that the same part of the model stays.
+* **Position**: with a direction, % of the model's extent on that axis, from the lower end, the left side or the back; else the distance
+  from the model's centre along the normal. Neither is stored: the file has the plane alone, and both follow a change of the frame.
+* **The handles** (`render/sectionHandles.ts`): shown for the selected section in the present mode with the select tool
+  (`App.handledSection`), at the section's point, or at the middle of the outline when the point is far out of it (5% of the diagonal). The
+  arrow comes before the rings, of two rings the nearer (`SECTION_HANDLE_PX`: within 12 px); none can be taken within 10° of end or edge on.
+* **The drag** (`tools/sectionDrag.ts`, called by the select tool): each move is worked out from where the drag started. The app
+  (`ToolContext.sectionGrips`) draws the last one once a frame (`App.drawSectionDrag`: the cut, the clipping, the handles, the numbers in
+  the sidebar) and leaves the project alone; letting go is one `updateSection`, none when the section is where it was, and Esc puts it
+  back. A tilt within `SECTION_SNAP_DEG` (3°) of an axis goes onto it, not with Shift. The figure's preview waits for the button.
+* **Quick enough to drag** (2.1 million triangles, section cut open): the cut face is triangulated from an outline without the points that
+  are within `CAP_TOLERANCE` of the diagonal (0.005%, far less than a pixel), some 2 ms in place of 20 to 70, and what is drawn keeps its
+  materials, which would be compiled anew in every frame.
 
 ## Fitted planes
 

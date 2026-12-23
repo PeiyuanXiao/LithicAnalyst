@@ -3064,6 +3064,33 @@ input[type="checkbox"]:disabled {
   flex-wrap: wrap;
 }
 
+/* a section's tilt at the right end over its directions; what its position comes to after the box */
+.section-dir-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.section-tilt {
+  font-size: var(--step--1);
+  color: var(--ink);
+}
+
+.section-pos-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.section-pos-row .ctl-text {
+  width: 72px;
+  min-height: 28px;
+  padding-block: 3px;
+}
+
 /* (a section's controls under its label box, laid out as the inspector's own) */
 .section-insp-body {
   display: contents;

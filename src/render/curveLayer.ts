@@ -35,6 +35,9 @@ export const curveColor = (c: Pick<Curve, 'attributes'>): string => CURVE_COLORS
 /** A curve being drawn has the colour of the type it will get. */
 export const draftCurveColor = (): string => curveColor({ attributes: defaultCurveAttributes() });
 
+/** A line on the surface is hidden where the surface is nearer than this (a share of the model's diagonal). */
+export const HIDDEN_BEHIND = 0.004;
+
 export const WIDTH = 2.6;
 export const WIDTH_SELECTED = 3.4;
 /** The item under the select tool's cursor: between the normal and the selected width. */
@@ -240,9 +243,16 @@ export class CurveVisual {
 
 /**
  * The line (of these, by id) nearest a client position within `maxPx`, in screen space,
- * with its distance in pixels; lines hidden there behind the surface are skipped.
+ * with its distance in pixels; lines hidden there (behind the surface) are skipped.
  */
-export function pickPolylines(viewer: Viewer, visuals: Iterable<[string, CurveVisual]>, clientX: number, clientY: number, maxPx: number, skipHidden = true): { id: string; dist: number; point: Vec3 } | null {
+export function pickPolylines(
+  viewer: Viewer,
+  visuals: Iterable<[string, CurveVisual]>,
+  clientX: number,
+  clientY: number,
+  maxPx: number,
+  hidden: (p: THREE.Vector3) => boolean = (p) => viewer.isOccluded(p, viewer.diagonal * HIDDEN_BEHIND),
+): { id: string; dist: number; point: Vec3 } | null {
   const rect = viewer.renderer.domElement.getBoundingClientRect();
   const cam = viewer.camera;
   const v = new THREE.Vector3();
@@ -269,7 +279,7 @@ export function pickPolylines(viewer: Viewer, visuals: Iterable<[string, CurveVi
     const a = pts[local.i - 1];
     const b = pts[local.i % pts.length];
     const p = new THREE.Vector3(a[0] + (b[0] - a[0]) * local.t, a[1] + (b[1] - a[1]) * local.t, a[2] + (b[2] - a[2]) * local.t);
-    if (skipHidden && viewer.isOccluded(p, viewer.diagonal * 0.004)) continue;
+    if (hidden(p)) continue;
     best = { id, dist: local.dist, point: [p.x, p.y, p.z] };
   }
   return best;
@@ -677,7 +687,7 @@ export class CurveLayer {
   /** The point of a curve nearest the cursor on the screen, however far (null: it is not in view). */
   nearestPointOn(id: string, clientX: number, clientY: number): Vec3 | null {
     const v = this.visuals.get(id);
-    return v ? (pickPolylines(this.viewer, [[id, v]], clientX, clientY, Infinity, false)?.point ?? null) : null;
+    return v ? (pickPolylines(this.viewer, [[id, v]], clientX, clientY, Infinity, () => false)?.point ?? null) : null;
   }
 
   clearAll(): void {

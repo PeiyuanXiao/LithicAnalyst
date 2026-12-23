@@ -3,6 +3,7 @@ import type { GmResult } from '../compute/gm';
 import type { RetouchAngleResult } from '../compute/retouchAngle';
 import type { SnapMode } from '../compute/surfacePath';
 import type { PlaneChoice, PlaneResult } from '../compute/planes';
+import type { SectionDirection, SectionPlace } from '../compute/sectionPlane';
 import type { FigureLayout, FigureSettings } from '../render/figure';
 import type { FillReason } from '../compute/fillRegions';
 import type { RegionResult, RegionTotals } from '../compute/regions';
@@ -137,6 +138,14 @@ export interface AppApi {
   /** A new plane, or a group of them, of what the menu offered. */
   addPlane(choice: PlaneChoice): void;
   viewAlongPlane(id: string): void;
+  /** Where a section lies as it is drawn (dragged by its handles: where it has come to), and whether it cuts the model there; null without a model. */
+  sectionWhere(id: string): (SectionPlace & { cuts: boolean }) | null;
+  /** Turn a section to a standard direction of the specimen frame, about its point. */
+  orientSection(id: string, direction: SectionDirection): void;
+  /** Move a section to `value`: % of the model's extent when it has a standard direction, else its distance from the model's centre (what is beyond the model is its end). */
+  placeSection(id: string, value: number): void;
+  /** New sections in a standard direction at these places (%): a single one is selected, of several only those not there yet are added (one step). */
+  addSectionsAt(direction: SectionDirection, pcts: readonly number[]): void;
   /**
    * Specimen frame: front view from the current view or a plane's normal, the model file's axes, or by the surface normals;
    * vertical from an arrow; turn about Z (on the page), X or Y; the other face.

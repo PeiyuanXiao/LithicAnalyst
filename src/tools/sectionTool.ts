@@ -1,3 +1,4 @@
+import { planeThroughRays } from '../compute/sectionPlane';
 import { addSection } from '../core/actions';
 import type { Vec3 } from '../core/types';
 import type { HitProvider, Tool, ToolContext } from './tool';
@@ -67,18 +68,9 @@ export class SectionTool implements Tool {
     const v = this.ctx.viewer;
     const r0 = v.setRayFromClient(s.x, s.y).ray.clone();
     const r1 = v.setRayFromClient(e.clientX, e.clientY).ray.clone();
-    // the plane through the eye and both rays: its points project onto the drawn line
-    const across = r1.direction.clone().sub(r0.direction).normalize();
-    const forward = r0.direction.clone().add(r1.direction).normalize();
-    const normal = across.clone().cross(forward).normalize();
-    if (!(normal.lengthSq() > 0.5)) return;
-    const c = this.centre();
-    const ref = c ? { x: c[0], y: c[1], z: c[2] } : r0.origin;
-    // reference point: the model's centre moved onto the plane
-    const d = normal.x * (ref.x - r0.origin.x) + normal.y * (ref.y - r0.origin.y) + normal.z * (ref.z - r0.origin.z);
-    const point: Vec3 = [ref.x - d * normal.x, ref.y - d * normal.y, ref.z - d * normal.z];
-    const sec = addSection(this.ctx.store, { point, normal: [normal.x, normal.y, normal.z], across: [across.x, across.y, across.z] });
-    this.ctx.selection.set(sec.id);
+    const eye = r0.origin.toArray() as Vec3;
+    const plane = planeThroughRays(eye, r0.direction.toArray() as Vec3, r1.direction.toArray() as Vec3, this.centre() ?? eye);
+    if (plane) this.ctx.selection.set(addSection(this.ctx.store, plane).id);
   }
 
   cancel(): boolean {
