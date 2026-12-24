@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added: the interface in Russian, Japanese and Korean, and the texts still missing in German, Spanish, French, Italian and Vietnamese: all ten languages are complete. Russian letters are shown in IBM Plex (its Cyrillic subsets are bundled), Japanese and Korean in the system’s own fonts, no longer in the Chinese ones.
+- Fixed: the status labels at the lower left of the view are in the interface’s font; they were in Arial.
 - Fixed: no black line runs across the model in an SVG figure any more. Where the outline went through pixels the model covers by exactly half it could break and be joined up wrongly, on some graphics cards and not on others.
 - Removed: the cortex ratio, in the surface regions card and as `cortex_ratio` in `measurements.csv`. It was the cortex’s area over that of the whole surface, two columns of the same table, and on a flake easily taken for the share of the dorsal face. The cortex’s area stays.
 - Added: examples in R for ratios of two columns, in `docs/project-format.md`: a flake’s length to width and width to thickness, its platform’s width to depth and width over the flake’s volume, how much of the dorsal face is cortex, and how much of a core’s whole surface.

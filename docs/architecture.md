@@ -1471,10 +1471,12 @@ Who made the program, where to ask, how to cite it and its licence are written i
 
 ## Hosting
 
-The wordmark and the cards' ghost words are outlines of IBM Plex Sans Condensed (SIL OFL 1.1), made once from the official release (`scripts/gen-wordmark.py`, no font file in the repository). The IBM Plex fonts (SIL OFL 1.1) come from `@fontsource`: `src/fonts.css` declares two subsets, Latin and
-Vietnamese, of the weights the interface uses (a face per subset and weight, each with fontsource's
-`unicode-range`, so the browser takes the Vietnamese one only for the letters in its range), and the build
-inlines them, so the page requests no font server. Chinese text uses the system fonts.
+The wordmark and the cards' ghost words are outlines of IBM Plex Sans Condensed (SIL OFL 1.1), made once from the official release (`scripts/gen-wordmark.py`, no font file in the repository). The IBM Plex fonts (SIL OFL 1.1) come from `@fontsource`: `src/fonts.css` declares three subsets, Latin,
+Vietnamese and Cyrillic, of the weights the interface uses (a face per subset and weight, each with a
+`unicode-range`, so the browser takes the last two only for the letters in their range), and the build
+inlines them, so the page requests no font server. IBM Plex Sans Condensed has no Cyrillic: Russian titles are in
+IBM Plex Sans. Chinese, Japanese and Korean text uses the system fonts; `src/styles.css` names those of Japanese and
+Korean by the page's `lang`, since the Chinese ones would draw kanji in their Chinese forms, and has Korean break at its spaces.
 
 `npm run build` writes `dist/index.html` (complete page, works from `file://` and any static
 host such as GitHub Pages) and `dist/artifact.html` (the same app without the document
