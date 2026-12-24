@@ -6300,7 +6300,7 @@ export class App implements AppApi {
     this.scarPieces = core ? this.findScarPieces(part, up) : new Map();
     this.scarFaces = core ? startRegionsOf(st, this.upperComponent, this.scarPieces) : [];
     this.coreFaces = core ? faceContentsOf(st, this.seedComponent, up, this.scarPieces) : [];
-    this.regions = resolveRegions(st.regions, this.seedComponent, part, base.surfaceArea, up && !this.isGeneric() ? { component: this.upperComponent, partition: up.partition, over: up.over } : null, loaded.offset);
+    this.regions = resolveRegions(st.regions, this.seedComponent, part, up && !this.isGeneric() ? { component: this.upperComponent, partition: up.partition, over: up.over } : null, loaded.offset);
     const conflicts = this.regions.results.filter((r) => r.conflict).map((r) => r.id).join(',');
     if (conflicts && conflicts !== this.conflictKey) this.feedback.toast(t('toast.regionConflict'), 'warn', 4000);
     this.conflictKey = conflicts;
@@ -7848,9 +7848,9 @@ export class App implements AppApi {
 
   // ------------------------------------------------------------ landmarks
 
-  /** Landmark tool: a new landmark, named from the carried-over list while it lasts. */
+  /** Landmark tool: a new landmark, named from the carried-over list while it lasts (and never as one of it that was skipped). */
   private placeLandmark(p: Vec3): void {
-    const lm = addLandmark(this.store, p, this.nextName() ?? undefined);
+    const lm = addLandmark(this.store, p, this.nextName() ?? undefined, this.names?.skipped);
     this.selection.set(lm.id);
     // placed by hand: it pops in
     this.landmarkLayer?.pop(lm.id);

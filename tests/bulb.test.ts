@@ -740,7 +740,7 @@ describe('flake measures between observers (34d: annotations only)', () => {
   it('icc.csv: only the manual measurements of every observer, on two specimens or more', () => {
     const auto = { length: 1, width: 1, thickness: 1, surfaceArea: 1, volume: 1, sizeS: 1, closed: true };
     // each project stored its flake measures; they are not compared
-    const project = (annotator: string, r: FlakeResult, path: string, length: number): BatchProject => ({ path, state: flakeState(annotator, length), derived: { flake: { measures: r.measures }, regionTotals: { cortexRatio: 0.2 } }, appVersion: 'x' });
+    const project = (annotator: string, r: FlakeResult, path: string, length: number): BatchProject => ({ path, state: flakeState(annotator, length), derived: { flake: { measures: r.measures }, regionTotals: { cortex: 0.2 } }, appVersion: 'x' });
     const specimen = (file: string, ra: FlakeResult, rb: FlakeResult, la: number, lb: number) => {
       const ps = [project('A', ra, `${file}.A.json`, la), project('B', rb, `${file}.B.json`, lb)];
       return batchSpecimen(file, { project: ps[0], measures: { auto, vertices: null, box: null } }, ps.map((p) => ({ project: p, measures: { auto, vertices: null, box: null } })));

@@ -625,7 +625,6 @@ export const STRINGS = {
   'region.area.joint': { zh: '节理面面积', en: 'Joint surface area', it: 'Area della superficie di diaclasi', fr: 'Aire de la surface de diaclase', de: 'Fläche Kluftflächen', es: 'Área de diaclasa', vi: 'Diện tích mặt nứt tự nhiên' },
   'region.area.damage': { zh: '破损面积', en: 'Damage area', it: 'Area danneggiata', fr: 'Aire endommagée', de: 'Fläche Beschädigung', es: 'Área dañada', vi: 'Diện tích hư hại' },
   'region.area.platform': { zh: '台面面积', en: 'Platform area', it: 'Area del piano di percussione / tallone', fr: 'Aire du plan de frappe / talon', de: 'Fläche Schlagfläche', es: 'Área de plataforma', vi: 'Diện tích diện ghè' },
-  'region.cortexRatio': { zh: '石皮比', en: 'Cortex ratio', it: 'Rapporto di cortice', fr: 'Proportion de cortex', de: 'Kortexanteil', es: 'Proporción de córtex', vi: 'Tỷ lệ vỏ tự nhiên' },
   'display.axes': { zh: '坐标轴', en: 'Axes' },
   'axes.specimen': { zh: '标本', en: 'Specimen' },
   'axes.model': { zh: '模型文件', en: 'Model file' },

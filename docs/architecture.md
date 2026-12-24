@@ -463,7 +463,10 @@ camera on the frame (looking along −Z, +Y up); nothing transforms the model or
 page), into transparent render targets at the exact pixel scale. Annotations are projected into
 each view as 2D polylines; a point counts as hidden when a ray from it toward the camera hits the
 mesh. Arrows are drawn only in views their surface faces. The outline comes from the coverage of
-the rendered image (`compute/contour.ts`, marching squares + simplification). PNG files get a
+the rendered image (`compute/contour.ts`, marching squares + simplification), traced at 127.5, between two whole
+numbers. At a pixel's own value the pieces of line beside that pixel all start at its centre and one takes the place
+of another: the outline breaks there and is joined up across the model. With four samples a pixel, one covered by half is
+127 on some graphics cards and 128 on others, so at 128 that happened on the latter only. PNG files get a
 pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
 
 * **Preview** (`App.schedulePreview`, `makePreview`): the figure card in the present mode shows the figure as
@@ -1039,6 +1042,10 @@ The path of a flake's grids through `gmSteps` is as it was: `tests/gmTemplate.te
 
 * `ProjectState.landmarks` (export order) changes through `SetLandmarksCommand`, which keeps the list and its
   counter before and after.
+* **The name of a new one** (`addLandmark`, `continuedName` in `core/actions.ts`): the names carried over from the last specimen come first, while they are
+  in use. Else it goes on from the one placed last, by `createdAt`, when that has a name of its own ending in a number: the next number not taken, in as many
+  digits (`edge_02` after `edge_01`); names of the carried-over list that were skipped are not given. Else LM1, LM2, … by the counter, which only these raise. All of it is told from
+  the landmarks themselves, so it is right after undo and redo and when a project is opened again. A name `LM<n>` with a number below the counter is taken for one never renamed.
 * `compute/landmarks.ts`: `landmarkTable` (the landmarks in export order), and what the points along curves need
   (`arcLengths`, `nearestArc`, `pointAtArc`). `io/landmarks.ts` writes TPS, Slicer
   `.fcsv` and the CSV from it, so all exports share one numbering.
@@ -1505,7 +1512,10 @@ by hand). Pushes to `main` only run the tests (`ci.yml`).
   Saving and the figure's preview have their own (`folderSavePending`, `figurePreview`). A test that says nothing
   changes, flashes or opens polls it first: a result still on its way would otherwise come in later and be taken for the fault.
   Software rendering spreads each browser over all the cores, so more workers only compete:
-  `playwright.config.ts` fixes 2 locally and 1 on CI (the measurements are in a comment there). Tests
-  wait for a state (`expect.poll`, an element appearing), never a fixed time.
+  `playwright.config.ts` fixes 2 locally and 1 on CI (the measurements are in a comment there), where two machines take
+  half of the files each (`--shard` in `.github/workflows/ci.yml`). Tests
+  wait for a state (`expect.poll`, an element appearing), never a fixed time. A test of a layout goes by what is on the page
+  (the lines a name takes, a label's own width), not by sizes from one computer: on GitHub's Ubuntu each letter takes whole
+  pixels, and the 11 px of a table's heads are 6 % wider than on Windows.
   `e2e/webApp.spec.ts` packs `dist/index.html` as `npm run pages` does and serves it over http
   (`serveDir`), the one test that does not open the file.

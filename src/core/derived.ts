@@ -98,7 +98,7 @@ export interface DerivedResults {
   planes: PlaneResult[];
   /** Surface regions found from their seeds (empty until the mesh is partitioned). */
   regions: RegionResult[];
-  /** Areas by region type and the cortex ratio; null until the mesh is partitioned. */
+  /** Areas by region type; null until the mesh is partitioned. */
   regionTotals: RegionTotals | null;
   /** The region of the upper layer each scar is of, of those that are of one (absent until the mesh is partitioned). */
   startRegions?: StartRegion[];

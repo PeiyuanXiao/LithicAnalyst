@@ -125,7 +125,7 @@ export class RetouchSectionPanel {
     });
     this.extras = [this.curve, this.position, this.edge, h('label', { class: 'ctl-check retouch-whole', for: 'retouch-section-whole' }, wholeBox, h('span', {}, t('retouch.whole'))), ...exportButtons('retouch-section', (f) => this.onExport(f))];
     this.drawing = stage('retouch-section-drawing', t('retouch.section'), () => this.draw());
-    this.slider = h('input', { type: 'range', id: 'retouch-section-slider', class: 'profile-slider', min: 0, max: 0, step: 1, value: 0, 'aria-label': t('retouch.station') }) as HTMLInputElement;
+    this.slider = h('input', { type: 'range', id: 'retouch-section-slider', class: 'ctl-range', min: 0, max: 0, step: 1, value: 0, 'aria-label': t('retouch.station') }) as HTMLInputElement;
     this.slider.addEventListener('input', () => this.onStation(Number(this.slider.value)));
     this.readings = h('dl', { class: 'num-grid retouch-readings', id: 'retouch-section-readings' });
     this.el = h('div', { class: 'retouch-content' }, this.drawing.el, this.slider, this.readings);

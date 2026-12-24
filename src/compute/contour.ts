@@ -3,8 +3,16 @@
  * whose value is at least `threshold`, in pixel coordinates (pixel centres at
  * i + 0.5). The mask is treated as surrounded by empty pixels, so every
  * outline closes.
+ *
+ * The threshold lies between two whole numbers, since the pixels are whole
+ * numbers. With one of them on it, the line would cross every edge from that
+ * pixel at the pixel's own centre: several pieces would start at one point,
+ * each would replace the one before, and what is left would be joined across
+ * the model. A pixel covered by exactly half is 127.5, which one graphics card
+ * rounds to 127 and another to 128. (With 127.5 the same pixels are inside as
+ * with 128.)
  */
-export function traceOutlines(mask: ArrayLike<number>, width: number, height: number, threshold = 128): Array<Array<[number, number]>> {
+export function traceOutlines(mask: ArrayLike<number>, width: number, height: number, threshold = 127.5): Array<Array<[number, number]>> {
   const at = (x: number, y: number) => (x >= 0 && y >= 0 && x < width && y < height ? mask[y * width + x] : 0);
   const inside = (x: number, y: number) => at(x, y) >= threshold;
   // a crossing on the edge between two pixel centres, interpolated on the values

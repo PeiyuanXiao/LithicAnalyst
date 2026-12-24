@@ -950,14 +950,34 @@ function changeLandmarks(store: ProjectStore, labelKey: string, change: (d: Land
 
 const touch = <T extends { modifiedAt: string }>(x: T): T => Object.assign(x, { modifiedAt: nowIso() });
 
-/** A new fixed landmark at the end of the list, named `name` or LM1, LM2, … */
-export function addLandmark(store: ProjectStore, point: Vec3, name?: string): Landmark {
-  const n = store.state.nextLandmarkNumber;
+/**
+ * The name that goes on from the landmark placed last, when that was given one ending in a number: the same with the next number
+ * that is not taken, in as many digits ("platform2" after "platform1", "edge_02" after "edge_01"). Null when it has no such name, or
+ * still is the LM1, LM2, … it was placed as. The last one by the time, as the list can be put in another order; a flake's own
+ * landmarks do not count.
+ */
+function continuedName({ landmarks, nextLandmarkNumber }: Readonly<LandmarkData>, taken: ReadonlySet<string>): string | null {
+  const last = landmarks.filter((l) => !l.code).reduce<Landmark | null>((a, b) => (a && a.createdAt > b.createdAt ? a : b), null);
+  const [, stem, digits] = /^(.*?)(\d+)$/s.exec(last?.name ?? '') ?? [];
+  if (digits === undefined || (stem === 'LM' && digits[0] !== '0' && Number(digits) < nextLandmarkNumber)) return null;
+  // (a number can be longer than a double holds exactly)
+  for (let k = BigInt(digits) + 1n; ; k++) {
+    const name = `${stem}${String(k).padStart(digits.length, '0')}`;
+    if (!taken.has(name)) return name;
+  }
+}
+
+/** A new fixed landmark at the end of the list, named `name`; without one it goes on from the last one placed, or is LM1, LM2, …. `avoid`: names it is not to get. */
+export function addLandmark(store: ProjectStore, point: Vec3, name?: string, avoid: Iterable<string> = []): Landmark {
+  const taken = new Set([...store.state.landmarks.map((l) => l.name), ...avoid]);
+  const given = name ?? continuedName(store.state, taken);
+  let n = store.state.nextLandmarkNumber;
+  while (taken.has(`LM${n}`)) n++;
   const t = nowIso();
-  const lm: Landmark = { id: uuid(), name: name ?? `LM${n}`, point: copy(point), note: '', createdAt: t, modifiedAt: t };
+  const lm: Landmark = { id: uuid(), name: given ?? `LM${n}`, point: copy(point), note: '', createdAt: t, modifiedAt: t };
   changeLandmarks(store, 'cmd.addLandmark', (d) => {
     d.landmarks.push(structuredClone(lm));
-    if (name === undefined) d.nextLandmarkNumber = n + 1;
+    if (given === null) d.nextLandmarkNumber = n + 1;
   });
   return lm;
 }

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { pngDpi } from '../src/io/png';
-import { boxPly, boxPoint } from './fixtures/meshes';
+import { boxPly, boxPoint, t3Ply } from './fixtures/meshes';
 import { download, dragArrow, expect, loadMesh, nextFrames, openApp, setUnit, test } from './helpers';
 
 /** Decode a PNG in the page: size, and the alpha and darkness along one row. */
@@ -153,6 +153,38 @@ test('exports an SVG in millimetres with the shading as images and the rest as v
   const file = await download(page, () => page.locator('#fig-svg').click());
   expect(file.name).toBe('box_figure.svg');
   expect(file.text.startsWith('<?xml')).toBe(true);
+});
+
+test('the outline in an SVG is one closed line in every view, with nothing drawn across the model', async ({ page }) => {
+  // round from every side, so that no two neighbouring points of a sound outline are far apart
+  await loadMesh(page, t3Ply());
+  await page.evaluate(() => window.lithicanalyst.view([0, 0, 1], [0, 1, 0]));
+  await nextFrames(page);
+  await page.locator('#frame-from-view').click();
+  for (const v of ['back', 'left', 'right', 'top', 'bottom']) await page.locator(`#fig-view-${v}`).check();
+  for (const dpi of [300, 600]) {
+    await page.locator(`#fig-dpi-${dpi}`).click();
+    const { data } = (await page.evaluate(() => window.lithicanalyst.figure('svg')))!;
+    const views = await page.evaluate(
+      (text) =>
+        Array.from(new DOMParser().parseFromString(text, 'image/svg+xml').querySelectorAll('g[id^="view-"]'), (g) => ({
+          id: g.id,
+          size: [Number(g.querySelector('image')!.getAttribute('width')), Number(g.querySelector('image')!.getAttribute('height'))],
+          outlines: Array.from(g.querySelectorAll('g.outline path'), (p) => p.getAttribute('d')!.match(/-?[\d.]+,-?[\d.]+/g)!.map((q) => q.split(',').map(Number))),
+        })),
+      data,
+    );
+    expect(views).toHaveLength(6);
+    for (const { id, size, outlines } of views) {
+      expect(outlines, `${id}, ${dpi} dpi`).toHaveLength(1);
+      const [line] = outlines;
+      // the last point is joined to the first (Z), which is where the lines across the model came from
+      const steps = line.map((p, i) => Math.hypot(line[(i + 1) % line.length][0] - p[0], line[(i + 1) % line.length][1] - p[1]));
+      expect(Math.max(...steps), `${id}, ${dpi} dpi`).toBeLessThan(Math.max(...size) / 8);
+      // and it goes all the way round
+      for (const k of [0, 1]) expect(Math.max(...line.map((p) => p[k])) - Math.min(...line.map((p) => p[k]))).toBeGreaterThan(size[k] - 4);
+    }
+  }
 });
 
 test('has no physical scale when the unit is not stated', async ({ page }) => {

@@ -536,8 +536,6 @@ export interface RegionTotals {
   dorsal: number;
   back: number;
   retouch: number;
-  /** Cortex area / total surface area. */
-  cortexRatio: number;
 }
 
 /** The upper layer of regions: the piece of each upper region (−1 for the others), its partition, and the upper piece of each lower piece. */
@@ -554,7 +552,7 @@ export interface UpperLayer {
  * region in it; the layers overlap, so an area may count in both. The user's own types have no total. `offset`:
  * from the positions' coordinates to the original ones.
  */
-export function resolveRegions(regions: readonly Region[], component: readonly number[], partition: Partition, totalArea: number, upper: UpperLayer | null = null, offset: Vec3 = [0, 0, 0]): { results: RegionResult[]; totals: RegionTotals } {
+export function resolveRegions(regions: readonly Region[], component: readonly number[], partition: Partition, upper: UpperLayer | null = null, offset: Vec3 = [0, 0, 0]): { results: RegionResult[]; totals: RegionTotals } {
   const isUp = (r: Region) => !!upper && isFace(r);
   const piece = (i: number) => (isUp(regions[i]) ? upper!.component[i] : component[i]);
   const owner = new Map<number, number>();
@@ -582,12 +580,11 @@ export function resolveRegions(regions: readonly Region[], component: readonly n
       retouchLayer: r.type === 'retouch' ? r.retouchLayer ?? 1 : null,
     };
   });
-  const totals: RegionTotals = { scar: 0, cortex: 0, joint: 0, damage: 0, flaking_surface: 0, platform: 0, flaking_platform: 0, ventral: 0, dorsal: 0, back: 0, retouch: 0, cortexRatio: 0 };
+  const totals: RegionTotals = { scar: 0, cortex: 0, joint: 0, damage: 0, flaking_surface: 0, platform: 0, flaking_platform: 0, ventral: 0, dorsal: 0, back: 0, retouch: 0 };
   const add = (type: string, area: number) => {
-    if (type in totals && type !== 'cortexRatio') totals[type as Exclude<keyof RegionTotals, 'cortexRatio'>] += area;
+    if (type in totals) totals[type as keyof RegionTotals] += area;
   };
   for (const [c, i] of owner) add(regions[i].type, partition.areas[c]);
   if (upper) for (const [c, i] of ownerUp) add(regions[i].type, upper.partition.areas[c]);
-  totals.cortexRatio = totalArea > 0 ? totals.cortex / totalArea : 0;
   return { results, totals };
 }

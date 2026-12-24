@@ -140,7 +140,7 @@ export function* projectResultsSteps(st: ProjectState, mesh: RegionMesh, asked: 
   const layers = yield* projectLayersSteps(st, mesh, finder, size);
   if (asked.regions) {
     const over = type === 'generic' ? null : { component: layers.upperComponent, partition: layers.upper, over: layers.over };
-    const resolved = resolveRegions(st.regions, layers.lowerComponent, layers.lower, base.surfaceArea, over, offset);
+    const resolved = resolveRegions(st.regions, layers.lowerComponent, layers.lower, over, offset);
     const m = base.vertices.mean, vertices = { ...base.vertices, mean: [m[0] + offset[0], m[1] + offset[1], m[2] + offset[2]] as Vec3 };
     const fits = yield* regionFitsSteps(st, layers, mesh, sign);
     const planes = st.planes.map((p) => computePlane(p, st, vertices, fits.get(p.id) ?? null));

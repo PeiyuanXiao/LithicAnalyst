@@ -195,9 +195,9 @@ and the compare mode are not stored, so they do not count.
   coordinates, null with the area; `conflict` when another region has the
   same piece of its layer; `parent`: the id of the upper region a lower region lies in, of several (cortex may lie in two faces of a core) the one with the
   most of it, else null; `retouchLayer`: of a retouch region, else null).
-  `regionTotals`: `{ scar, cortex, joint, damage, retouch, flaking_surface, platform, flaking_platform, ventral, dorsal, back, cortexRatio }` — areas
+  `regionTotals`: `{ scar, cortex, joint, damage, retouch, flaking_surface, platform, flaking_platform, ventral, dorsal, back }` — areas
   by type (in each layer, each piece counted once, for the first region in it; the layers overlap, so the sum means nothing; the annotator's
-  own types have no total) and cortex area / total surface area.
+  own types have no total). Files of before 34s also have `cortexRatio` here, which is ignored.
 * `symmetry`: `{ parameters, refs }`, each symmetry reference's plane, its three symmetries, sides and mirror deviation, see "Symmetry"
   (null: no references; a reference not yet computed in full is left out).
 * `relations`: checks of the relations and sequences, by scar and sequence id:
@@ -1269,11 +1269,28 @@ or has been looked at and confirmed, `0` when it still is to be (see "Specimen")
 **These are not the length, width and thickness of `measurements.csv`**, the morphological ones, which are the same however the specimen lies. Those along the frame are what is
 wanted where the specimen has an up and a front, as a handaxe does, and are only as good as its orientation: use the rows with `checked` 1.
 
+**Several tables together, in R.** The examples from here on that use more than one table of specimens read them with this function: run it before any of them.
+
+```r
+read_table <- function(file) {
+  d <- read.csv(file, colClasses = "character")
+  as_text <- c("specimen_id", "annotator", "curve_id", "working_edge", "region_id", "parent_region", "scar_id", "series_id", "note")
+  others <- setdiff(names(d), as_text)
+  d[others] <- type.convert(d[others], as.is = TRUE)
+  d$record <- trimws(paste(d$specimen_id, d$annotator))               # one annotator's record of one specimen
+  d
+}
+```
+
+Names, labels and notes stay text. `read.csv` by itself turns a column of digits into numbers: where all specimens of one table have such names, 012 becomes 12 there and no longer matches its rows in a table that has
+an F1 as well. `record` is what the rows of two tables are matched by: in a folder's summary each annotator of a specimen has rows of their own. The files of a single specimen (`<specimen>_curves.csv` and so on) have no
+`annotator` and are read in the same way.
+
 Every other file keeps the model file's coordinates. To have the points of the curves in the specimen frame, in R:
 
 ```r
-frames <- read.csv("frames.csv")
-curves <- read.csv("curves.csv")
+frames <- read_table("frames.csv")
+curves <- read_table("curves.csv")
 to_frame <- function(d, f) {
   R <- rbind(unlist(f[c("x_axis_x", "x_axis_y", "x_axis_z")]),
              unlist(f[c("y_axis_x", "y_axis_y", "y_axis_z")]),
@@ -1282,10 +1299,9 @@ to_frame <- function(d, f) {
   q <- R %*% (t(as.matrix(d[, c("x", "y", "z")])) - o)
   cbind(d, sx = q[1, ], sy = q[2, ], sz = q[3, ])
 }
-# (in a summary with several annotators, match annotator as well as specimen_id)
 framed <- frames[!is.na(frames$x_axis_x), ]
 out <- do.call(rbind, lapply(seq_len(nrow(framed)), function(i)
-  to_frame(curves[curves$specimen_id == framed$specimen_id[i], ], framed[i, ])))
+  to_frame(curves[curves$record == framed$record[i], ], framed[i, ])))
 ```
 
 Widths and thicknesses along the length (`<specimen>_profile.csv`, 99 rows; the folder's summary, `profile.csv`, has those of every project file with a frame):
@@ -1308,8 +1324,8 @@ The measures a handaxe's outline is described by, one row a specimen, from the c
 the length from the tip:
 
 ```r
-frames <- read.csv("frames.csv")
-profile <- read.csv("profile.csv")
+frames <- read_table("frames.csv")
+profile <- read_table("profile.csv")
 # the specimens whose orientation has been checked (in a summary, an observer's own rows by `annotator`)
 key <- intersect(c("specimen_id", "annotator"), names(frames))
 checked <- frames[!is.na(frames$checked) & frames$checked == 1, c(key, "length", "width", "thickness")]
@@ -1391,28 +1407,29 @@ surface**: that of a region bent round an edge lies inside the model. `retouch_l
 Where the cortex lies on the specimen, in R: how far up its length, and on which side. The specimen's length is taken from its edge (a closed `core_edge` curve, as a handaxe has), in its specimen frame:
 
 ```r
-frames <- read.csv("frames.csv")
-curves <- read.csv("curves.csv")
-regions <- read.csv("regions.csv")
+frames <- read_table("frames.csv")
+curves <- read_table("curves.csv")
+regions <- read_table("regions.csv")
+edges <- subset(curves, type == "core_edge")
 # places in the model file's coordinates as x (to the right), y (up) and z (toward the viewer) of the specimen frame
 in_frame <- function(id, places) {
-  f <- frames[frames$specimen_id == id, ]
+  f <- frames[frames$record == id, ]
   R <- rbind(unlist(f[c("x_axis_x", "x_axis_y", "x_axis_z")]),
              unlist(f[c("y_axis_x", "y_axis_y", "y_axis_z")]),
              unlist(f[c("z_axis_x", "z_axis_y", "z_axis_z")]))
   t(R %*% (t(as.matrix(places)) - unlist(f[c("origin_x", "origin_y", "origin_z")])))
 }
-cortex <- subset(regions, type == "cortex" & !is.na(centroid_x) & specimen_id %in% frames$specimen_id[!is.na(frames$origin_x)])
-where <- do.call(rbind, lapply(split(cortex, cortex$specimen_id), function(d) {
-  id <- d$specimen_id[1]
-  edge <- in_frame(id, curves[curves$specimen_id == id & curves$type == "core_edge", c("x", "y", "z")])
+# (of the specimens that have a frame and such an edge)
+cortex <- subset(regions, type == "cortex" & !is.na(centroid_x) & record %in% frames$record[!is.na(frames$origin_x)] & record %in% edges$record)
+where <- do.call(rbind, lapply(split(cortex, cortex$record), function(d) {
+  id <- d$record[1]
+  edge <- in_frame(id, edges[edges$record == id, c("x", "y", "z")])
   at <- in_frame(id, d[c("centroid_x", "centroid_y", "centroid_z")])
-  data.frame(d[c("specimen_id", "region_id", "area")],
+  data.frame(d[c("record", "region_id", "area")],
              up_pct = 100 * (at[, 2] - min(edge[, 2])) / diff(range(edge[, 2])),   # 0 at the lower end, 100 at the upper one
              side = ifelse(at[, 1] < mean(range(edge[, 1])), "left", "right"),     # as seen from the front
              face = ifelse(at[, 3] > mean(edge[, 3]), "front", "back"))
 }))
-# (in a summary with several annotators, match annotator as well as specimen_id)
 ```
 
 A core's faces (`<specimen>_core_faces.csv`, one row per face; written only when there is one; areas in `unit`²; see "The faces of a core"):
@@ -1452,8 +1469,8 @@ back the j-th column and the j-th from the other side, the two ends of each row,
 
 ```r
 library(geomorph)
-lm  <- read.csv("gm/gm_landmarks.csv")         # summary export: every specimen, the same points
-pairs <- as.matrix(read.csv("gm/gm_land_pairs.csv"))
+lm  <- read_table("gm/gm_landmarks.csv")       # summary export: every specimen, the same points
+pairs <- as.matrix(read.csv("gm/gm_land_pairs.csv"))                 # (of point numbers alone, as the next two: no specimens to match)
 p <- max(lm$index); ids <- unique(lm$specimen_id)
 A <- array(NA, c(p, 3, length(ids)), dimnames = list(NULL, c("x", "y", "z"), ids))
 for (s in ids) { d <- lm[lm$specimen_id == s, ]; A[d$index, , s] <- as.matrix(d[, c("x", "y", "z")]) }
@@ -1512,13 +1529,12 @@ plot(one$distance_pct, one$angle_deg, xlab = "Distance from the edge (% of speci
 The mean edge angle where the edge is retouched on both faces, the stations with a `retouch` region on either side:
 
 ```r
-angles <- read.csv("edge_angles.csv", colClasses = c(working_edge = "character"))
-regions <- read.csv("regions.csv")
+angles <- read_table("edge_angles.csv")
+regions <- read_table("regions.csv")
 # the type of each station's region (NA: none)
-type_of <- function(region) regions$type[match(paste(angles$specimen_id, region), paste(regions$specimen_id, regions$region_id))]
+type_of <- function(region) regions$type[match(paste(angles$record, region), paste(regions$record, regions$region_id))]
 retouched <- type_of(angles$region_left) %in% "retouch" & type_of(angles$region_right) %in% "retouch"
-aggregate(angle_deg ~ specimen_id + method + distance_pct, data = angles[retouched, ], FUN = mean)
-# (in a summary with several annotators, add annotator beside specimen_id)
+aggregate(angle_deg ~ record + method + distance_pct, data = angles[retouched, ], FUN = mean)
 ```
 
 Edge sinuosity (`<specimen>_edge_sinuosity.csv`, one row for each edge measured, also one without values: a closed curve, or the open curves of one type together; see "Edge sinuosity"):
@@ -1533,20 +1549,20 @@ an edge without a sharp part has `extent` and a `sharp_pct` of 0, and no wavines
 Each specimen's waviness and roughness, and the same over other parts of the edge, in R. The points of a curve are not evenly apart, so each counts by the stretch of the curve it stands for:
 
 ```r
-edges <- read.csv("edge_sinuosity.csv")
-edges[c("specimen_id", "curve_id", "waviness_pct", "roughness_pct", "sharp_pct")]   # over the sharp part of what was drawn
+edges <- read_table("edge_sinuosity.csv")
+edges[c("record", "curve_id", "waviness_pct", "roughness_pct", "sharp_pct")]   # over the sharp part of what was drawn
 
-curves <- read.csv("curves.csv")
+curves <- read_table("curves.csv")
 # the edge each curve is of, and that edge's greatest length across: "C1+C2" is the edge of C1 and of C2
 pieces <- strsplit(edges$curve_id, "+", fixed = TRUE)
 row <- rep(seq_along(pieces), lengths(pieces))
-row <- row[match(paste(curves$specimen_id, curves$curve_id), paste(edges$specimen_id[row], unlist(pieces)))]
+row <- row[match(paste(curves$record, curves$curve_id), paste(edges$record[row], unlist(pieces)))]
 curves$edge <- edges$curve_id[row]
 curves$extent <- edges$extent[row]
 curves$sharp <- as.logical(curves$sharp)
 # how much of its curve a point stands for: half the way to the point before and half the way to the next, on round a closed curve
 curves$stands_for <- NA
-for (d in split(seq_len(nrow(curves)), paste(curves$specimen_id, curves$curve_id))) {
+for (d in split(seq_len(nrow(curves)), paste(curves$record, curves$curve_id))) {
   at <- curves$arc_length[d]
   n <- length(d)
   round <- as.logical(curves$closed[d[1]])
@@ -1557,18 +1573,17 @@ for (d in split(seq_len(nrow(curves)), paste(curves$specimen_id, curves$curve_id
 measured <- curves[!is.na(curves$waviness), ]
 # the means over some points of an edge, in % of its greatest length across
 over <- function(d, use) {
-  data.frame(d[1, c("specimen_id", "edge")],
+  data.frame(d[1, c("record", "edge")],
              waviness_pct = 100 * weighted.mean(d$waviness[use], d$stands_for[use]) / d$extent[1],
              roughness_pct = 100 * weighted.mean(d$roughness[use], d$stands_for[use]) / d$extent[1])
 }
-by_edge <- split(measured, paste(measured$specimen_id, measured$edge))
+by_edge <- split(measured, paste(measured$record, measured$edge))
 # all that was drawn, a blunt part with it
 all_drawn <- do.call(rbind, lapply(by_edge, function(d) over(d, rep(TRUE, nrow(d)))))
 # one stretch alone: here the second quarter of each curve, from its first point on
 stretch <- do.call(rbind, lapply(by_edge, function(d) over(d, d$arc_length >= 0.25 * d$length & d$arc_length <= 0.5 * d$length)))
 # the sharp part again: as in edge_sinuosity.csv, but for the points not being its 1000 places (the waviness within about 1 %, the roughness within about 5 %)
 sharp_part <- do.call(rbind, lapply(by_edge, function(d) over(d, d$sharp)))
-# (in a summary with several annotators, add annotator beside specimen_id throughout)
 ```
 
 Relations (`<specimen>_relations.csv`, one row each; scars by label; `relation` is `a_cuts_b`
@@ -1613,7 +1628,7 @@ Observer agreement (compare mode; not part of the project file):
 
 Only what the observers annotated is compared: arrows, scar attributes, relations, curves, regions, landmarks, the
 technological axis and manual measurements. What is computed from them is not (fitted planes, which come from arrows, curves and
-regions compared already; the automatic measurements and a flake's measures; region areas and the cortex ratio); for those, the
+regions compared already; the automatic measurements and a flake's measures; region areas); for those, the
 summary export has each project file's rows, told apart by `annotator`, to compare in R. Before 34d the table also had `plane` rows
 (`normal_angle_deg`, `center_distance`) and `measurement` rows of `length`, `width`, `thickness`, `area_<type>`, `cortex_ratio` and a
 flake's measures.
@@ -1697,7 +1712,7 @@ regions of the upper layer and no `startRegions`, or a core's face and no `coreF
 IPA, the reduction with its stations, and the columns of `working_edges.csv` that come from it. What a project file stored of them with other settings, or without saying
 which, is measured again on the model, as is every sweep, and the reduction of a flake that has retouch regions but no retouched station stored; where that fails the specimen is listed in `failures` and keeps its other values, and those are empty.
 
-The measurement CSV ends with `area_scar,area_cortex,area_joint,area_damage,cortex_ratio,file` (`file`: the model, its path in a folder). The upper and lower volumes of before stage 34 (`volume_upper`, `volume_lower`, `volume_ratio`) are those of a symmetry reference now, in `symmetry.csv`. Symmetry is not in `icc.csv`: observers may choose different references.
+The measurement CSV ends with `area_scar,area_cortex,area_joint,area_damage,file` (`file`: the model, its path in a folder); before 34s it also had `cortex_ratio`, which is `area_cortex` over `surface_area`. The upper and lower volumes of before stage 34 (`volume_upper`, `volume_lower`, `volume_ratio`) are those of a symmetry reference now, in `symmetry.csv`. Symmetry is not in `icc.csv`: observers may choose different references.
 
 Symmetry (`<specimen>_symmetry.csv`, one row per symmetry reference; see "Symmetry"; the summary export merges them):
 
@@ -1726,10 +1741,51 @@ of a core's faces: the codes `face_outline` and `flaking_platform`, a region's `
 
 A region exported as a mesh (the region's details, "PLY"; a download, not part of the project or of a folder's exports): `<specimen>_<region>_<type>.ply`, binary little-endian PLY with `element vertex` (`float x, y, z`, the model file's own coordinates; the vertices the region's triangles use, each once) and `element face` (`list uchar int vertex_indices`), no colours or normals. Its header comments: `LithicAnalyst <version>`, `specimen <id>`, `region <label> <type>`, `unit <unit>` (`unit unspecified` without one), `source <model file> sha256 <checksum>`.
 
+## Ratios of two columns
+
+A ratio of two exported columns is neither shown in the app nor exported. Some that are often asked for, in R, from the tables of a folder's summary (for one specimen its own files, `<specimen>_flakes.csv` and
+so on), the blocks one after another. `read_table` and the `record` it gives each row are those of "Several tables together, in R", under "CSV export".
+
+```r
+measured <- read_table("measurements.csv")
+flakes <- if (file.exists("flakes.csv")) read_table("flakes.csv")     # (a folder of cores alone has none)
+```
+
+A flake's proportions by its technological measures, its platform's, and the platform's width over the flake's volume. The platform's width and depth are the straight distances here; along the surface they are
+`platform_width_path` and `platform_depth_path`.
+
+```r
+flakes$length_to_width <- flakes$tech_length / flakes$tech_width
+flakes$width_to_thickness <- flakes$tech_width / flakes$tech_thickness
+flakes$platform_width_to_depth <- flakes$platform_width_chord / flakes$platform_depth_chord
+flakes$volume <- measured$volume[match(flakes$record, measured$record)]
+flakes$platform_width_to_volume <- flakes$platform_width_chord / flakes$volume    # in 1/unit²: compare only flakes in the same unit
+```
+
+How much of a flake's dorsal face is cortex. Only the cortex in that face counts (`parent_region`), not what is on the platform, the ventral face or a back. `NA` where no dorsal face is marked, 0 where one is and
+has no cortex:
+
+```r
+regions <- read_table("regions.csv")
+dorsal <- subset(regions, type == "dorsal" & !is.na(area))
+cortex <- subset(regions, type == "cortex" & !is.na(area))
+cortex <- cortex[paste(cortex$record, cortex$parent_region) %in% paste(dorsal$record, dorsal$region_id), ]
+area_of <- function(d) vapply(flakes$record, function(r) sum(d$area[d$record == r]), 0)
+flakes$dorsal_cortex <- ifelse(area_of(dorsal) > 0, area_of(cortex) / area_of(dorsal), NA)
+```
+
+How much of a core's whole surface is cortex, 0 where none is marked:
+
+```r
+cores <- subset(measured, !record %in% flakes$record)                 # (and generic specimens, where there are any)
+cores$cortex <- cores$area_cortex / cores$surface_area
+```
+
 ## Shares of area
 
 How much of a core is flaked, and what share a scar has of its face or of its sequence: which scars are set against what is the analyst's choice, and each share is one column over another, so the app shows
-none of them. In R, from the tables of a folder's summary (for one specimen its own files, `<specimen>_regions.csv` and so on), the blocks one after another. Two things to keep in mind:
+none of them. In R, from the tables of a folder's summary (for one specimen its own files, `<specimen>_regions.csv` and so on), the blocks one after another; `read_table` is that of "Several tables together, in R",
+under "CSV export". Two things to keep in mind:
 
 * **A scar's area is what is left of it.** Only the last removal still has its whole scar. Every earlier one has lost what the later ones took, and a small share does not mean a small flake.
 * **`order_in_series` rests on the relations only where there are some.** Scars that no relation orders stand in the order they were clicked. `relations.csv` says which pairs were judged.
@@ -1739,11 +1795,7 @@ A scar with an arrow and no region has no area and takes no part; `area_unfilled
 The flaked area index (FAI; Li, Kuman & Li 2015), the flaked part of the whole surface, needs a region for every scar. Where only what is not flaked was outlined, cortex, joints and damage, it is all the rest:
 
 ```r
-measured <- read.csv("measurements.csv")
-# a core by its name; in a summary with several annotators each one's record of it by itself
-core_of <- function(d) if (is.null(d$annotator)) d$specimen_id else paste(d$specimen_id, d$annotator)
-measured$core <- core_of(measured)
-
+measured <- read_table("measurements.csv")
 measured$fai <- measured$area_scar / measured$surface_area
 measured$fai_by_rest <- 1 - (measured$area_cortex + measured$area_joint + measured$area_damage) / measured$surface_area
 ```
@@ -1751,32 +1803,30 @@ measured$fai_by_rest <- 1 - (measured$area_cortex + measured$area_joint + measur
 Each scar's share of the face it lies in and of its sequence, and what each sequence has of a face:
 
 ```r
-regions <- read.csv("regions.csv", colClasses = c(scar_id = "character", series_id = "character", parent_region = "character", note = "character"))
-faces <- read.csv("core_faces.csv")
-regions$core <- core_of(regions)
-faces$core <- core_of(faces)
+regions <- read_table("regions.csv")
+faces <- read_table("core_faces.csv")
 
 scars <- subset(regions, type == "scar" & !is.na(area))
 scars$last <- grepl("\\blast\\b", scars$note)
 # one row for a scar in a face: a later scar may have cut it into several regions
-scars <- aggregate(cbind(area, last) ~ core + parent_region + scar_id + series_id, data = scars, FUN = sum)
-scars$face_area <- faces$area[match(paste(scars$core, scars$parent_region), paste(faces$core, faces$region_id))]
+scars <- aggregate(cbind(area, last) ~ record + parent_region + scar_id + series_id, data = scars, FUN = sum)
+scars$face_area <- faces$area[match(paste(scars$record, scars$parent_region), paste(faces$record, faces$region_id))]
 scars$of_face <- scars$area / scars$face_area                        # NA: of no face
-scars$of_series <- ifelse(scars$series_id == "", NA, scars$area / ave(scars$area, scars$core, scars$series_id, FUN = sum))
+scars$of_series <- ifelse(scars$series_id == "", NA, scars$area / ave(scars$area, scars$record, scars$series_id, FUN = sum))
 
 # what the part of a sequence in a face has of that face
-scars$series_of_face <- ifelse(scars$series_id == "", NA, ave(scars$area, scars$core, scars$parent_region, scars$series_id, FUN = sum) / scars$face_area)
-in_faces <- unique(subset(scars, !is.na(series_of_face), c(core, parent_region, series_id, series_of_face)))
+scars$series_of_face <- ifelse(scars$series_id == "", NA, ave(scars$area, scars$record, scars$parent_region, scars$series_id, FUN = sum) / scars$face_area)
+in_faces <- unique(subset(scars, !is.na(series_of_face), c(record, parent_region, series_id, series_of_face)))
 ```
 
 Whether one large flake was taken from a face or several alike, by the three ratios Muller & Clarkson (2026) use. Which removal was the last is the analyst's to say: here by the word `last` in the note of its region.
 
 ```r
-last <- do.call(rbind, lapply(split(scars, scars[c("core", "parent_region")], drop = TRUE), function(d) {
+last <- do.call(rbind, lapply(split(scars, scars[c("record", "parent_region")], drop = TRUE), function(d) {
   k <- which(d$last > 0)
   if (length(k) != 1 || is.na(d$face_area[k])) return(NULL)          # no such scar, more than one, or no face
   sizes <- sort(d$area, decreasing = TRUE)
-  data.frame(d[k, c("core", "parent_region", "scar_id")],
+  data.frame(d[k, c("record", "parent_region", "scar_id")],
              last_of_face = d$of_face[k],                            # the last scar, of its face
              second_of_largest = sizes[2] / sizes[1],                # the second largest scar of the face, of the largest
              mean_of_last = mean(d$area) / d$area[k])                # the mean scar of the face, the last with it, of the last one
@@ -1786,8 +1836,8 @@ last <- do.call(rbind, lapply(split(scars, scars[c("core", "parent_region")], dr
 The faces of each type, of the whole surface:
 
 ```r
-by_type <- aggregate(area ~ core + type, data = faces, FUN = sum)
-by_type$of_core <- by_type$area / measured$surface_area[match(by_type$core, measured$core)]
+by_type <- aggregate(area ~ record + type, data = faces, FUN = sum)
+by_type$of_core <- by_type$area / measured$surface_area[match(by_type$record, measured$record)]
 ```
 
 Li, H., Kuman, K., & Li, C. (2015). Quantifying the reduction intensity of handaxes with 3D technology: A pilot study on handaxes in the Danjiangkou Reservoir Region, Central China. *PLoS ONE*, 10(9), e0135613. <https://doi.org/10.1371/journal.pone.0135613>

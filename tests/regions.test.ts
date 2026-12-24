@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { buildAdjacency } from '../src/compute/curvature';
-import { buildEdges, surfaceArea } from '../src/compute/meshGeometry';
+import { buildEdges } from '../src/compute/meshGeometry';
 import { polylineEdges, regionsSteps, resolveRegions, scarCandidates, startPiece } from '../src/compute/regions';
 import { mergePieces } from '../src/compute/retouchBand';
 import { runSync } from '../src/compute/steps';
 import { PathSearch } from '../src/compute/surfacePath';
 import { addRegion, addScarVector, deleteRegion, setRegionScar, setRegionType, setRelation } from '../src/core/actions';
-import { parseProjectFile, serializeProject } from '../src/core/schema';
+import { parseProjectFile, serializeProject, upgradeDerived } from '../src/core/schema';
 import { ProjectStore } from '../src/core/store';
 import type { Vec3 } from '../src/core/types';
+import { storedMeshResults } from '../src/io/batch';
 import { measurementsCsv, regionsCsv } from '../src/io/csv';
 import { box } from './meshes';
 
@@ -71,7 +72,7 @@ describe('regions bounded by curves', () => {
     const at = [part.region[faceOf([0, 0, 1])], part.region[faceOf([0, 0, -1])], -1];
     const near = (got: Vec3 | null, want: Vec3) => got!.forEach((x, k) => expect(x).toBeCloseTo(want[k], 9));
     for (const offset of [[0, 0, 0], [120, -45, 3]] as Vec3[]) {
-      const { results } = resolveRegions(s.state.regions, at, part, 24, null, offset);
+      const { results } = resolveRegions(s.state.regions, at, part, null, offset);
       expect(results.map((r) => r.area)).toEqual([4, 20, null]);
       near(results[0].centroid, [offset[0], offset[1], offset[2] + 1]);
       // the other five faces: four about the middle, one at −1
@@ -91,17 +92,17 @@ describe('regions bounded by curves', () => {
     expect(s.state.scars).toHaveLength(1);
     const part = runSync(regionsSteps(b.positions, b.index, edges, polylineEdges(ring, true, nearest, edges, path)));
     const comp = s.state.regions.map((r) => part.region[faceOf(r.seed)]);
-    const { results, totals } = resolveRegions(s.state.regions, comp, part, surfaceArea(b.positions, b.index));
+    const { results, totals } = resolveRegions(s.state.regions, comp, part);
     expect(results.map((r) => [r.label, r.type, r.area, r.conflict])).toEqual([
       ['R1', 'scar', 12, false],
       ['R2', 'cortex', 12, false],
     ]);
-    expect(totals).toEqual({ scar: 12, cortex: 12, joint: 0, damage: 0, flaking_surface: 0, platform: 0, flaking_platform: 0, ventral: 0, dorsal: 0, back: 0, retouch: 0, cortexRatio: 0.5 });
+    expect(totals).toEqual({ scar: 12, cortex: 12, joint: 0, damage: 0, flaking_surface: 0, platform: 0, flaking_platform: 0, ventral: 0, dorsal: 0, back: 0, retouch: 0 });
 
     // a second seed in the bottom half: conflict, and the half counts once
     addRegion(s, [0.5, 0.5, -1], 'joint', null);
     const comp2 = s.state.regions.map((r) => part.region[faceOf(r.seed)]);
-    const two = resolveRegions(s.state.regions, comp2, part, 24);
+    const two = resolveRegions(s.state.regions, comp2, part);
     expect(two.results.map((r) => r.conflict)).toEqual([false, true, true]);
     expect(two.totals.joint).toBe(0);
 
@@ -127,7 +128,20 @@ describe('regions bounded by curves', () => {
     expect(back.nextRegionNumber).toBe(4);
 
     expect(regionsCsv(s.state, results, { excelBom: false })).toBe('specimen_id,region_id,type,scar_id,series_id,series_order,order_in_series,area,unit,centroid_x,centroid_y,centroid_z,parent_region,retouch_layer,note\n,R1,scar,S1,,,,12,mm,0,0,0.666667,,,\n,R2,cortex,,,,,12,mm,0,0,-0.666667,,,\n');
-    expect(measurementsCsv(s.state, null, { excelBom: false }, totals).split('\n')[1].endsWith(',12,12,0,0,0.5,')).toBe(true);
+    expect(measurementsCsv(s.state, null, { excelBom: false }, totals).split('\n')[1].endsWith(',,12,12,0,0,')).toBe(true);
+  });
+
+  it('the ratio of cortex in a file of before 34s is not read, nor written again', () => {
+    const s = new ProjectStore();
+    addRegion(s, [0.1, 0.1, -1], 'cortex', null);
+    const part = runSync(regionsSteps(b.positions, b.index, edges, polylineEdges(ring, true, nearest, edges, path)));
+    const { results, totals } = resolveRegions(s.state.regions, s.state.regions.map((r) => part.region[faceOf(r.seed)]), part);
+    expect(totals.cortex).toBe(12);
+    const stored = (regionTotals: object) => upgradeDerived({ regions: results, regionTotals });
+    expect(stored({ ...totals, cortexRatio: 0.5 })).toEqual(stored(totals));
+    // (a project of a folder is written without its model when the folder's IGES files are imported)
+    const again = serializeProject(s.state, '0.2.0', storedMeshResults(stored({ ...totals, cortexRatio: 0.5 }), s.state));
+    expect(again.derived.regionTotals).toEqual(totals);
   });
 });
 

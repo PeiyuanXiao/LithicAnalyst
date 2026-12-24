@@ -65,7 +65,7 @@ export class EdgeSectionPage {
   constructor() {
     this.station = h('span', { id: 'edge-section-station' });
     this.position = h('span', { class: 'mono', id: 'edge-section-position' });
-    this.slider = h('input', { type: 'range', id: 'edge-section-slider', class: 'profile-slider', min: 0, max: 0, step: 1, value: 0, 'aria-label': t('edge.station') }) as HTMLInputElement;
+    this.slider = h('input', { type: 'range', id: 'edge-section-slider', class: 'ctl-range', min: 0, max: 0, step: 1, value: 0, 'aria-label': t('edge.station') }) as HTMLInputElement;
     this.slider.addEventListener('input', () => this.onMove(Number(this.slider.value)));
     this.plot = svg('svg', { id: 'edge-section', class: 'profile-svg edge-section', width: WIDTH, height: HEIGHT, viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: 'img', 'aria-label': t('profile.page.edge') }) as SVGSVGElement;
     this.el = h('div', { class: 'profile-content', id: 'edge-section-page', hidden: true }, h('div', { class: 'edge-section-head' }, this.station, this.position), this.plot, this.slider);

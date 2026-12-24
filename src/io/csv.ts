@@ -381,7 +381,6 @@ export function measurementsCsv(
     'area_cortex',
     'area_joint',
     'area_damage',
-    'cortex_ratio',
     'file',
   ];
   const row = [
@@ -398,7 +397,6 @@ export function measurementsCsv(
     cell(regions?.cortex ?? null),
     cell(regions?.joint ?? null),
     cell(regions?.damage ?? null),
-    cell(regions?.cortexRatio ?? null),
     csvCell(file),
   ];
   return (opts.excelBom ? '﻿' : '') + [header.join(','), row.join(',')].join('\n') + '\n';

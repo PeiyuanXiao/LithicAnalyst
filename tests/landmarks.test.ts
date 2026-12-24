@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { arcLengths, landmarkTable, nearestArc, pointAtArc } from '../src/compute/landmarks';
-import { addCurve, addLandmark, deleteLandmark, moveLandmark, renameLandmark, reorderLandmark, updateSpecimen } from '../src/core/actions';
+import { addCurve, addLandmark, deleteLandmark, moveLandmark, placePlatformEnd, renameLandmark, reorderLandmark, updateSpecimen } from '../src/core/actions';
 import { parseProjectFile, serializeProject } from '../src/core/schema';
 import { emptyProject, ProjectStore } from '../src/core/store';
 import type { Vec3 } from '../src/core/types';
@@ -22,6 +22,110 @@ describe('arc length', () => {
     expect(nearestArc(square, true, arcLengths(square, true), [-1, 1, 3])).toBeCloseTo(15, 12);
   });
 
+});
+
+describe('the name of a new landmark', () => {
+  const at: Vec3 = [1, 2, 3];
+  const project = () => new ProjectStore(emptyProject());
+  const names = (s: ProjectStore) => s.state.landmarks.map((l) => l.name);
+  /** Landmarks placed one after the other, each renamed when a name is given. */
+  const place = (s: ProjectStore, ...as: Array<string | null>): string[] =>
+    as.map((name) => {
+      const l = addLandmark(s, at);
+      if (name !== null) renameLandmark(s, l.id, name);
+      return l.name;
+    });
+  /** What the next one is called; it does not stay. */
+  const next = (s: ProjectStore): string => {
+    const { name } = addLandmark(s, at);
+    s.history.undo();
+    return name;
+  };
+  afterEach(() => void vi.useRealTimers());
+
+  it('LM1, LM2, …; after one renamed to a name ending in a number, the same name with the next', () => {
+    const s = project();
+    expect(place(s, null, null, 'platform1')).toEqual(['LM1', 'LM2', 'LM3']);
+    expect(place(s, null, null)).toEqual(['platform2', 'platform3']);
+    // renamed to one without a number: LM again, where it was
+    renameLandmark(s, s.state.landmarks[4].id, 'apex');
+    expect(place(s, null, null)).toEqual(['LM4', 'LM5']);
+    expect(names(s)).toEqual(['LM1', 'LM2', 'platform1', 'platform2', 'apex', 'LM4', 'LM5']);
+  });
+
+  it('in as many digits, and past the numbers that are there', () => {
+    const after = (...given: string[]): string => {
+      const s = project();
+      place(s, ...given);
+      return next(s);
+    };
+    for (const [last, then] of [['edge_01', 'edge_02'], ['edge_09', 'edge_10'], ['p99', 'p100'], ['台面1', '台面2'], ['A 1.9', 'A 1.10'], ['7', '8'], ['LM7', 'LM8'], ['LM01', 'LM02'], ['x99999999999999999999', 'x100000000000000000000']])
+      expect(after(last), last).toBe(then);
+    expect(after('edge_02', 'edge_03', 'edge_01')).toBe('edge_04');
+    for (const last of ['apex', '1st', 'p1 ', '']) expect(after(last), last).toBe('LM2');
+  });
+
+  it('only the one placed last counts, wherever it stands in the list, and not a flake\'s own', () => {
+    vi.useFakeTimers();
+    const s = project();
+    const add = (name: string | null): string => {
+      vi.advanceTimersByTime(1000);
+      place(s, name);
+      return s.state.landmarks.at(-1)!.id;
+    };
+    const first = add(null);
+    add(null);
+    renameLandmark(s, first, 'tip1');
+    expect(next(s)).toBe('LM3');
+    const third = add('b1');
+    reorderLandmark(s, third, 0);
+    expect(names(s)).toEqual(['b1', 'tip1', 'LM2']);
+    expect(next(s)).toBe('b2');
+    vi.advanceTimersByTime(1000);
+    placePlatformEnd(s, at);
+    expect(next(s)).toBe('b2');
+    // one deleted is placed again by its name; LM numbers are not given twice
+    const fourth = add(null);
+    deleteLandmark(s, fourth);
+    expect(next(s)).toBe('b2');
+    deleteLandmark(s, third);
+    expect(next(s)).toBe('LM4');
+  });
+
+  it('is right after undo and redo, in a file read back, and on the next specimen', () => {
+    const s = project();
+    place(s, 'platform1', null, null);
+    expect(names(s)).toEqual(['platform1', 'platform2', 'platform3']);
+    s.history.undo();
+    s.history.redo();
+    expect(next(s)).toBe('platform4');
+    const back = new ProjectStore(parseProjectFile(JSON.parse(JSON.stringify(serializeProject(s.state, '0.2.0')))));
+    expect(next(back)).toBe('platform4');
+    s.history.undo();
+    expect(next(s)).toBe('platform3');
+    s.history.undo();
+    expect(next(s)).toBe('platform2');
+    // the renaming undone as well
+    s.history.undo();
+    expect(next(s)).toBe('LM2');
+    s.reset(emptyProject());
+    expect(next(s)).toBe('LM1');
+  });
+
+  it('is never one that is there, nor one to be avoided', () => {
+    const s = project();
+    // LM2 renamed LM3: on to LM4, and without it LM4 all the same
+    place(s, null, 'LM3');
+    expect(next(s)).toBe('LM4');
+    place(s, 'apex');
+    expect(next(s)).toBe('LM4');
+    // names of the last specimen, given or skipped
+    const t = project();
+    for (const name of ['LM1', 'LM2']) addLandmark(t, at, name);
+    expect(next(t)).toBe('LM3');
+    addLandmark(t, at, 'platform1');
+    expect(addLandmark(t, at, undefined, ['platform2']).name).toBe('platform3');
+  });
 });
 
 describe('landmark table and exports', () => {

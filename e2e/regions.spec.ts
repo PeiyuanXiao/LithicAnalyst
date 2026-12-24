@@ -48,9 +48,10 @@ test('curves split the surface into regions; regions keep their type when the cu
   expect(info.results[1].area).toBeCloseTo(2600, 2);
   expect(info.totals.scar).toBeCloseTo(200, 3);
   expect(info.totals.cortex).toBeCloseTo(2600, 2);
-  expect(info.totals.cortexRatio).toBeCloseTo(2600 / 2800, 6);
   await expect(page.locator('#region-list .region-row')).toHaveCount(2);
-  await expect(page.locator('#region-cortex-ratio')).toHaveText('0.929');
+  // each type has one region, whose row gives the area: nothing more to say below the list
+  await expect(page.locator('#region-list .region-row', { hasText: 'R2' })).toContainText('2600.00mm²');
+  await expect(page.locator('#region-totals')).toBeHidden();
 
   // clicking an existing region selects it
   await click(page, boxPoint(-6, 3, 5));
@@ -64,7 +65,7 @@ test('curves split the surface into regions; regions keep their type when the cu
   ]);
   const [row] = parseCsv(await page.evaluate(() => window.lithicanalyst.exportMeasurementsCsvText()));
   expect(Number(row.area_scar)).toBeCloseTo(200, 3);
-  expect(Number(row.cortex_ratio)).toBeCloseTo(2600 / 2800, 5);
+  expect(Number(row.area_cortex)).toBeCloseTo(2600, 2);
 
   // a second curve from edge to edge of the rectangle (its ends land on the first curve): the rectangle splits,
   // R1 keeps its type on the half that holds its seed
@@ -111,5 +112,5 @@ test('curves split the surface into regions; regions keep their type when the cu
     ['R1', 'scar'],
     ['R2', 'cortex'],
   ]);
-  expect(saved.derived.regionTotals!.cortexRatio).toBeCloseTo(2600 / 2800, 6);
+  expect(saved.derived.regionTotals!.cortex).toBeCloseTo(2600, 2);
 });

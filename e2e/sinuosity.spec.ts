@@ -472,8 +472,15 @@ test('the card fits, in both languages and both themes: numbers, an edge too sho
       const heights = await card(page).locator('tbody tr').evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().height)));
       const many = heights.pop()!;
       expect(Math.max(...heights) - Math.min(...heights), `${lang} ${theme}: ${heights}`).toBeLessThanOrEqual(1);
-      // (six pieces take a second line, none is left out)
-      expect(many).toBeLessThanOrEqual(2 * heights[0]);
+      // six pieces go on to further lines, at least two to a line, and the row is as high as they need: none is left out. How many
+      // lines depends on the system: where letters take whole pixels, as on GitHub's Ubuntu, they are wider, and it is one more
+      const name = await card(page).locator('tbody th').last().evaluate((th) => {
+        const row = th.closest('tr')!.getBoundingClientRect(), lines = [...th.querySelector('.mono')!.getClientRects()];
+        return { lines: lines.length, line: parseFloat(getComputedStyle(th).lineHeight), inside: lines.every((r) => r.top >= row.top && r.bottom <= row.bottom) };
+      });
+      expect([2, 3], `${lang} ${theme}`).toContain(name.lines);
+      expect(name.inside, `${lang} ${theme}`).toBe(true);
+      expect(Math.abs(many - heights[0] - (name.lines - 1) * name.line), `${lang} ${theme}: ${heights}, ${many} of ${name.lines} lines`).toBeLessThanOrEqual(1);
       expect(await page.locator('#sidebar').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
       await card(page).screenshot({ path: `${SHOTS}/card-${lang}-${theme}.png` });
     }

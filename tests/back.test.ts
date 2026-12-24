@@ -58,9 +58,7 @@ const layersOf = (st: Readonly<ProjectState>): RegionLayers => runSync(projectLa
 function regionsOf(st: Readonly<ProjectState>) {
   const layers = layersOf(st);
   const over = runSync(overPiecesSteps(layers.lower, layers.upper!));
-  let total = 0;
-  for (const a of layers.lower.areas) total += a;
-  return { layers, ...resolveRegions(st.regions, layers.lowerComponent, layers.lower, total, { component: layers.upperComponent, partition: layers.upper!, over }) };
+  return { layers, ...resolveRegions(st.regions, layers.lowerComponent, layers.lower, { component: layers.upperComponent, partition: layers.upper!, over }) };
 }
 
 /** Each upper region's area, by type (summed). */

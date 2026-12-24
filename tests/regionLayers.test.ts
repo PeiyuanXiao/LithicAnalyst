@@ -74,7 +74,7 @@ describe('two layers of regions', () => {
     const onScar = dorsal(30, 0), besides = dorsal(5, 10);
     const component = [-1, -1, -1, piece(lower, onScar), piece(lower, besides)];
     const up = [piece(upper, [0, 30, 0]), piece(upper, onScar), piece(upper, [0, -1, 5]), -1, -1];
-    const { results, totals } = resolveRegions(regions, component, lower, 5000, { component: up, partition: upper, over });
+    const { results, totals } = resolveRegions(regions, component, lower, { component: up, partition: upper, over });
     const byId = new Map(results.map((r) => [r.id, r]));
     const faceArea = Math.hypot(62, 10) * 30;
     const scarArea = 10 * ((20 / 63) * Math.hypot(62, 10));
@@ -96,7 +96,7 @@ describe('two layers of regions', () => {
   it('two regions in one piece of a layer are a conflict', () => {
     const regions = [region('A', 'dorsal'), region('B', 'dorsal')];
     const u = piece(upper, dorsal(30, 0));
-    const { results } = resolveRegions(regions, [-1, -1], lower, 5000, { component: [u, u], partition: upper, over });
+    const { results } = resolveRegions(regions, [-1, -1], lower, { component: [u, u], partition: upper, over });
     expect(results.map((r) => r.conflict)).toEqual([true, true]);
   });
 

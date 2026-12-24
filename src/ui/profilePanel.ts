@@ -71,7 +71,7 @@ export class ProfilePanel {
   constructor() {
     this.longEl = svg('svg', { id: 'profile-long', class: 'profile-svg profile-long', role: 'img', 'aria-label': t('profile.long') }) as SVGSVGElement;
     this.crossEl = svg('svg', { id: 'profile-cross', class: 'profile-svg', role: 'img', 'aria-label': t('profile.cross') }) as SVGSVGElement;
-    this.slider = h('input', { type: 'range', id: 'profile-slider', class: 'profile-slider', min: 0, max: 100, step: 0.1, value: 50, 'aria-label': t('profile.position') }) as HTMLInputElement;
+    this.slider = h('input', { type: 'range', id: 'profile-slider', class: 'ctl-range', min: 0, max: 100, step: 0.1, value: 50, 'aria-label': t('profile.position') }) as HTMLInputElement;
     this.slider.addEventListener('input', () => this.onMove(Number(this.slider.value) / 100));
     this.readings = h('dl', { class: 'num-grid profile-readings', id: 'profile-readings' });
     this.el = h('div', { class: 'profile-content' }, h('div', { class: 'profile-drawings' }, this.longEl, this.crossEl), this.slider, this.readings);

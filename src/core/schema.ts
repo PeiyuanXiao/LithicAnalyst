@@ -171,8 +171,8 @@ export function upgradeTechnical<T>(v: T): T {
 
 /**
  * A project file's stored results (`derived`) with the codes of before 34d made new (`upgradeTechnical`): the frame's source, the
- * retouch indices' axis, what geometric morphometrics missed. The rest as written; of a file written before they were all computed
- * (`unfinished`) nothing but that: which of them are the annotations' cannot be told.
+ * retouch indices' axis, what geometric morphometrics missed; and without the ratio of cortex of before 34s. The rest as written; of a
+ * file written before they were all computed (`unfinished`) nothing but that: which of them are the annotations' cannot be told.
  */
 export function upgradeDerived(derived: Record<string, unknown>): Record<string, unknown> {
   if (derived.unfinished === true) return { unfinished: true };
@@ -184,6 +184,11 @@ export function upgradeDerived(derived: Record<string, unknown>): Record<string,
   if (retouch && 'axis' in retouch) d.retouchIndices = { ...retouch, axis: upgradeTechnical(retouch.axis) };
   const gm = obj(d.gm);
   if (gm && Array.isArray(gm.missing)) d.gm = { ...gm, missing: gm.missing.map(upgradeTechnical) };
+  const totals = obj(d.regionTotals);
+  if (totals) {
+    const { cortexRatio: _ratio, ...areas } = totals;
+    d.regionTotals = areas;
+  }
   // (edge angles of before 34j, at distances in mm: not those of any percentage)
   const edges = obj(d.edgeAngles);
   if (edges && Array.isArray(edges.curves)) d.edgeAngles = { ...edges, curves: edges.curves.filter((c) => Array.isArray(obj(c)?.pcts)) };

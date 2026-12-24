@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { nestLoops, signedArea, simplifyLoop, traceOutlines } from '../src/compute/contour';
 import { crc32, pngDpi, pngWithDpi } from '../src/io/png';
 import { DEFAULT_FIGURE, FIGURE_VIEWS, figureLayout, LEGEND_MM, legendItems, lightColor, placeLegend, SECTION_LABEL_GAP_MM, SECTION_LABEL_MM, sectionTraceViews, textWidth, type FigureContext, type FigureSettings, type LegendEntry, type LegendItem, type SectionDrawing } from '../src/render/figure';
+import { numbers } from './drawing';
 
 const area = (loop: Array<[number, number]>) => Math.abs(loop.reduce((s, p, i) => s + p[0] * loop[(i + 1) % loop.length][1] - loop[(i + 1) % loop.length][0] * p[1], 0) / 2);
 
@@ -24,6 +25,43 @@ describe('outlines', () => {
     expect(traceOutlines(ring, w, h)).toHaveLength(2);
     // touching the border still closes
     expect(traceOutlines(new Uint8Array(w * h).fill(255), w, h)).toHaveLength(1);
+  });
+
+  /** The longest step from one point to the next, the one that closes the line included. */
+  const longestStep = (loop: Array<[number, number]>) => Math.max(...loop.map((p, i) => Math.hypot(loop[(i + 1) % loop.length][0] - p[0], loop[(i + 1) % loop.length][1] - p[1])));
+
+  it('are one closed line round a piece drawn with four samples a pixel, where many pixels are covered by exactly half', () => {
+    const w = 240, h = 200;
+    // where the samples of a pixel lie; two of the four make 127.5, which a graphics card rounds to 127 or to 128
+    const samples = [[-2, -6], [6, -2], [-6, 2], [2, 6]].map(([x, y]) => [0.5 + x / 16, 0.5 + y / 16]);
+    for (const half of [127, 128])
+      for (let turn = 0; turn < 12; turn++) {
+        // an oval with a wavy edge, turned a little further each time
+        const a = (turn * Math.PI) / 12 + 0.1, cx = 120 + turn / 7, cy = 100 + turn / 11;
+        const inside = (x: number, y: number) => {
+          const u = ((x - cx) * Math.cos(a) + (y - cy) * Math.sin(a)) / 88, v = ((y - cy) * Math.cos(a) - (x - cx) * Math.sin(a)) / 61;
+          return Math.hypot(u, v) < 1 + 0.03 * Math.sin(9 * Math.atan2(v, u) + turn);
+        };
+        const mask = new Uint8Array(w * h);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) mask[y * w + x] = [0, 64, half, 191, 255][samples.filter(([sx, sy]) => inside(x + sx, y + sy)).length];
+        expect(mask.filter((v) => v === half).length).toBeGreaterThan(50);
+        const loops = traceOutlines(mask, w, h);
+        expect(loops, `half as ${half}, turn ${turn}`).toHaveLength(1);
+        expect(longestStep(loops[0])).toBeLessThanOrEqual(1.5);
+        // it holds as much as the pixels are covered
+        const covered = mask.reduce((sum, v) => sum + v, 0) / 255;
+        expect(Math.abs(area(loops[0]) / covered - 1)).toBeLessThan(1e-3);
+      }
+  });
+
+  it('never jump, whatever the pixels are', () => {
+    const w = 40, h = 30, next = numbers(5);
+    for (let k = 0; k < 40; k++) {
+      const mask = Uint8Array.from({ length: w * h }, () => [0, 64, 128, 191, 255][Math.floor(5 * next())]);
+      const loops = traceOutlines(mask, w, h);
+      expect(loops.length).toBeGreaterThan(10);
+      expect(Math.max(...loops.map(longestStep))).toBeLessThanOrEqual(1.5);
+    }
   });
 });
 

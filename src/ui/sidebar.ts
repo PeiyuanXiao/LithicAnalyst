@@ -2416,7 +2416,6 @@ function regionsSection(api: AppApi, setType: (id: string, type: string) => void
       // a type with one region in the list: its row says its area already
       const rows = (k: string) => shownRegions.filter((x) => x.type === k).length;
       for (const k of ['scar', 'cortex', 'joint', 'damage', 'retouch', 'flaking_surface', 'platform', 'flaking_platform', 'ventral', 'dorsal', 'back'] as const) if (info.totals[k] > 0 && rows(k) !== 1) totals.append(numRow(t(`region.area.${k}`), ...area(info.totals[k]), `region-total-${k}`));
-      if (info.totals.cortex > 0) totals.append(numRow(t('region.cortexRatio'), fmtQuantity('ratio', info.totals.cortexRatio), '', 'region-cortex-ratio'));
       totals.hidden = !totals.childElementCount;
     }
     facesOpen.hidden = !api.facesOpen();

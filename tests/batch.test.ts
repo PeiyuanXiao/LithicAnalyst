@@ -47,7 +47,7 @@ describe('batch outputs', () => {
     expect(out.map((f) => f.suffix)).toEqual(['measurements.csv', 'frames.csv', 'scar_vectors.csv', 'landmarks.csv', 'landmarks.tps']);
     const rows = out[0].text.trim().split('\n');
     expect(rows).toHaveLength(3);
-    expect(rows[0].endsWith(',cortex_ratio,file')).toBe(true);
+    expect(rows[0].endsWith(',area_damage,file')).toBe(true);
     // length, width and thickness: the longest measure (a box's space diagonal) and the widths across it, no frame column; the
     // annotator after the specimen (34d)
     const cells = (row: string) => row.split(',');
