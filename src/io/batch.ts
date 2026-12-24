@@ -19,7 +19,7 @@ import { gmAnchorRows, gmMissingInputs, gmTotal, type GmMissing } from '../compu
 import { gmInUse, usesTemplate, type GmManifest } from '../compute/gmTemplate';
 import { sinuosityOf, type AutoMeasurements, type EdgeAngleCurve, type FlakeDerived, type GmDerived, type MeshResults, type RetouchAngleCurve, type RingSinuosity } from '../core/derived';
 import { measuredRings } from '../core/edgeRings';
-import { facesOf, hasWorkingEdges, measuresEdgeAngle, type SpecimenType } from '../core/fields';
+import { facesOf, followsOutline, hasWorkingEdges, measuresEdgeAngle, type SpecimenType } from '../core/fields';
 import { mmPerUnit } from '../core/format';
 import { measurementValue } from '../core/measurements';
 import { hasVector, type GmConfig, type ProjectState, type Sampling, type Vec3 } from '../core/types';
@@ -335,14 +335,17 @@ export function withSampling(s: BatchSpecimen, sampling: Sampling | null): Batch
 }
 
 const retouched = (st: Pick<ProjectState, 'regions'>): boolean => st.regions.some((r) => r.type === 'retouch');
+/** Whether a core's face with a seed was in conflict while an outline had a face: with nothing left of its side, or left there by a build in which such a face did not go to what the outline leaves. */
+const seedConflict = ({ state: st, regions }: BatchSpecimen): boolean =>
+  st.specimen.type === 'core' && st.regions.some(followsOutline) && facesOf(st).some((f) => !f.auto && regions.some((r) => r.id === f.id && r.conflict));
 
 /**
  * Which of a specimen's stored results were measured with other settings than its state's (or do not say with which): they are measured on
  * its model for the export, as is every sweep, which no file stores. All of them where they were not all out when the file was written; and
  * the retouch indices where there is a retouch region but no station (a file may hold them as they were before the stations were out: 0);
  * and what goes by the regions where the file does not say how far they lie from the plane fitted to them, which of them the scars are
- * of, what a core's faces are made of, or where their centroids are (one that does not has not the regions beside the stations either), or where a symmetry reference
- * on open curves has no values; and the waviness and roughness of an edge that has none. Null: all of them stand.
+ * of, what a core's faces are made of, or where their centroids are (one that does not has not the regions beside the stations either), where a face with a seed
+ * may have been left in an outline's (`seedConflict`), or where a symmetry reference on open curves has no values; and the waviness and roughness of an edge that has none. Null: all of them stand.
  */
 export function resultsToMeasure(s: BatchSpecimen): ResultsAsked | null {
   const { sampling, specimen, curves, flake } = s.state;
@@ -362,6 +365,7 @@ export function resultsToMeasure(s: BatchSpecimen): ResultsAsked | null {
       s.planes.some((p) => p.method === 'region' && p.valid && p.rms === null) ||
       (((!s.startRegions && s.state.scars.some(hasVector)) || (!s.coreFaces && specimen.type === 'core')) && facesOf(s.state).length > 0) ||
       s.regions.some((r) => r.area !== null && !r.centroid) ||
+      seedConflict(s) ||
       s.state.symmetry.some((ref) => symmetryRing(ref, s.state)?.closed === false && !s.symmetry.some((v) => v.id === ref.id)),
     sinuosity: measuredRings(s.state).some((ring) => !sinuosityOf(ring, s.edgeSinuosity ?? [])),
   };

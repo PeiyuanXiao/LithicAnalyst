@@ -28,11 +28,11 @@ export function landmarksFcsv(table: Pick<LandmarkTable, 'rows'>): string {
   return [...head, ...rows].join('\n') + '\n';
 }
 
-/** The landmarks' table (`landmarkTable` of the state), one row each: `kind` is `fixed` and `set_id` empty, as in the points for geometric morphometrics; last its `note`. */
+/** The landmarks' table (`landmarkTable` of the state), one row each, last its `note`. */
 export function landmarksCsv(state: Readonly<ProjectState>, table: Pick<LandmarkTable, 'rows'>, opts: CsvOptions): string {
   const landmarks = shownLandmarks(state);
-  const header = 'specimen_id,index,name,kind,set_id,x,y,z,note';
-  const rows = table.rows.map((r) => [csvCell(state.specimen.id), String(r.index), csvCell(r.name), r.kind, csvCell(r.setId), ...r.point.map(fmt), csvCell(landmarks[r.index - 1]?.note ?? '')].join(','));
+  const header = 'specimen_id,index,name,x,y,z,note';
+  const rows = table.rows.map((r) => [csvCell(state.specimen.id), String(r.index), csvCell(r.name), ...r.point.map(fmt), csvCell(landmarks[r.index - 1]?.note ?? '')].join(','));
   return (opts.excelBom ? '﻿' : '') + [header, ...rows].join('\n') + '\n';
 }
 

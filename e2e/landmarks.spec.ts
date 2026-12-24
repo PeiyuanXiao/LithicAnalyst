@@ -79,7 +79,9 @@ test('places, names, orders and moves landmarks; exports agree', async ({ page, 
   expect(fcsv.text.split('\n')[1]).toBe('# CoordinateSystem = LPS');
   expect(fcsv.text.split('\n')[3]).toMatch(/^1,[-\d.]+,[-\d.]+,[-\d.]+,0,0,0,1,1,1,0,apex,,$/);
   const csv = await exportFile(page, 'landmarks-csv');
-  expect(parseCsv(csv.text).map((r) => [r.index, r.name, r.kind, r.set_id])).toEqual(tb.rows.map((r) => [String(r.index), r.name, r.kind, r.setId]));
+  const rows = parseCsv(csv.text);
+  expect(Object.keys(rows[0])).toEqual(['specimen_id', 'index', 'name', 'x', 'y', 'z', 'note']);
+  expect(rows.map((r) => [r.index, r.name])).toEqual(tb.rows.map((r) => [String(r.index), r.name]));
   await page.locator('#btn-export').click();
   await expect(page.locator('.export-list input[data-key="landmarks-csv"]')).toHaveCount(1);
   await expect(page.locator('.export-list input[data-key="sliders"]')).toHaveCount(0);

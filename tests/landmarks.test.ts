@@ -54,8 +54,8 @@ describe('landmark table and exports', () => {
     expect(fcsv[4]).toBe('2,8,0,0,0,0,0,1,1,1,0,"tip, distal",,');
     expect(fcsv).toHaveLength(3 + 2 + 1);
     const csv = landmarksCsv(s.state, t, { excelBom: false }).split('\n');
-    expect(csv[0]).toBe('specimen_id,index,name,kind,set_id,x,y,z,note');
-    expect(csv[2]).toBe('LB 3,2,"tip, distal",fixed,,8,0,0,');
+    expect(csv[0]).toBe('specimen_id,index,name,x,y,z,note');
+    expect(csv[2]).toBe('LB 3,2,"tip, distal",8,0,0,');
     expect(csv).toHaveLength(1 + 2 + 1);
   });
 

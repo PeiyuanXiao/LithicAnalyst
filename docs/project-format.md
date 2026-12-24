@@ -192,7 +192,7 @@ and the compare mode are not stored, so they do not count.
   degrees for angles).
 * `regions`: each region as found on the mesh: `{ id, label, type, scarId, area, centroid, conflict, parent, retouchLayer }`
   (area in unit², null when the seed is off the mesh; `centroid`: that of its triangles weighted by their areas, `[x, y, z]` in original
-  coordinates, null with the area; `conflict` when another seed lies in the
+  coordinates, null with the area; `conflict` when another region has the
   same piece of its layer; `parent`: the id of the upper region a lower region lies in, of several (cortex may lie in two faces of a core) the one with the
   most of it, else null; `retouchLayer`: of a retouch region, else null).
   `regionTotals`: `{ scar, cortex, joint, damage, retouch, flaking_surface, platform, flaking_platform, ventral, dorsal, back, cortexRatio }` — areas
@@ -914,8 +914,8 @@ app; it is worked out from the tables ("Shares of area").
 
 A face is a region of the upper layer, made in one of two ways:
 
-* **A part the core's edge cuts out**, by a seed. "+ Face" lists the parts that are no face yet, and what the faces with an outline leave; a click with the region tool on a part not
-  divided further makes one too.
+* **A part the core's edge cuts out**, by a seed, less what outlines take from it (6). "+ Face" lists the parts that are no face yet, and what the faces with an outline leave; a click
+  with the region tool on a part not divided further makes one too.
 * **What an outline holds**: a closed `face_outline` curve has a region with `auto: true` and its `curveId`, a `flaking_surface` until it is given another type; it goes on following the
   curve whatever its type. It comes and goes with the curve (closed, deleted, given another type) in the same undo step.
 
@@ -933,7 +933,10 @@ What a face holds:
 3. **Everything else is cut along the outline**: of cortex, joints, damage, retouch, the annotator's own regions and pieces that are not filled, a face has what lies within.
 4. Where outlines overlap, or one lies in another, the face whose outline holds the least has the surface.
 5. What an outline holds is one face, even where a core's edge runs through it.
-6. A face with a seed has the whole piece of the upper layer its seed lies in. Where that is the face of an outline, the two are a conflict.
+6. A face with a seed is what the outlines leave of the side of the core's edge its seed lies on (of the whole surface, without an edge): the piece the seed lies in, or, where an outline
+   has gone round the seed, the largest piece left on that side that no other face has. Of two as large as each other it is the lower one, as above; strips no wider than 4 % of S, or than
+   two mean edge lengths where that is more, do not count, as in filling. Several such faces take theirs in the project's order. With nothing left, the face and that of the outline are a
+   conflict. The seed is never changed: when the outline is moved, turned to its other side or deleted, the face is what is left then.
 
 The area of a face with an outline is thus that of its whole scars and of its part of all the rest. Its centroid, the planes fitted to it, the points laid on it, its PLY and `core_faces.csv` go by the
 same pieces. Filling, and where a click makes a region, go by the core's edges alone.
@@ -1589,8 +1592,8 @@ Landmarks — all three files list the named landmarks in the order of the list,
 * `<specimen>_landmarks.fcsv`: 3D Slicer markups (`# Markups fiducial file version = 4.11`,
   `# CoordinateSystem = LPS`), label = name; coordinates as in the mesh
   file (Slicer reads model files as LPS by default).
-* `<specimen>_landmarks.csv`: `specimen_id,index,name,kind,set_id,x,y,z,note` (`kind` is `fixed` and `set_id`
-  empty, as for a landmark among the points for geometric morphometrics). Those (`gm_landmarks.csv`) have no `note`.
+* `<specimen>_landmarks.csv`: `specimen_id,index,name,x,y,z,note`. (The points for geometric morphometrics have
+  a table of their own, `gm_landmarks.csv`.)
 
 Observer agreement (compare mode; not part of the project file):
 
@@ -1689,7 +1692,7 @@ either way. A project file marked `unfinished` (see "Derived results") is never 
 anew by its annotations: the measurements, the regions and their areas, the fitted planes, symmetry, the configuration, a flake's
 measures and angles, the edge angles, the retouch layers and indices, the working edges and the points of geometric morphometrics.
 What cannot be measured is left empty and listed in `failures`. **The sizes along the frames** (`length`, `width`, `thickness` of `frames.csv`, and `profile.csv`) are always measured on the model, whatever the project files stored, for every model a project file has a frame for. So is what a file written before these did not store: with a plane of `region` and no `rms`, or arrows and
-regions of the upper layer and no `startRegions`, or a core's face and no `coreFaces`, or a region without its `centroid`, the regions are found again on the model with what goes by them; with an edge whose angles are measured and no `edgeSinuosity` by the present
+regions of the upper layer and no `startRegions`, or a core's face and no `coreFaces`, or a face with a seed marked as a conflict on a core with outlined faces (rule 6 of "The faces of a core" was once otherwise), or a region without its `centroid`, the regions are found again on the model with what goes by them; with an edge whose angles are measured and no `edgeSinuosity` by the present
 `parameters`, that is measured, and so are the symmetry references on open curves of a file that has not the present ones for them. **What goes by the settings of the measurements** is always by the folder's as they are now (a folder without its file: each project's own): the angles, the BSA, the VI and
 IPA, the reduction with its stations, and the columns of `working_edges.csv` that come from it. What a project file stored of them with other settings, or without saying
 which, is measured again on the model, as is every sweep, and the reduction of a flake that has retouch regions but no retouched station stored; where that fails the specimen is listed in `failures` and keeps its other values, and those are empty.

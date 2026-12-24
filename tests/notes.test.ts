@@ -84,8 +84,8 @@ describe('notes on regions, landmarks and working edges', () => {
     expect(regions[0].endsWith(',retouch_layer,note')).toBe(true);
     expect(regions[1]).toBe('A1,R1,cortex,,,,,4,mm,1,2,0.5,,,"cortex, rolled"');
     const lm = landmarksCsv(st, landmarkTable(st), plain).trim().split('\n');
-    expect(lm[0]).toBe('specimen_id,index,name,kind,set_id,x,y,z,note');
-    expect(lm[1]).toBe('A1,1,LM1,fixed,,2,0,0,apex');
+    expect(lm[0]).toBe('specimen_id,index,name,x,y,z,note');
+    expect(lm[1]).toBe('A1,1,LM1,2,0,0,apex');
     expect(lm).toHaveLength(2);
     const row = { id: e.id, label: e.label, name: '', curveId: c.id, start_position: 0, end_position: 10, length: 10, retouched_length: null, retouch_perimeter: null, retouch_perimeter_dorsal: null, retouch_perimeter_ventral: null, removed_volume: null, erp: null, erp_filled_share: null, giur: null, giur_stations: null, edge_curvature: null, edge_curvature_chord: null, edge_curvature_depth: null };
     const edges = workingEdgesCsv(st, [row], plain).trim().split('\n');

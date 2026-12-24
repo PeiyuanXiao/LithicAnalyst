@@ -8,7 +8,7 @@ import type { Vec3 } from '../src/core/types';
 import { curveOf } from '../tests/drawing';
 import { sphere } from '../tests/meshes';
 import { boxMesh, boxPly, boxPoint, roofPly, spherePly, toBinaryStl } from './fixtures/meshes';
-import { dragArrow, expect, fileMenu, folderPaths, folderText, mockFolder, openApp, openMockFolder, openSection, parseCsv, setAnnotator, state, test, unzip, viewFromTop } from './helpers';
+import { dragArrow, expect, fileMenu, folderPaths, folderText, mockFolder, openApp, openMockFolder, openSection, parseCsv, setAnnotator, settled, state, test, unzip, viewFromTop } from './helpers';
 import { inFolder } from './projectFiles';
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
@@ -221,6 +221,82 @@ test('figures of the whole folder have every fitted plane’s line on the model,
   const { base } = await exportFolder(page, 'figures', 'c_figure.svg');
   const line = async (name: string) => /<polyline class="plane"/.test((await folderText(page, `${base}/${name}_figure.svg`))!);
   expect({ a: await line('a'), b: await line('b'), c: await line('c') }).toEqual({ a: false, b: true, c: true });
+  expect(pageErrors).toEqual([]);
+});
+
+test('a single figure waits for its planes’ lines too: a plane changed and the figure asked for at once; its button says so when it takes a while', async ({ page, pageErrors }) => {
+  const R = 20, ring = (z: number): Vec3[] => Array.from({ length: 72 }, (_, i) => [R * Math.sqrt(1 - z * z) * Math.cos((i * Math.PI) / 36), R * Math.sqrt(1 - z * z) * Math.sin((i * Math.PI) / 36), R * z]);
+  await mockFolder(page, 'balls', inFolder('ball.ply', sphere(R, 5), (s) => {
+    s.state.specimen.frame = { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], source: 'view', checked: true };
+    const [high] = [0.8, 0.28].map((z) => curveOf(s, ring(z), 'scar_boundary'));
+    addPlane(s, { method: 'curves', curveIds: [high.id] }, [0, 0, 1]);
+  }));
+  await openApp(page);
+  await openMockFolder(page);
+  await expect.poll(() => meshName(page)).toBe('ball.ply');
+  await settled(page);
+  // the plane by both curves, half way between them
+  await page.locator('#app-mode-measure').click();
+  await openSection(page, 'planes');
+  await page.locator('#plane-list li').first().click();
+  await page.locator(`#plane-curve-${(await state(page)).curves[1].id}`).check();
+  await page.locator('#app-mode-present').click();
+  await openSection(page, 'figure');
+  await page.locator('#fig-planes').check();
+  await settled(page);
+  const svg = page.locator('#fig-svg'), png = page.locator('#fig-png');
+  /** How wide the plane's line is in the front view, over the view's width, which is the ball's (0: there is none). */
+  const width = (text: string) => {
+    const front = /<g id="view-front"[\s\S]*?<image width="(\d+)"[\s\S]*?<g class="lines"[^>]*>([\s\S]*?)<\/g>/.exec(text)!;
+    const xs = [...front[2].matchAll(/<polyline class="plane"[^>]* points="([^"]+)"/g)].flatMap((m) => m[1].split(' ').map((p) => Number(p.split(',')[0])));
+    return xs.length ? (Math.max(...xs) - Math.min(...xs)) / Number(front[1]) : 0;
+  };
+  const files: Download[] = [];
+  page.on('download', (d) => files.push(d));
+  // (every look of the button from now on)
+  await svg.evaluate((b) => {
+    const seen: string[] = [];
+    (window as unknown as { __looks: string[] }).__looks = seen;
+    new MutationObserver(() => seen.push(b.className)).observe(b, { attributes: true, attributeFilter: ['class'] });
+  });
+  const looks = () => page.evaluate(() => (window as unknown as { __looks: string[] }).__looks.splice(0));
+
+  // nothing to wait for: it is made at once, and no more is said than before
+  await svg.click();
+  await expect.poll(() => files.length).toBe(1);
+  expect(width(await readFile(await files[0].path(), 'utf8'))).toBeCloseTo(Math.sqrt(1 - 0.54 ** 2), 1);
+  await expect(page.locator('.busy')).toBeHidden();
+  expect(await looks()).toEqual([]);
+
+  // the plane as it was before, by the higher curve alone, whose line takes a while to find; pressed at once, and twice
+  await page.evaluate(() => window.lithicanalyst.slowPlanes(1500));
+  await page.keyboard.press('Control+z');
+  expect((await state(page)).planes[0].curveIds).toHaveLength(1);
+  await svg.evaluate((b) => { (b as HTMLElement).click(); (b as HTMLElement).click(); });
+  await expect(svg).toHaveClass(/busy-inline/);
+  await expect(svg).toHaveAttribute('aria-busy', 'true');
+  await expect(png).toBeDisabled();
+  await expect(png).not.toHaveClass(/busy-inline/);
+  await expect(page.locator('.busy')).toBeHidden();
+  expect(files).toHaveLength(1);
+  await expect.poll(() => files.length).toBe(2);
+  expect(width(await readFile(await files[1].path(), 'utf8'))).toBeCloseTo(0.6, 1);
+  await expect(svg).not.toHaveClass(/busy-inline/);
+  for (const b of [svg, png]) await expect(b).toBeEnabled();
+  await settled(page);
+  expect(files).toHaveLength(2);
+
+  // both formats, one right after the other: a file each
+  await page.evaluate(() => window.lithicanalyst.slowPlanes(1000));
+  await page.keyboard.press('Control+y');
+  await page.evaluate(() => ['fig-png', 'fig-svg'].forEach((id) => document.getElementById(id)!.click()));
+  for (const b of [svg, png]) await expect(b).toHaveClass(/busy-inline/);
+  await expect.poll(() => files.length).toBe(4);
+  expect(files.slice(2).map((d) => d.suggestedFilename()).sort()).toEqual(['ball_figure.png', 'ball_figure.svg']);
+  for (const b of [svg, png]) {
+    await expect(b).not.toHaveClass(/busy-inline/);
+    await expect(b).toBeEnabled();
+  }
   expect(pageErrors).toEqual([]);
 });
 

@@ -191,6 +191,75 @@ test('a core’s two sides made faces by "+ Face": shown while pointed at, one c
   expect(pageErrors).toEqual([]);
 });
 
+test('a line drawn round the point that "+ Face" gave a side: the face is the rest of that side, and all of it again without the line', async ({ page, pageErrors }) => {
+  await openCore(page, (s, c) => {
+    drawRidges(s, c);
+    scarsOf(s);
+  });
+  await openSection(page, 'regions');
+  const add = page.locator('#region-face-add'), items = page.locator('#region-face-menu .menu-item');
+  for (const left of [1, 0]) {
+    await add.click();
+    await items.first().click();
+    await expect.poll(async () => (await page.evaluate(() => window.lithicanalyst.coreFaces())).free.length).toBe(left);
+  }
+  await showMatrix(page);
+  const two = await state(page), up = two.regions[18];
+  // four scars, from the one that the point lies in on
+  const from = (Math.floor((Math.atan2(up.seed[1], up.seed[0]) * 180) / Math.PI / 40) + 9) % 9;
+  const four = labels(1, 9).filter((_, i) => (i - from + 9) % 9 < 4), five = labels(1, 9).filter((l) => !four.includes(l));
+  /** The faces as the list has them, with their areas; and as the matrix does. */
+  const now = async () => {
+    const rows = (await rowsShown(page)).filter((r) => r.includes('Scars')), results = (await page.evaluate(() => window.lithicanalyst.regions()))!.results.slice(18);
+    return { rows: rows.map((r, i) => `${r} ${results[i].area!.toFixed(2)}`), frames: (await frames(page)).sort((a, b) => a[0].localeCompare(b[0])) };
+  };
+  const whole = {
+    rows: ['Flaking surface · Scars 9 3178.03', 'Flaking surface · Scars 9 2872.41'],
+    frames: [['Flaking surface R19', labels(1, 9)], ['Flaking surface R20', labels(10, 9)]],
+  };
+  await expect.poll(now).toEqual(whole);
+
+  await viewFromTop(page);
+  await page.evaluate(() => window.lithicanalyst.setTool('curve'));
+  for (const p of roundScars('up', 35, from, 4).filter((_, i) => i % 6 === 0)) await curveClick(page, await toScreen(page, p), { shift: true });
+  await closeDraftToward(page, onDiscoid('up', 35, 40 * from + 80, 10));
+  await expect.poll(async () => (await state(page)).curves.length).toBe(two.curves.length + 1);
+  await page.keyboard.press('v');
+  await page.keyboard.press('5');
+  const parted = {
+    rows: ['Flaking surface · Scars 5 1765.57', 'Flaking surface · Scars 9 2872.41', 'Flaking surface · Scars 4 1412.46'],
+    frames: [['Flaking surface R19', five], ['Flaking surface R20', labels(10, 9)], ['Flaking surface R21', four]],
+  };
+  await expect.poll(now).toEqual(parted);
+  // no part is offered that has gone to a face so
+  await openSection(page, 'regions');
+  await expect(page.locator('#region-list')).toBeVisible();
+  await expect(add).toBeHidden();
+  expect((await state(page)).regions.slice(0, 20)).toEqual(two.regions);
+  const rows = parseCsv(Object.entries(await exportHere(page, 'core-faces')).find(([k]) => k.endsWith('core_faces.csv'))![1]);
+  expect(rows.map((r) => [r.region_id, r.n_scars])).toEqual([['R19', '5'], ['R20', '9'], ['R21', '4']]);
+  // (the whole core, each part of it once)
+  expect(rows.reduce((s, r) => s + Number(r.area), 0)).toBeCloseTo(6050.44, 1);
+
+  // by its other side the line has all but the four, and nothing is left of the lower side
+  const line = (await state(page)).curves.at(-1)!.id;
+  await page.locator('#region-list li', { hasText: 'R21' }).first().click();
+  await page.locator('#region-other-side').click();
+  await expect.poll(async () => (await now()).rows).toEqual(['Flaking surface · Scars 4 1412.46', 'Flaking surface · Scars 14 · Conflict 4637.98', 'Flaking surface · Scars 14 · Conflict 4637.98']);
+  await page.keyboard.press('Control+z');
+  await expect.poll(now).toEqual(parted);
+  // deleted, and undone from the start
+  await page.evaluate((id) => window.lithicanalyst.selectForTest(id), line);
+  await page.keyboard.press('Delete');
+  await expect.poll(now).toEqual(whole);
+  await page.keyboard.press('Control+z');
+  await expect.poll(now).toEqual(parted);
+  await page.keyboard.press('Control+z');
+  await expect.poll(now).toEqual(whole);
+  expect((await state(page)).regions).toEqual(two.regions);
+  expect(pageErrors).toEqual([]);
+});
+
 test('the matrix goes with the outline: its type, its other side, a point of it moved, the face or the line deleted; the last picture stays until the next is ready', async ({ page, pageErrors }) => {
   let line = '';
   await openCore(page, (s, c) => {
@@ -334,6 +403,8 @@ test('the tables are the same from the page and from the summary of the folder',
     addRegion(s, c.scars[9].seed, 'platform', null);
     outline(s, roundScars('up', 35, 0, 4));
     outline(s, roundScars('up', 35, 5, 3));
+    // that side by a point as well, which the first line went round: the two scars left
+    addRegion(s, c.scars[0].seed, 'flaking_surface', null);
     deleteRegion(s, of(2));
     setRegionType(s, of(6), 'cortex', null);
     setRelation(s, ids[1], ids[0], 'a_cuts_b');
@@ -351,14 +422,14 @@ test('the tables are the same from the page and from the summary of the folder',
     expect(same(await folder(n)), n).toEqual(same(of(n)));
   }
   const faces = parseCsv(of('core_faces.csv'));
-  expect(faces.map((r) => [r.type, r.n_scars])).toEqual([['platform', '9'], ['flaking_surface', '4'], ['flaking_surface', '3']]);
+  expect(faces.map((r) => [r.type, r.n_scars])).toEqual([['platform', '9'], ['flaking_surface', '4'], ['flaking_surface', '3'], ['flaking_surface', '2']]);
   for (const r of faces) {
     const sum = ['scar', 'cortex', 'joint', 'damage', 'other', 'unfilled'].reduce((s, k) => s + Number(r[`area_${k}`]), 0);
     expect(sum).toBeCloseTo(Number(r.area), 2);
   }
   // and the project file has them, for the summary not to measure it again
   const file = JSON.parse((await folderText(page, 'LithicAnalyst/projects/D1.ply.lithicanalyst.json'))!);
-  expect(file.derived.coreFaces.map((f: { n_scars: number }) => f.n_scars)).toEqual([9, 4, 3]);
+  expect(file.derived.coreFaces.map((f: { n_scars: number }) => f.n_scars)).toEqual([9, 4, 3, 2]);
   expect(pageErrors).toEqual([]);
 });
 

@@ -2455,6 +2455,16 @@ input[type="checkbox"]:disabled {
   vertical-align: -1px;
 }
 
+/* on a button that waits: as clear as before it was pressed (its own gap is room enough) */
+.btn.busy-inline:disabled {
+  opacity: 1;
+}
+
+.btn.busy-inline::before {
+  flex: none;
+  margin-right: 0;
+}
+
 .meta {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

@@ -113,6 +113,25 @@ export function bandGroupsOf(st: Pick<ProjectState, 'specimen' | 'regions'>, par
 const SAME_AREA = 1e-9;
 const isMore = (a: number, b: number): boolean => a - b > SAME_AREA * Math.max(a, b);
 
+/** Some pieces of a layer, by how much they are and where: `middle`, their centroid. */
+interface Extent {
+  area: number;
+  middle: readonly number[];
+}
+const extentOf = (part: Partition, pieces: readonly number[]): Extent => {
+  const area = pieces.reduce((s, c) => s + part.areas[c], 0);
+  return { area, middle: [0, 1, 2].map((k) => pieces.reduce((s, c) => s + part.moments[3 * c + k], 0) / area) };
+};
+/** The larger one. Two as good as equal: the lower one in the model's own coordinates counts as the larger. */
+function exceeds(a: Extent, b: Extent): boolean {
+  if (isMore(a.area, b.area) || isMore(b.area, a.area)) return a.area > b.area;
+  for (const k of [2, 1, 0]) {
+    const d = a.middle[k] - b.middle[k];
+    if (Math.abs(d) > 1e-6 * Math.sqrt(a.area)) return d < 0;
+  }
+  return false;
+}
+
 /** One side of a closed outline: the pieces of the surface in it, and how much it holds. */
 interface OutlineSide {
   pieces: readonly number[];
@@ -135,21 +154,12 @@ export interface FaceCuts {
   sides: ReadonlyMap<string, { smaller: OutlineSide; larger: OutlineSide }>;
 }
 
-/** The two sides an outline makes of the surface: the largest part, and all the rest (a line that crosses itself has several). Two as good as equal: the lower one in the model's own coordinates counts as the larger. */
+/** The two sides an outline makes of the surface: the largest part (`exceeds`), and all the rest (a line that crosses itself has several). */
 function sidesOf(partition: Partition, parts: ReadonlyArray<{ pieces: number[]; area: number }>): { smaller: OutlineSide; larger: OutlineSide } | null {
   if (parts.length < 2) return null;
-  type Part = (typeof parts)[number];
-  const middle = (p: Part, k: number) => p.pieces.reduce((s, c) => s + partition.moments[3 * c + k], 0) / p.area;
-  const exceeds = (a: Part, b: Part): boolean => {
-    if (isMore(a.area, b.area) || isMore(b.area, a.area)) return a.area > b.area;
-    for (const k of [2, 1, 0]) {
-      const d = middle(a, k) - middle(b, k);
-      if (Math.abs(d) > 1e-6 * Math.sqrt(a.area)) return d < 0;
-    }
-    return false;
-  };
-  const larger = parts.reduce((x, y) => (exceeds(y, x) ? y : x)), rest = parts.filter((p) => p !== larger);
-  return { larger, smaller: { pieces: rest.flatMap((p) => p.pieces), area: rest.reduce((s, p) => s + p.area, 0) } };
+  const extents = parts.map((p) => extentOf(partition, p.pieces));
+  const most = extents.reduce((x, y, i) => (exceeds(y, extents[x]) ? i : x), 0), rest = parts.filter((_, i) => i !== most);
+  return { larger: parts[most], smaller: { pieces: rest.flatMap((p) => p.pieces), area: rest.reduce((s, p) => s + p.area, 0) } };
 }
 
 /** `cuts`: the mesh edges the lower layer is cut along, and those of the core's edges, as vertex pairs; `outlines`: those of each closed outline. Null: there are none. */
@@ -287,12 +297,50 @@ function partitionOf(part: Partition, into: Int32Array, count: number): Partitio
   return { region, count, areas, moments };
 }
 
+/** How long the border of each piece of a layer is that is put together from others: `of`, where those meet; `into`, the piece each of them is in. */
+function borderLengths(of: PieceBorders, into: ArrayLike<number>, count: number): Float64Array {
+  const length = new Float64Array(count);
+  of.length.forEach((l, p) => (length[into[p]] += l));
+  // (a border within a piece: counted on both its sides)
+  of.along.forEach((l, i) => {
+    const a = into[of.a[i]];
+    if (a === into[of.b[i]]) length[a] -= 2 * l;
+  });
+  return length;
+}
+
+/**
+ * A face with a seed is what the outlines leave of the side of the core's edges its seed lies on (of the whole surface without an edge): the
+ * piece the seed lies in, or, where an outline has gone round the seed, the largest piece left there that no other face has, strips but not
+ * counted (as in `freeFacesOf`). Several such faces take theirs one after the other, in the project's order; with nothing left one stays in the
+ * outline's, and the two are a conflict. `component`: the piece each region lies in by its seed or its outline; `outlines`: how many pieces, the first of the layer, are the outlines'.
+ */
+function leftToSeeds(regions: Regions, component: readonly number[], q: { cut: UpperCut; faces: FaceCuts; partition: Partition; upperOf: Int32Array; outlines: number; meanEdge: number; size: number | null }): readonly number[] {
+  const { cut, faces, partition, upperOf, outlines } = q;
+  const within = regions.flatMap((r, i) => (!r.auto && component[i] >= 0 && component[i] < outlines ? [i] : []));
+  if (!within.length) return component;
+  const length = borderLengths(faces.borders, upperOf, partition.count), strip = stripWidth(q.meanEdge, q.size);
+  // (a piece outside the outlines lies on one side of the core's edges, whole)
+  const side = new Int32Array(partition.count);
+  upperOf.forEach((u, p) => (side[u] = cut.over[faces.lowerOf[p]]));
+  const free = new Set<number>();
+  for (let u = outlines; u < partition.count; u++) if (!component.includes(u) && !isStrip(partition.areas[u], length[u], strip)) free.add(u);
+  const out = [...component];
+  for (const i of within) {
+    const left = [...free].filter((u) => side[u] === cut.component[i]).map((u) => ({ u, ...extentOf(partition, [u]) }));
+    if (!left.length) continue;
+    out[i] = left.reduce((x, y) => (exceeds(y, x) ? y : x)).u;
+    free.delete(out[i]);
+  }
+  return out;
+}
+
 /**
  * The upper layer with a core's faces, once the lower layer's regions are known; on any other specimen, and while no outline has a face, the
- * layer as it was cut (`cut`). `startOf`: the lower piece an arrow starts in; `pieceAt`: the piece at a point. `before`: what this gave the
+ * layer as it was cut (`cut`). `startOf`: the lower piece an arrow starts in; `pieceAt`: the piece at a point; `size`: the specimen's S. `before`: what this gave the
  * last time; its partition is handed on while nothing in it has changed. Only the pieces are gone through, and once, when they have changed, the triangles.
  */
-export function upperFacesOf(st: RegionInput, q: { lower: Partition; lowerComponent: readonly number[]; cut: UpperCut; faces: FaceCuts | null; startOf: (v: ArrowEnds) => number; pieceAt: (part: Partition, p: Vec3) => number }, before: UpperFaces | null = null): UpperFaces {
+export function upperFacesOf(st: RegionInput, q: { lower: Partition; lowerComponent: readonly number[]; cut: UpperCut; faces: FaceCuts | null; startOf: (v: ArrowEnds) => number; pieceAt: (part: Partition, p: Vec3) => number; meanEdge: number; size: number | null }, before: UpperFaces | null = null): UpperFaces {
   const { lower, cut, faces } = q;
   const found = st.specimen.type === 'core' && faces ? upperPieces(st, { ...q, faces }) : null;
   if (!found || !faces) return { ...cut, cut, shared: { lower: Int32Array.from({ length: lower.count }, (_, c) => c), upper: cut.over, area: lower.areas }, byArrow: new Map(), made: null };
@@ -308,7 +356,8 @@ export function upperFacesOf(st: RegionInput, q: { lower: Partition; lowerCompon
     });
     boundary = on;
   }
-  const component = st.regions.map((r) => (!isFace(r) || !inUse(r, 'core') ? -1 : r.auto ? (ofOutline.get(r.curveId!) ?? -1) : q.pieceAt(partition, r.seed)));
+  const at = st.regions.map((r) => (!isFace(r) || !inUse(r, 'core') ? -1 : r.auto ? (ofOutline.get(r.curveId!) ?? -1) : q.pieceAt(partition, r.seed)));
+  const component = leftToSeeds(st.regions, at, { cut, faces, partition, upperOf, outlines: ofOutline.size, meanEdge: q.meanEdge, size: q.size });
   // how much of each lower piece lies where, and where most of it does
   const areas = new Map<number, number>();
   for (let p = 0; p < fine.count; p++) areas.set(lowerOf[p] * count + upperOf[p], (areas.get(lowerOf[p] * count + upperOf[p]) ?? 0) + fine.areas[p]);
@@ -388,15 +437,8 @@ export interface FreeFace {
 /** Where the pieces of the upper layer meet. `lower`: where those of the lower one do (once an outline has a face it is told by the pieces the layer is put together from). */
 export function upperBordersOf(upper: Pick<UpperFaces, 'partition' | 'over' | 'made'>, lower: PieceBorders): PieceBorders {
   const by = upper.made ? upper.made.from.borders : lower, upperOf = upper.made ? upper.made.upperOf : upper.over;
-  const length = new Float64Array(upper.partition.count);
-  by.length.forEach((l, p) => (length[upperOf[p]] += l));
-  const between = Array.from(by.edge.keys()).filter((i) => {
-    const a = upperOf[by.a[i]], parted = a !== upperOf[by.b[i]];
-    // (a border within a piece: counted on both its sides)
-    if (!parted) length[a] -= 2 * by.along[i];
-    return parted;
-  });
-  return { length, edge: Uint32Array.from(between, (i) => by.edge[i]), along: Float64Array.from(between, (i) => by.along[i]), a: Uint32Array.from(between, (i) => upperOf[by.a[i]]), b: Uint32Array.from(between, (i) => upperOf[by.b[i]]) };
+  const between = Array.from(by.edge.keys()).filter((i) => upperOf[by.a[i]] !== upperOf[by.b[i]]);
+  return { length: borderLengths(by, upperOf, upper.partition.count), edge: Uint32Array.from(between, (i) => by.edge[i]), along: Float64Array.from(between, (i) => by.along[i]), a: Uint32Array.from(between, (i) => upperOf[by.a[i]]), b: Uint32Array.from(between, (i) => upperOf[by.b[i]]) };
 }
 
 /** The upper pieces of a core that no region has yet, the largest first; none while nothing parts the layer. Strips, by the measure of filling, are left out. `borders`: where the pieces meet (`upperBordersOf`). */
@@ -601,15 +643,16 @@ export function* projectLayersSteps(st: RegionInput, mesh: RegionMesh, finder: M
   const outlines = type === 'core' ? faceOutlines(st.curves).map((c) => ({ id: c.id, chain: chains[st.curves.indexOf(c)] })) : [];
   const faceCuts = yield* faceCutsSteps({ positions: pos, index: idx, edges }, lower, { lower: lowerCut, upper: boundary }, outlines);
   const starts = new Map<ArrowEnds, number>();
+  let s = size ?? null;
   if (faceCuts) {
-    const s = size === undefined ? specimenSize((yield* surfaceMeasuresSteps(pos, idx)).volume) : size;
+    if (size === undefined) s = specimenSize((yield* surfaceMeasuresSteps(pos, idx)).volume);
     const on = new Set(lowerCut);
     for (const { vector } of st.scars) {
       if (vector) starts.set(vector, startPiece(vector, { meanEdge, size: s }, (p) => (on.has(nearestVertex(p)) ? -1 : pieceAt(lower, p))));
       yield;
     }
   }
-  const faces = upperFacesOf(st, { lower, lowerComponent, cut, faces: faceCuts, startOf: (v) => starts.get(v) ?? -1, pieceAt });
+  const faces = upperFacesOf(st, { lower, lowerComponent, cut, faces: faceCuts, startOf: (v) => starts.get(v) ?? -1, pieceAt, meanEdge, size: s });
   return {
     lower,
     upper: faces.partition,

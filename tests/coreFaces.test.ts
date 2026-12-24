@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { buildAdjacency } from '../src/compute/curvature';
+import { pieceSeedsSteps } from '../src/compute/fillRegions';
 import { freeFacesOf, meshFinderSteps, scarPiecesOf, upperBordersOf, type FaceContent, type FreeFace } from '../src/compute/projectRegions';
 import { projectResultsSteps } from '../src/compute/projectResults';
 import { polylineEdgesSteps, regionsSteps, startPiece } from '../src/compute/regions';
@@ -11,7 +13,7 @@ import type { Curve, ProjectState, Region, Vec3 } from '../src/core/types';
 import { coreFacesCsv, regionsCsv, scarVectorCsv, seriesCsv } from '../src/io/csv';
 
 import { arrowOf, curveOf, drawLoops, filling, lengthsOf, numbers, penOn, piecesOf, projectOf } from './drawing';
-import { box, discoid, onDiscoid, roundScars, roundSide, type Mesh } from './meshes';
+import { box, discoid, onDiscoid, reordered, roundScars, roundSide, type Mesh } from './meshes';
 
 /** Stage 34r: the faces of a core, told by a line round them or by the core's edges. */
 
@@ -49,6 +51,14 @@ function free(s: ProjectStore, on: Mesh = CORE): Array<FreeFace & { at: (p: Vec3
   const scars = scarPiecesOf(s.state, { lower: layers.lower, lowerComponent: layers.lowerComponent, upper: layers.faces }, (v) => startPiece(v, l, at));
   return freeFacesOf(s.state, layers.faces, upperBordersOf(layers.faces, borders), scars, l).map((f) => ({ ...f, at: (p) => layers.upper.region[finder.faceAt(p)] === f.piece }));
 }
+/** The largest of them made a face, as "+ Face" makes it: a point in its middle says where. */
+function addFace(s: ProjectStore, on: Mesh = CORE): Region {
+  const [{ piece }] = free(s, on), { layers, borders, edges } = piecesOf(s, on);
+  const seeds = runSync(pieceSeedsSteps(on.positions, on.index, edges, buildAdjacency(on.index, on.positions.length / 3), layers.upper, upperBordersOf(layers.faces, borders), [piece]));
+  return addRegion(s, seeds.get(piece)!, 'flaking_surface', null);
+}
+/** The labels of the regions marked as a conflict. */
+const conflicts = (s: ProjectStore, on: Mesh = CORE) => resultsOf(s, on).results.filter((r) => r.conflict).map((r) => r.label);
 /** The areas of the scars' regions, in their order; and of some of them together. */
 const scarAreas = (s: ProjectStore, on: Mesh = CORE) => resultsOf(s, on).results.filter((r) => r.type === 'scar').map((r) => r.area!);
 const sum = (x: readonly number[]) => x.reduce((a, b) => a + b, 0);
@@ -400,10 +410,9 @@ describe('the faces of a core with its edge', () => {
     outline(s, roundScars('up', UP, 4, 4));
     const now = faces(s);
     expect([now.get(up.label)!.scars, now.get('R21')!.scars, now.get(down.label)!.n_scars]).toEqual([[...names(0, 4), 'S9'], names(4, 8), 9]);
-    // a seed within a line's face: two faces in one piece, marked as any others
+    // a seed within a line's face, and nothing left of that side for it: two faces in one piece, marked as any others
     const twice = addRegion(s, CORE.scars[5].seed, 'platform', null);
-    const conflicts = resultsOf(s).results.filter((r) => r.conflict).map((r) => r.label);
-    expect(conflicts).toEqual(['R21', twice.label]);
+    expect(conflicts(s)).toEqual(['R21', twice.label]);
   });
 
   it('a part is what the lines leave too; without an edge or a line there is none, and strips are not offered', () => {
@@ -418,6 +427,158 @@ describe('the faces of a core with its edge', () => {
     curveOf(e, Array.from({ length: 180 }, (_, i) => onDiscoid('up', UP, 2 * i, 1)), 'core_edge');
     expect(piecesOf(e, CORE).layers.upper.count).toBe(3);
     expect(free(e)).toHaveLength(2);
+  });
+});
+
+describe('a face by its seed, and a line drawn round the seed', () => {
+  /** Both sides made faces by "+ Face": R19 above and R20 below. */
+  const sides = () => {
+    const s = core({ edge: true });
+    return { s, up: addFace(s), down: addFace(s) };
+  };
+  /** Four scars of the upper side, from this one on, by their labels; and the other five. */
+  const four = (from: number) => names(0, 9).filter((_, i) => (i - from + 9) % 9 < 4), five = (from: number) => names(0, 9).filter((_, i) => (i - from + 9) % 9 >= 4);
+  /** Whether a face's seed lies in what the outline of another holds. */
+  const isWithin = (s: ProjectStore, r: Region, line: Curve, on: Mesh = CORE) => {
+    const { layers } = piecesOf(s, on), finder = runSync(meshFinderSteps(meshOf(on)));
+    return layers.upper.region[finder.faceAt(r.seed)] === layers.faces.component[s.state.regions.indexOf(faceOf(s, line)!)];
+  };
+
+  it('round four scars, wherever they are: it is the other five; the areas of the faces make up the core', () => {
+    const { s, up, down } = sides(), { seed } = up;
+    const within: number[] = [];
+    for (let from = 0; from < 9; from++) {
+      const line = outline(s, roundScars('up', UP, from, 4)), { label } = faceOf(s, line)!;
+      if (isWithin(s, up, line)) within.push(from);
+      const f = faces(s);
+      expect([f.get(up.label)!.scars, f.get(label)!.scars, f.get(down.label)!.scars], `from the scar ${from + 1}`).toEqual([five(from), four(from), names(9, 18)]);
+      near(f.get(up.label)!.area, 1765.57, 1e-5);
+      near(f.get(label)!.area, 1412.46, 1e-5);
+      expect(conflicts(s)).toEqual([]);
+      const r = resultsOf(s), rows = rowsOf(coreFacesCsv(s.state, r.results, r.coreFaces, plain));
+      expect(rows.map((x) => x.n_scars)).toEqual(['5', '9', '4']);
+      near(sum(rows.map((x) => Number(x.area))), WHOLE, 1e-5);
+      expect(free(s)).toEqual([]);
+      expect(s.region(up.id)!.seed).toEqual(seed);
+      s.history.undo();
+    }
+    // (the middle of the side is where one scar's tip is: in four of the nine)
+    expect(within).toHaveLength(4);
+  }, 30_000);
+
+  it('deleted, undone or moved off it, the line gives back what it took; by its other side the face is what is in it', () => {
+    const { s, up, down } = sides(), alone = resultsOf(s);
+    const near4 = [0, 1, 2, 3, 4, 5, 6, 7, 8].filter((from) => {
+      const line = outline(s, roundScars('up', UP, from, 4)), is = isWithin(s, up, line);
+      s.history.undo();
+      return is;
+    });
+    for (const from of [near4[0], (near4[0] + 4) % 9]) {
+      const line = outline(s, roundScars('up', UP, from, 4)), face = faceOf(s, line)!, had = resultsOf(s);
+      expect(isWithin(s, up, line)).toBe(from === near4[0]);
+      deleteCurve(s, line.id);
+      expect(resultsOf(s)).toEqual(alone);
+      s.history.undo();
+      expect(resultsOf(s)).toEqual(had);
+      // round one scar more, or fewer
+      for (const count of [5, 2]) {
+        setCurveShape(s, line.id, shape(roundScars('up', UP, from, count)));
+        expect([faces(s).get(up.label)!.n_scars, faces(s).get(face.label)!.n_scars, conflicts(s)]).toEqual([9 - count, count, []]);
+        s.history.undo();
+      }
+      // the other side: all but the four, which is what is left of the upper side; of the lower nothing is
+      otherRetouchSide(s, face.id);
+      const f = faces(s);
+      expect(f.get(face.label)!.n_scars).toBe(14);
+      near(f.get(face.label)!.area, WHOLE - 1412.46, 1e-5);
+      expect(f.get(up.label)!.scars).toEqual(four(from));
+      near(f.get(up.label)!.area, 1412.46, 1e-5);
+      expect(conflicts(s)).toEqual([down.label, face.label]);
+      s.history.undo();
+      expect(resultsOf(s)).toEqual(had);
+      s.history.undo();
+      expect(resultsOf(s)).toEqual(alone);
+    }
+  }, 30_000);
+
+  it('round the whole side: nothing is left, and the two are a conflict; a strip is nothing, a wider rest is the face', () => {
+    const { s, up } = sides();
+    const all = outline(s, roundSide('up', UP));
+    expect(conflicts(s)).toEqual([up.label, faceOf(s, all)!.label]);
+    expect(faces(s).get(up.label)!.scars).toEqual(names(0, 9));
+    // with no scar in it the line parts the side where it runs: 2 mm from the core's edge, and 8 mm
+    const bare = core({ arrows: false, fill: false, edge: true }), face = addRegion(bare, CORE.scars[2].seed, 'flaking_surface', null);
+    const strip = outline(bare, roundSide('up', UP));
+    expect(piecesOf(bare, CORE).layers.upper.count).toBe(3);
+    expect(conflicts(bare)).toEqual([face.label, faceOf(bare, strip)!.label]);
+    setCurveShape(bare, strip.id, shape(Array.from({ length: 120 }, (_, i) => onDiscoid('up', UP, 3 * i, 8))));
+    expect(conflicts(bare)).toEqual([]);
+    const f = faces(bare), [a, b] = [f.get(face.label)!.area, f.get(faceOf(bare, strip)!.label)!.area];
+    near(a + b, UPPER, 1e-5);
+    expect(a).toBeGreaterThan(0.3 * UPPER);
+    expect(isWithin(bare, face, strip)).toBe(true);
+  });
+
+  it('without a core\'s edge: the rest of the surface stays the face, whatever is outlined in it', () => {
+    const s = core();
+    const first = outline(s, roundScars('up', UP, 2, 4)), rest = addFace(s);
+    expect([faces(s).get(faceOf(s, first)!.label)!.scars, faces(s).get(rest.label)!.n_scars]).toEqual([names(2, 6), 14]);
+    // the scar its seed lies in, and the one on either side of it
+    const { layers, at } = piecesOf(s, CORE), k = CORE.scars.findIndex((x) => at(x.seed) === at(rest.seed));
+    expect([k > 8, layers.faces.component.filter((c) => c >= 0).length]).toEqual([true, 2]);
+    const second = outline(s, roundScars('down', DOWN, (k - 1) % 9, 3));
+    expect(isWithin(s, rest, second)).toBe(true);
+    const f = faces(s), three = f.get(faceOf(s, second)!.label)!.scars;
+    expect([three.length, three.includes(`S${k + 1}`)]).toEqual([3, true]);
+    expect(f.get(rest.label)!.scars).toEqual(names(0, 18).filter((x) => !names(2, 6).includes(x) && !three.includes(x)));
+    expect([conflicts(s), free(s)]).toEqual([[], []]);
+    near(sum([...f.values()].map((x) => x.area)), WHOLE, 1e-5);
+  });
+
+  describe('a band over a block\'s upper half leaves two parts of it', () => {
+    const BLOCK = box([40, 20, 20], 20);
+    const line = (a: Vec3, b: Vec3, n: number) => Array.from({ length: n }, (_, i) => a.map((x, k) => x + ((b[k] - x) * i) / n) as Vec3);
+    /** Its edge half way up, and a line over the top from one place along it to another, and 5 mm below the edge on both long sides. */
+    const banded = (from: number, to: number) => {
+      const s = projectOf(BLOCK, 'core');
+      curveOf(s, [...line([-20, -10, 0], [20, -10, 0], 20), ...line([20, -10, 0], [20, 10, 0], 20), ...line([20, 10, 0], [-20, 10, 0], 20), ...line([-20, 10, 0], [-20, -10, 0], 20)], 'core_edge');
+      const over = (x: number, y: number) => [...line([x, y, -5], [x, y, 10], 15), ...line([x, y, 10], [x, -y, 10], 20), ...line([x, -y, 10], [x, -y, -5], 15)];
+      const band = outline(s, [...over(from, -10), ...line([from, 10, -5], [to, 10, -5], 6), ...over(to, 10), ...line([to, -10, -5], [from, -10, -5], 6)]);
+      return { s, band: faceOf(s, band)! };
+    };
+    /** Seeds in the band, on the top; and well within the two parts beside it. */
+    const IN: Vec3[] = [[1.3, 0.4, 10], [2.7, 3.4, 10], [3.3, -4.6, 10]], LEFT: Vec3 = [-12.7, 0.4, 10], RIGHT: Vec3 = [14.7, 0.4, 10];
+    /** Where each region of the upper layer is: in the left part, the right one, the band or the lower half. */
+    const places = (s: ProjectStore, on: Mesh = BLOCK) => {
+      const { layers } = piecesOf(s, on), finder = runSync(meshFinderSteps(meshOf(on)));
+      const at = new Map(([['left', LEFT], ['right', RIGHT], ['band', IN[0]], ['below', [1.3, 0.4, -10]]] as Array<[string, Vec3]>).map(([name, p]) => [layers.upper.region[finder.faceAt(p)], name]));
+      return Object.fromEntries(s.state.regions.map((r, i) => [r.label, at.get(layers.faces.component[i])]));
+    };
+
+    it('the larger is the face; the other is still offered, and a face of its own', () => {
+      const { s, band } = banded(-2, 8), a = addRegion(s, IN[0], 'flaking_surface', null);
+      expect(places(s)).toEqual({ [band.label]: 'band', [a.label]: 'left' });
+      near(faces(s, BLOCK).get(a.label)!.area, 18 * 40 + 200);
+      expect(free(s, BLOCK).map((f) => [Math.round(f.area), f.at(RIGHT)])).toEqual([[1900, false], [680, true]]);
+      // a second one that the line went round has what is left, and a third nothing
+      const b = addRegion(s, IN[1], 'platform', null);
+      expect([places(s), conflicts(s, BLOCK)]).toEqual([{ [band.label]: 'band', [a.label]: 'left', [b.label]: 'right' }, []]);
+      const c = addRegion(s, IN[2], 'platform', null);
+      expect([places(s)[c.label], conflicts(s, BLOCK)]).toEqual(['band', [band.label, c.label]]);
+      // one whose seed lies in the larger part has that, though it came last
+      s.history.undo();
+      s.history.undo();
+      const own = addRegion(s, LEFT, 'platform', null);
+      expect([places(s), conflicts(s, BLOCK)]).toEqual([{ [band.label]: 'band', [a.label]: 'right', [own.label]: 'left' }, []]);
+    });
+
+    it('two as large as each other: the same one, in whatever order the triangles come', () => {
+      const { s, band } = banded(-6, 6), a = addRegion(s, IN[0], 'flaking_surface', null);
+      for (const on of [BLOCK, reordered(BLOCK)]) {
+        expect(places(s, on)).toEqual({ [band.label]: 'band', [a.label]: 'left' });
+        near(faces(s, on).get(a.label)!.area, 760);
+      }
+    });
   });
 });
 

@@ -474,6 +474,9 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
   a drag on the view, a slider; it is made once let go), nor while the camera moves (without a frame) or a tween
   runs; never with the card closed or out of the present mode. `extentsAlong` caches the vertices' extent per
   frame, so a preview on a large scan is one render of the views.
+* **Exporting one** (`App.exportFigure`) first waits, as a folder's figures do, until all it shows is computed (`App.settled`: the regions, the fitted planes and their lines on the model).
+  Once that has taken `BUSY_LOGO_AFTER_MS` (300 ms) the button pressed has the turning mark of `.busy-inline` (`figureSettled`, `figureWaiting`), and both are off until it is done. The same format
+  pressed twice before that is one figure (`figureWaits`). Another model opened meanwhile, there is none.
 * **Preview of a large model.** Two things keep it from holding up the page:
   * *The graphics card first.* Reading the figure back waits for everything the card was given before it, and after a
     change of the frame that is the view's own frames of the whole model. `Viewer.drawn()` (a fence, asked every few
@@ -560,7 +563,8 @@ pHYs chunk with the dpi (`io/png.ts`); SVG files are sized in millimetres.
   GM patches, PLY, `core_faces.csv`, the matrix. It is made in two steps. `faceCutsSteps` (in slices, kept by `App.faceCuts` while the curves stay) cuts the surface once along all the curves
   and the outlines (`FaceCuts.fine`), and tells each outline's two sides by those pieces (`partsAlong`, `sidesOf`). `upperFacesOf` (at once, as the regions are resolved) says which upper piece each of
   them is in (`upperPieces`: the outlines smallest first; the rest parted by the core's edges; then each scar whole to where most of it is, `mostOf`) and joins them into the new `Partition`. It goes through the
-  pieces only, and hands on the last partition while none has changed. Scars are the pieces with a scar's region and those `scarsByArrow` (`compute/fillRegions.ts`) finds filling would make one, so a face
+  pieces only, and hands on the last partition while none has changed. A face with a seed that an outline has gone round is then given the largest piece left on its side (`leftToSeeds`: the side by
+  the piece of `cut` its seed lies in), so everything after goes by `component`, not by the seed. Scars are the pieces with a scar's region and those `scarsByArrow` (`compute/fillRegions.ts`) finds filling would make one, so a face
   is the same before and after filling. Areas are sums in the order of the mesh's triangles, which the page's tree changes: two of them are equal within `SAME_AREA`, and a tie goes by the project's
   order or the model's coordinates, never by a piece's number, or the page and a summary could differ.
   `scarPiecesOf` gives the upper piece of each scar, `startRegionsOf` its face, `faceContentsOf` what a face is made of (`derived.coreFaces`). `App.resolveRegionsNow` keeps them (`scarFaces`, `coreFaces`) until they are found again.
@@ -1126,7 +1130,7 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   slices. The open model uses what is on screen. What goes by the settings of the measurements and was stored with others than the
   folder's now is measured again after that, with every sweep (`App.resultsOfFolder`, see "Settings of the measurements"). So is what goes by the
   regions (`ResultsAsked.regions`) where a file has a region plane without its `rms`, or arrows and regions of the upper layer but not which of these the arrows
-  start in (`derived.startRegions`), or a core's face but not what it is made of (`derived.coreFaces`), or a region without its centroid: one written before they were stored, or after an IGES import into a folder's files, whose models are not opened.
+  start in (`derived.startRegions`), or a core's face but not what it is made of (`derived.coreFaces`), or a face with a seed in conflict while an outline has a face (`seedConflict`), or a region without its centroid: one written before they were stored, or after an IGES import into a folder's files, whose models are not opened.
   The waviness and roughness of an edge that has none stored, or has them by other rules than the present ones (the stored `parameters` differ), are measured by themselves (`ResultsAsked.sinuosity`), which needs no regions; a symmetry reference on open curves without values goes with the regions.
   The tables are written in slices too (`batchOutputsSteps`, a turn after each specimen's part of a table).
 * **Figures for the whole folder** (`App.batchFigures`, "whole folder" in the figure section)

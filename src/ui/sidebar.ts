@@ -2226,7 +2226,12 @@ function figureSection(api: AppApi): Section {
     (scaleBarEl.querySelector('input') as HTMLInputElement).disabled = !unitStated;
     for (const b of scale.el.querySelectorAll('button')) (b as HTMLButtonElement).disabled = !unitStated;
     for (const b of dpi.el.querySelectorAll('button')) (b as HTMLButtonElement).disabled = !unitStated;
-    png.disabled = svg.disabled = !api.hasMesh() || !!api.batchInfo() || (!f.views.length && !api.store.state.sections.some((x) => x.inFigure));
+    const waits = [api.figureWaiting('png'), api.figureWaiting('svg')];
+    png.disabled = svg.disabled = !api.hasMesh() || !!api.batchInfo() || waits.includes(true) || (!f.views.length && !api.store.state.sections.some((x) => x.inFigure));
+    [png, svg].forEach((b, i) => {
+      b.classList.toggle('busy-inline', waits[i]);
+      b.setAttribute('aria-busy', String(waits[i]));
+    });
     all.hidden = !api.workspaceInfo();
     (all.querySelector('input') as HTMLInputElement).checked = api.figureFolder;
     clear(sizeEl);

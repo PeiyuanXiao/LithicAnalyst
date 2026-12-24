@@ -214,7 +214,7 @@ function early(x: { project: BatchProject; measures: ModelMeasures }, stale: (d:
 const texts = (s: BatchSpecimen) => Object.fromEntries(batchOutputs([s], plain).map((f) => [f.suffix, f.text]));
 
 /** A core: its edge, two regions, one of them on a flaking surface, a plane on one of them, one for each region of a type and one on the edge (the reference), a bicone standing on the edge, and two more symmetry references. */
-function coreOf(): { store: ProjectStore; mesh: Mesh } {
+function coreOf(): { store: ProjectStore; mesh: ReturnType<typeof steppedTool> } {
   const mesh = steppedTool(domeAt);
   const ring = (r: number): Vec3[] => Array.from({ length: SEGMENTS }, (_, j) => [0, 1, 2].map((k) => mesh.positions[3 * (mesh.ringAt(r, true) + j) + k]) as Vec3);
   const store = new ProjectStore(emptyProject());
@@ -331,6 +331,26 @@ describe('a project file written before its results were out', { timeout: 30_000
     expect(resultsToMeasure(batchSpecimen('x.ply', { project: none, measures: whole.measures }, []))).toMatchObject({ regions: true });
     none.state.regions = none.state.regions.filter((r) => r.type !== 'flaking_surface');
     expect(resultsToMeasure(batchSpecimen('x.ply', { project: none, measures: whole.measures }, []))).toBeNull();
+  });
+
+  it('a core\'s file in which a face with a seed was left in conflict with the outline drawn round it: measured again, it has what the outline leaves', () => {
+    const C = coreOf(), ring = (r: number): Vec3[] => Array.from({ length: SEGMENTS }, (_, j) => [0, 1, 2].map((k) => C.mesh.positions[3 * (C.mesh.ringAt(r, true) + j) + k]) as Vec3);
+    const line = addCurveOfType(C.store, loop(ring(20)), 'face_outline');
+    const whole = savedProject(C), good = batchSpecimen('x.ply', whole, []), finished = texts(good);
+    const [face, own] = [C.store.state.regions.find((r) => r.type === 'flaking_surface' && !r.auto)!, C.store.state.regions.find((r) => r.curveId === line.id)!];
+    const of = (s: BatchSpecimen, id: string) => s.regions.find((r) => r.id === id)!;
+    expect([of(good, face.id).conflict, of(good, own.id).conflict, resultsToMeasure(good)]).toEqual([false, false, null]);
+    // as it was written before: both in the outline's piece
+    const derived = structuredClone(whole.project.derived) as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const at = (id: string) => derived.regions.find((r: { id: string }) => r.id === id);
+    Object.assign(at(face.id), { area: at(own.id).area, centroid: at(own.id).centroid, conflict: true });
+    at(own.id).conflict = true;
+    const old = batchSpecimen('x.ply', { project: { ...whole.project, derived }, measures: whole.measures }, []);
+    expect(of(old, face.id).area).toBe(of(good, own.id).area);
+    const { asked, specimen } = inFolder(old, C.mesh, C.store.state.sampling);
+    expect(asked).toEqual({ angles: false, measures: false, retouch: false, regions: true, sinuosity: false });
+    expect(texts(specimen)).toEqual(finished);
+    expect(resultsToMeasure(specimen)).toBeNull();
   });
 
   it('a file of before stage 34p, without the edges\' waviness and roughness, or without where the regions lie and which of them the stations have beside them: measured again', () => {

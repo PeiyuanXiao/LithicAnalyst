@@ -142,7 +142,7 @@ import { numRow, rowCells, segmented, softSet, textRow, textValueRow } from './c
 import { floatingPanel } from './floatingPanel';
 import { Popovers, onViewport } from './popover';
 import { clear, h, icon, icon20, ICONS, ICONS20 } from './dom';
-import { Feedback } from './feedback';
+import { BUSY_LOGO_AFTER_MS, Feedback } from './feedback';
 import { BRAND, brandEl, svgFrom } from './brand';
 import { aboutPanel, appInfo } from './about';
 import { dateLocale, getLang, htmlLang, langInfo, LANGS, onLangChange, setLang, t, tl } from './i18n';
@@ -576,6 +576,8 @@ export class App implements AppApi {
   private paintedFill: RegionPaint[] = [];
   /** Figures: PNG and SVG render every model of the folder. */
   figureFolder = false;
+  /** The single figures that wait for what they show (`settled`), by the format asked for; true: long enough for the button to say so. */
+  private figureWaits = new Map<'png' | 'svg', boolean>();
   private harrisBody: HTMLElement | null = null;
   private tools: ToolController | null = null;
   private sidebar: Sidebar;
@@ -3513,8 +3515,13 @@ export class App implements AppApi {
       return;
     }
     void (async () => {
-      if (!this.hasMesh()) return;
+      const loaded = this.loaded;
+      // (pressed again while it waits: it is on its way)
+      if (!loaded || this.figureWaits.has(format)) return;
       if (!this.store.state.specimen.frame) this.feedback.toast(t('figure.noFrame'), 'info', 3500);
+      await this.figureSettled(format);
+      // (another model meanwhile)
+      if (this.loaded !== loaded) return;
       this.feedback.busy(t('figure.busy'), this.viewportEl);
       await nextFrame();
       try {
@@ -3533,6 +3540,27 @@ export class App implements AppApi {
         this.viewer?.requestRender();
       }
     })();
+  }
+
+  /** Wait until all that a single figure shows is computed (`settled`), as a folder's figures do; its button says so once that has taken a moment. */
+  private async figureSettled(format: 'png' | 'svg'): Promise<void> {
+    this.figureWaits.set(format, false);
+    const timer = window.setTimeout(() => {
+      this.figureWaits.set(format, true);
+      this.sidebar.refresh('figure');
+    }, BUSY_LOGO_AFTER_MS);
+    try {
+      await this.settled();
+    } finally {
+      clearTimeout(timer);
+      const said = this.figureWaiting(format);
+      this.figureWaits.delete(format);
+      if (said) this.sidebar.refresh('figure');
+    }
+  }
+
+  figureWaiting(format: 'png' | 'svg'): boolean {
+    return !!this.figureWaits.get(format);
   }
 
   /** Principal axes of all vertices in original coordinates (the mesh keeps them re-centred). */
@@ -6261,6 +6289,8 @@ export class App implements AppApi {
       faces: this.faceCuts,
       startOf: this.lowerStartPiece,
       pieceAt: (q, p) => this.pieceAt(q, p),
+      meanEdge: base.meanEdge,
+      size: this.specimenSizeS(),
     }, before);
     const up = this.upper;
     // (a core's faces may lie otherwise though no curve has changed)

@@ -174,6 +174,8 @@ export interface AppApi {
   /** Size of the figure with the current settings (null without a mesh). */
   figureLayout(): FigureLayout | null;
   exportFigure(format: 'png' | 'svg'): void;
+  /** Whether the figure asked for in this format has been waiting for a moment for what it shows to be computed. */
+  figureWaiting(format: 'png' | 'svg'): boolean;
   /** The figure's preview (an image URL), or null while there is none. */
   figurePreview(): string | null;
   /** Make the preview again shortly (the figure's card was opened). */
