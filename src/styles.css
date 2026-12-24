@@ -83,6 +83,20 @@
   --gutter-r: max(16px, env(safe-area-inset-right, 0px));
 }
 
+/* Kanji and Hangul in their own system fonts: the Chinese ones before them would draw kanji in their Chinese forms. */
+:root:lang(ja) {
+  --font-ui: "IBM Plex Sans", "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "Noto Sans JP", system-ui, sans-serif;
+  --font-display: "IBM Plex Sans Condensed", "IBM Plex Sans", "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "Noto Sans JP", system-ui, sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", monospace;
+}
+:root:lang(ko) {
+  --font-ui: "IBM Plex Sans", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", "Noto Sans KR", system-ui, sans-serif;
+  --font-display: "IBM Plex Sans Condensed", "IBM Plex Sans", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", "Noto Sans KR", system-ui, sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", monospace;
+  /* Korean breaks at its spaces, not inside a word. */
+  word-break: keep-all;
+}
+
 :root[data-theme="dark"] {
   --bg: #1b1d1c;
   --surface: #1f2120;
@@ -1087,6 +1101,7 @@ kbd {
   border-radius: 999px;
   background: var(--surface-pop);
   border: 1px solid var(--line);
+  font-family: inherit;
   font-size: var(--step--1);
   color: var(--ink-2);
   white-space: nowrap;

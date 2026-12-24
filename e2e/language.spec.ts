@@ -31,7 +31,7 @@ test.describe('in a Chinese browser', () => {
 
     // the menu names each language in itself and checks the current one
     await page.locator('#btn-lang').click();
-    await expect(page.locator('#lang-menu .menu-item')).toHaveText(['English', '中文', 'Deutsch', 'Español', 'Français', 'Italiano', 'Tiếng Việt']);
+    await expect(page.locator('#lang-menu .menu-item')).toHaveText(['English', '中文', 'Deutsch', 'Español', 'Français', 'Italiano', 'Tiếng Việt', 'Русский', '日本語', '한국어']);
     await expect(page.locator('#lang-en')).toHaveAttribute('aria-checked', 'true');
     await expect(page.locator('#lang-zh')).toHaveAttribute('aria-checked', 'false');
     await page.locator('#lang-zh').click();
@@ -71,12 +71,14 @@ test.describe('in a Chinese browser', () => {
   });
 });
 
-test('German, Spanish, French, Italian and Vietnamese: the top bar stays in the window, and the labels in the view change with the rest', async ({ page }) => {
+test('German, Spanish, French, Italian, Vietnamese, Russian, Japanese and Korean: the top bar stays in the window, and the labels in the view change with the rest', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await openApp(page, 'flake');
   await loadMesh(page, t1Ply());
   await annotate(page);
-  const axisLabel = page.locator('.arrow-label').filter({ hasText: /axis|asse|axe|Achse|Eje|Trục/i });
+  // the status labels are buttons: in the page's font, not the browser's own for buttons
+  expect(await page.evaluate(() => getComputedStyle(document.querySelector('.status-pill')!).fontFamily === getComputedStyle(document.body).fontFamily)).toBe(true);
+  const axisLabel = page.locator('.arrow-label').filter({ hasText: /axis|asse|axe|Achse|Eje|Trục|Ось|剥離軸|기술축/i });
   /** Whether the top bar fits, its last button inside the window, and the modes' names shown. */
   const bar = async () => {
     await nextFrames(page, 3);
@@ -96,6 +98,9 @@ test('German, Spanish, French, Italian and Vietnamese: the top bar stays in the 
     ['fr', 'fr', 'Axe technologique', 'Annotation'],
     ['it', 'it', 'Asse tecnologico', 'Annotazione'],
     ['vi', 'vi', 'Trục kỹ thuật', 'Chú thích'],
+    ['ru', 'ru', 'Ось скалывания', 'Разметка'],
+    ['ja', 'ja', '剥離軸', '注釈'],
+    ['ko', 'ko', '기술축', '주석'],
   ] as const) {
     if (code !== 'en') await chooseLang(page, code);
     await expect(page.locator('html')).toHaveAttribute('lang', lang);
@@ -147,4 +152,36 @@ test('Vietnamese letters are drawn in IBM Plex, in every family and weight the i
   );
   // (before the Vietnamese subsets: only the Latin face, for the space)
   expect(found.filter((f) => f.faces < 1 || !f.vietnamese)).toEqual([]);
+});
+
+test('Japanese and Korean come in their own fonts, not the Chinese ones', async ({ page }) => {
+  await openApp(page);
+  const fonts = () => page.evaluate(() => ({ body: getComputedStyle(document.body).fontFamily, breaks: getComputedStyle(document.body).wordBreak }));
+  await chooseLang(page, 'ja');
+  expect(await fonts()).toEqual({ body: expect.stringMatching(/^"IBM Plex Sans", "Hiragino Sans", "Yu Gothic UI"/), breaks: 'normal' });
+  await chooseLang(page, 'ko');
+  expect(await fonts()).toEqual({ body: expect.stringMatching(/^"IBM Plex Sans", "Apple SD Gothic Neo", "Malgun Gothic"/), breaks: 'keep-all' });
+  await chooseLang(page, 'zh');
+  expect((await fonts()).body).toMatch(/^"IBM Plex Sans", "PingFang SC"/);
+});
+
+test('Russian letters are drawn in IBM Plex: Sans and Mono in every weight, Condensed by way of Sans', async ({ page }) => {
+  const css = readFileSync(new URL('../src/fonts.css', import.meta.url), 'utf8');
+  const fonts = [...css.matchAll(/@font-face\s*{([^}]*-cyrillic-[^}]*)}/g)].map(([, body]) => `${/font-weight:\s*(\d+)/.exec(body)![1]} 16px "${/font-family:\s*"([^"]+)"/.exec(body)![1]}"`);
+  expect(fonts).toEqual(['400', '500', '600'].map((w) => `${w} 16px "IBM Plex Sans"`).concat(['400', '500', '600'].map((w) => `${w} 16px "IBM Plex Mono"`)));
+  await openApp(page);
+  await chooseLang(page, 'ru');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
+  const found = await page.evaluate(
+    (list) =>
+      Promise.all(
+        list.map(async (font) => {
+          const loaded = await document.fonts.load(font, 'Ось скалывания');
+          return { font, cyrillic: loaded.some((f) => f.unicodeRange.toLowerCase().includes('400-45f')) };
+        }),
+      ),
+    fonts,
+  );
+  expect(found.filter((f) => !f.cyrillic)).toEqual([]);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--font-display'))).toMatch(/"IBM Plex Sans Condensed",\s*"IBM Plex Sans"/);
 });

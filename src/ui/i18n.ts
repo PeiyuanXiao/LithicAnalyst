@@ -15,6 +15,9 @@ export const LANGS = [
   { code: 'fr', label: 'Français', short: 'FR' },
   { code: 'it', label: 'Italiano', short: 'IT' },
   { code: 'vi', label: 'Tiếng Việt', short: 'VI' },
+  { code: 'ru', label: 'Русский', short: 'RU' },
+  { code: 'ja', label: '日本語', short: '日' },
+  { code: 'ko', label: '한국어', short: '한' },
 ] as const;
 
 export type Lang = (typeof LANGS)[number]['code'];

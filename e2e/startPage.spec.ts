@@ -201,7 +201,7 @@ test("the language button opens the top bar's menu: each language in itself, the
   await expect(menu).toBeVisible();
   await expect(button).toHaveAttribute('aria-expanded', 'true');
   await expect(menu).toHaveClass(/popover menu/);
-  await expect(menu.locator('.menu-item')).toHaveText(['English', '中文', 'Deutsch', 'Español', 'Français', 'Italiano', 'Tiếng Việt']);
+  await expect(menu.locator('.menu-item')).toHaveText(['English', '中文', 'Deutsch', 'Español', 'Français', 'Italiano', 'Tiếng Việt', 'Русский', '日本語', '한국어']);
   expect(await menu.locator('.menu-item').evaluateAll((els) => els.map((el) => [el.id, el.getAttribute('lang'), el.getAttribute('aria-checked')]))).toEqual([
     ['start-lang-en', 'en', 'true'],
     ['start-lang-zh', 'zh-CN', 'false'],
@@ -210,12 +210,15 @@ test("the language button opens the top bar's menu: each language in itself, the
     ['start-lang-fr', 'fr', 'false'],
     ['start-lang-it', 'it', 'false'],
     ['start-lang-vi', 'vi', 'false'],
+    ['start-lang-ru', 'ru', 'false'],
+    ['start-lang-ja', 'ja', 'false'],
+    ['start-lang-ko', 'ko', 'false'],
   ]);
   await expect(menu.locator('#start-lang-en .menu-check')).toBeVisible();
   await expect(menu.locator('#start-lang-de .menu-check')).toBeHidden();
   // nothing of the start page is over it, and the top bar's ids are not taken
-  const last = (await page.locator('#start-lang-vi').boundingBox())!;
-  expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('.menu-item')?.id ?? null, [last.x + last.width / 2, last.y + last.height / 2])).toBe('start-lang-vi');
+  const last = (await page.locator('#start-lang-ko').boundingBox())!;
+  expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('.menu-item')?.id ?? null, [last.x + last.width / 2, last.y + last.height / 2])).toBe('start-lang-ko');
   expect(await page.locator('[id="lang-de"]').count()).toBe(1);
 
   await page.locator('#start-lang-de').click();
