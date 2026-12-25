@@ -10,6 +10,8 @@
 
 Online app: <https://peiyuanxiao.github.io/LithicAnalyst/>
 
+Development version: <https://peiyuanxiao.github.io/LithicAnalyst/dev/>
+
 ------------------------------------------------------------------------
 
 ### 📝 Citation
