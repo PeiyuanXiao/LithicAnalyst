@@ -63,7 +63,6 @@ export class WorkingEdgeLayer {
   private drawnKey = '';
   private origin: Vec3 = [0, 0, 0];
   private ends: Array<{ id: string; which: 'start' | 'end'; point: Vec3 }> = [];
-  private endsVisible: boolean[] = [];
   private hot: { id: string; which: 'start' | 'end' } | null = null;
   onLabelClick: (id: string) => void = () => {};
 
@@ -148,21 +147,20 @@ export class WorkingEdgeLayer {
   private updateHandles(): void {
     const colors = this.ends.map((e) => (e.id === this.hot?.id && e.which === this.hot.which ? HOT_HANDLE : '#ffffff'));
     this.dots.set(this.ends.map((e) => e.point), colors);
-    this.endsVisible = this.dots.rebuild(this.viewer, this.origin, this.viewer.renderer.getPixelRatio());
+    this.dots.rebuild(this.viewer, this.origin, this.viewer.renderer.getPixelRatio());
   }
 
-  /** The end under the cursor; of `first` when it has one there. */
-  handleAt(x: number, y: number, first: string | null): { id: string; which: 'start' | 'end' } | null {
-    let best: { id: string; which: 'start' | 'end' } | null = null, least = HANDLE_PX;
-    this.ends.forEach((e, i) => {
-      if (!this.endsVisible[i]) return;
+  /** The end under the cursor, and where it is (one the model covers from here is none); of `first` when it has one there. */
+  handleAt(x: number, y: number, first: string | null): { id: string; which: 'start' | 'end'; point: Vec3 } | null {
+    let best: { id: string; which: 'start' | 'end'; point: Vec3 } | null = null, least = HANDLE_PX;
+    for (const e of this.ends) {
       const s = this.viewer.project(new THREE.Vector3(e.point[0], e.point[1], e.point[2]));
       const d = Math.hypot(s.x - x, s.y - y);
-      if (d < least || (d <= HANDLE_PX && e.id === first && best?.id !== first)) {
+      if ((d < least || (d <= HANDLE_PX && e.id === first && best?.id !== first)) && !this.viewer.covers(e.point)) {
         least = d;
-        best = { id: e.id, which: e.which };
+        best = e;
       }
-    });
+    }
     return best;
   }
 

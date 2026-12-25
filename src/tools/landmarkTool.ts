@@ -3,9 +3,8 @@ import type { Landmark, Vec3 } from '../core/types';
 import type { LandmarkLayer } from '../render/landmarkLayer';
 import type { SurfaceHit } from '../render/viewer';
 import { SNAP_PX } from './drawCurveTool';
+import { CLICK_PX, Grab } from './grab';
 import type { HitProvider, Tool, ToolContext } from './tool';
-
-const CLICK_PX = 4;
 
 /** Where a press on the surface puts a landmark: the point, or the ridge / valley vertex it snaps to (`point`: as a point does, not along the feature). */
 export function landmarkTarget(ctx: ToolContext, h: SurfaceHit, exact: boolean, point: boolean): Vec3 {
@@ -25,13 +24,13 @@ export function landmarkTarget(ctx: ToolContext, h: SurfaceHit, exact: boolean, 
 
 /**
  * Fixed landmarks: click the surface to place one (snapped onto the nearest place of a
- * ridge or valley as the snap setting says; Shift places it exactly), drag one to
- * move it. Dragging elsewhere turns the view.
+ * ridge or valley as the snap setting says; Shift places it exactly), click one to select
+ * it, drag one to move it. Dragging elsewhere, or one the model covers, turns the view.
  */
 export class LandmarkTool implements Tool {
   readonly id = 'landmark';
   private down: { x: number; y: number; shift: boolean } | null = null;
-  private drag: { id: string; point: Vec3 | null } | null = null;
+  private drag: { id: string; grab: Grab; point: Vec3 | null } | null = null;
 
   constructor(
     private readonly ctx: ToolContext,
@@ -53,10 +52,10 @@ export class LandmarkTool implements Tool {
 
   pointerDown(e: PointerEvent): boolean {
     if (e.button !== 0 || !this.ctx.editable()) return false;
-    const near = this.layer.pickNearest(e.clientX, e.clientY);
+    const near = this.ctx.store.landmark(this.layer.handleAt(e.clientX, e.clientY) ?? '');
     if (near) {
       // the point of percussion follows the technological axis
-      if (this.ctx.store.landmark(near.id)?.code !== 'pop') this.drag = { id: near.id, point: null };
+      if (near.code !== 'pop') this.drag = { id: near.id, grab: new Grab(this.ctx.viewer, e.clientX, e.clientY, near.point), point: null };
       this.ctx.selection.set(near.id);
       return true;
     }
@@ -64,9 +63,9 @@ export class LandmarkTool implements Tool {
     return false;
   }
 
-  pointerMove(e: PointerEvent, hit: HitProvider): void {
+  pointerMove(e: PointerEvent): void {
     if (!this.drag) return;
-    const h = hit();
+    const h = this.drag.grab.hit(e.clientX, e.clientY);
     if (!h) return;
     const l = this.ctx.store.landmark(this.drag.id);
     // a platform end goes on to the platform outline: from wherever the curve tool would take it
@@ -82,6 +81,12 @@ export class LandmarkTool implements Tool {
     const d = this.down;
     this.down = null;
     if (e.button !== 0 || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > CLICK_PX) return;
+    // (one whose ball shows through a thin part)
+    const seen = this.layer.pickNearest(e.clientX, e.clientY);
+    if (seen) {
+      this.ctx.selection.set(seen.id);
+      return;
+    }
     const h = hit();
     if (h) this.onPlace(landmarkTarget(this.ctx, h, e.shiftKey || d.shift, true));
   }

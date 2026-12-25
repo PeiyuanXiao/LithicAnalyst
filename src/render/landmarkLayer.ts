@@ -185,6 +185,15 @@ export class LandmarkLayer {
 
   /** The fixed landmark nearest the cursor, within `maxPx`. */
   pickNearest(clientX: number, clientY: number, maxPx = LANDMARK_PICK_PX): { id: string; dist: number } | null {
+    return this.nearest(clientX, clientY, maxPx, (q) => this.viewer.isOccluded(q, this.hiddenBeyond(q)));
+  }
+
+  /** The landmark under the cursor that can be taken hold of: its ball shows through a thin part of the model, but from there it would be dragged onto the other side. */
+  handleAt(clientX: number, clientY: number): string | null {
+    return this.nearest(clientX, clientY, LANDMARK_PICK_PX, (q) => this.viewer.covers([q.x, q.y, q.z]))?.id ?? null;
+  }
+
+  private nearest(clientX: number, clientY: number, maxPx: number, hidden: (q: THREE.Vector3) => boolean): { id: string; dist: number } | null {
     if (!this.group.visible) return null;
     let best: { id: string; dist: number } | null = null;
     for (const [id, v] of this.fixed) {
@@ -192,7 +201,7 @@ export class LandmarkLayer {
       const q = new THREE.Vector3(...v.point);
       const s = this.viewer.project(q);
       const d = Math.hypot(s.x - clientX, s.y - clientY);
-      if (!s.visible || d > (best?.dist ?? maxPx) || this.viewer.isOccluded(q, this.hiddenBeyond(q))) continue;
+      if (!s.visible || d > (best?.dist ?? maxPx) || hidden(q)) continue;
       best = { id, dist: d };
     }
     return best;

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { GM_OUTLINE_SETS, gmCounts, gmMissingInputs, gmPoints, gmTotal, type GmResult } from '../src/compute/gm';
-import { addCurve, addLandmark, placePlatformEnd, setCurveAttribute, setGmConfig, setSpecimenType, setTechnologicalAxis, updateSpecimen } from '../src/core/actions';
+import { addCurve, addLandmark, moveLandmark, placePlatformEnd, setCurveAttribute, setCurveShape, setGmConfig, setSpecimenType, setTechnologicalAxis, updateSpecimen } from '../src/core/actions';
 import { frameAxes, frameMatrix } from '../src/core/frame';
 import { parseGmConfig, parseProjectFile, serializeProject } from '../src/core/schema';
 import { emptyProject, ProjectStore } from '../src/core/store';
@@ -237,6 +237,57 @@ describe('the platform outline', () => {
   });
 });
 
+describe('a landmark too far from the curve it cuts', () => {
+  const off = { on: false, rows: 1, cols: 1 };
+  const curvesOnly: Partial<GmConfig> = { edge: { on: true, points: 6 }, platformOutline: { on: true, points: 4 }, ventral: off, dorsal: off, platform: off };
+  const far = (name: string, curve: string) => ({ code: 'landmark_far', name, curve });
+  const endOf = (s: ProjectStore, x: number) => s.state.landmarks.find((l) => Math.sign(l.point[0]) === x)!.id;
+
+  it('counts as lacking when it is off by more than a tenth of the curve\'s length: no points of that curve, and it is told which', () => {
+    const { s, run } = t1Scene();
+    // the edge is 150 long, the outline 80.4: the left end moves straight away from both
+    const without = (d: number) => {
+      moveLandmark(s, endOf(s, -1), [-15 - d, 0, 0]);
+      const r = run(curvesOnly);
+      return { details: r.details ?? [], sets: [...new Set(r.rows.map((x) => x.setId))].filter(Boolean), inputs: gmMissingInputs(s.state), complete: r.complete };
+    };
+    expect(without(8)).toEqual({ details: [], sets: ['edge', ...GM_OUTLINE_SETS], inputs: [], complete: true });
+    expect(without(8.1)).toEqual({ details: [far('platform_left', 'platform_outline')], sets: ['edge'], inputs: ['landmark_far'], complete: false });
+    expect(without(14.9)).toMatchObject({ details: [far('platform_left', 'platform_outline')], sets: ['edge'] });
+    expect(without(15.1)).toEqual({ details: [far('platform_left', 'edge'), far('platform_left', 'platform_outline')], sets: [], inputs: ['landmark_far'], complete: false });
+    // a curve no point is asked of does not matter
+    expect(run({ ...curvesOnly, edge: { on: false, points: 6 }, platformOutline: { on: false, points: 4 } }).complete).toBe(true);
+    // the grids lie within the edge
+    expect(run({ edge: { on: false, points: 6 }, platformOutline: { on: false, points: 4 }, ventral: { on: true, rows: 2, cols: 2 } }).missing).toEqual(['landmark_far']);
+  });
+
+  it('without platform ends an open edge stops at the platform, however wide that is; a closed one goes by the point of percussion', () => {
+    const only: Partial<GmConfig> = { ...curvesOnly, platformOutline: { on: false, points: 4 }, fixed: { pop: true, platform_left: false, platform_right: false } };
+    const from = (closedEdge: boolean, start: Vec3) => {
+      const { s, run } = t1Scene(id3, { ends: false, outline: false, closedEdge });
+      setTechnologicalAxis(s, { ...s.state.flake.axis!, start });
+      const { complete, details = [], rows } = run(only);
+      return { complete, details, rows: rows.length, inputs: gmMissingInputs(s.state) };
+    };
+    // (of the edge's 6 both ends are that point)
+    const whole = { complete: true, details: [], rows: 1 + 4, inputs: [] };
+    // more than a tenth of the edge's 150 from either end of it
+    expect(from(false, [0, -1, 0])).toEqual(whole);
+    // round along the platform's outer rim, 200.4 long: 19 and 21 from that rim
+    expect(from(true, [0, -21, 10])).toEqual(whole);
+    expect(from(true, [0, -23, 10])).toEqual({ complete: false, details: [far('pop', 'edge')], rows: 1, inputs: ['landmark_far'] });
+  });
+
+  it('by a template the rows stay, without a place', () => {
+    const { s, run } = t1Scene();
+    moveLandmark(s, endOf(s, 1), [40, 0, 0]);
+    const r = run({ ...curvesOnly, surfaceMethod: 'template' });
+    expect(r.rows).toHaveLength(3 + 4 + 3 * 2);
+    expect(r.rows.map((x) => !!x.missing)).toEqual([false, false, false, ...new Array(10).fill(true)]);
+    expect(r.details).toEqual([far('platform_right', 'edge'), far('platform_right', 'platform_outline')]);
+  });
+});
+
 describe('the sliding definition', () => {
   it('gm_curves.csv: each point between its neighbours, the ends of a curve (fixed points) not sliding', () => {
     const r = t1Scene().run({ edge: { on: true, points: 5 }, platformOutline: { on: true, points: 3 }, ventral: { on: false, rows: 1, cols: 1 }, dorsal: { on: false, rows: 1, cols: 1 }, platform: { on: false, rows: 1, cols: 1 } });
@@ -327,7 +378,9 @@ describe('landmarks and curves a flake has besides', () => {
   });
 
   it('a curve may end on the flake\'s own landmarks', () => {
-    const { run } = scene();
+    const { s, run } = scene();
+    // the ridge down to the platform, and along it to its left end
+    setCurveShape(s, s.state.curves.at(-1)!.id, shape([[0, 45, 0], [0, 0, 0], [-15, 0, 0]], false));
     const r = run({ ...bare, fixed: { pop: true, platform_left: false, platform_right: false }, edge: { on: false, points: 5 }, platformOutline: { on: false, points: 3 }, ventral: { on: false, rows: 1, cols: 1 }, curves: [{ on: true, curveType: 'ridge', count: 3, start: 'pop', end: 'high' }, { on: true, curveType: 'ridge', count: 3, start: 'platform_left', end: 'low' }] });
     expect(r.complete).toBe(true);
     // (one type twice: its numbers go on)

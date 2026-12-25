@@ -334,8 +334,8 @@ export class AnchorDots {
   }
 
   /** Rebuild the drawn dots, leaving out those hidden behind the surface. */
-  rebuild(viewer: Viewer, origin: Vec3, pixelRatio: number): boolean[] {
-    const visible = this.world.map((p) => !viewer.isOccluded(new THREE.Vector3(p[0], p[1], p[2]), viewer.diagonal * 0.003));
+  rebuild(viewer: Viewer, origin: Vec3, pixelRatio: number): void {
+    const visible = this.world.map((p) => !viewer.covers(p));
     const n = visible.filter(Boolean).length;
     const pos = new Float32Array(n * 3);
     const col = new Float32Array(n * 3);
@@ -359,7 +359,6 @@ export class AnchorDots {
     this.points.geometry = g;
     this.points.visible = n > 0;
     this.material.uniforms.size.value = 10 * pixelRatio;
-    return visible;
   }
 }
 
@@ -485,7 +484,6 @@ export class CurveLayer {
   private override: CurveOverride | null = null;
   private draftAnchors: Vec3[] | null = null;
   private hotAnchor: number | null = null;
-  private dotsVisible: boolean[] = [];
   private last: { state: Readonly<ProjectState>; selected: string | null; display: ArrowDisplay; handles: boolean } | null = null;
   onLabelClick: (id: string) => void = () => {};
 
@@ -642,14 +640,12 @@ export class CurveLayer {
     const anchors = this.handleAnchors();
     const colors = anchors.map((_, i) => (i === this.hotAnchor ? HOT_HANDLE : '#ffffff'));
     this.dots.set(anchors, colors);
-    this.dotsVisible = this.dots.rebuild(this.viewer, this.origin, this.viewer.renderer.getPixelRatio());
+    this.dots.rebuild(this.viewer, this.origin, this.viewer.renderer.getPixelRatio());
   }
 
   /** Re-check which handles and labels are hidden behind the surface (after camera moves). */
   updateOcclusion(): void {
-    if (this.dots.anchors.length) {
-      this.dotsVisible = this.dots.rebuild(this.viewer, this.origin, this.viewer.renderer.getPixelRatio());
-    }
+    if (this.dots.anchors.length) this.dots.rebuild(this.viewer, this.origin, this.viewer.renderer.getPixelRatio());
     if (this.endStates) this.updateEnds();
     for (const v of this.visuals.values()) {
       const p = v.labelWorld(this.origin);
@@ -657,16 +653,15 @@ export class CurveLayer {
     }
   }
 
-  /** Index of the anchor handle under the cursor. */
+  /** Index of the anchor handle under the cursor (one the model covers from here is none). */
   anchorAt(clientX: number, clientY: number, maxPx = 11): number | null {
     const anchors = this.dots.anchors;
     let best: number | null = null;
     let bestD = maxPx;
     anchors.forEach((p, i) => {
-      if (!this.dotsVisible[i]) return;
       const s = this.viewer.project(new THREE.Vector3(p[0], p[1], p[2]));
       const d = Math.hypot(s.x - clientX, s.y - clientY);
-      if (d <= bestD) {
+      if (d <= bestD && !this.viewer.covers(p)) {
         bestD = d;
         best = i;
       }

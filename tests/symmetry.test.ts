@@ -243,6 +243,44 @@ describe('the three symmetries', () => {
     expect(storedSymmetry({ symmetry: { refs: [JSON.parse(JSON.stringify(eight))] } }, emptyProject())).toEqual([eight]);
   });
 
+  it('along the outline of a hollow: no volumes, for that reason; the areas, the shape and the deviation as ever', () => {
+    // a cube 2 × 2 × 2 with a pit in its face +x: 0.25 deep at the middle of the 20 squares by 20 the curve goes round, 0 along it
+    const { mesh, block, ring } = gridCube(40);
+    const pit = (y: number, z: number) => (Math.abs(y) < 0.5 && Math.abs(z) < 0.5 ? 0.25 * Math.cos(Math.PI * y) * Math.cos(Math.PI * z) : 0);
+    const dented = (way: number): Mesh => {
+      const positions = mesh.positions.slice();
+      for (let v = 0; 3 * v < positions.length; v++) if (positions[3 * v] > 1 - 1e-6) positions[3 * v] -= way * pit(positions[3 * v + 1], positions[3 * v + 2]);
+      return { positions, index: mesh.index };
+    };
+    const along = (m: Mesh, chain: number[], swap = false) => valuesOf(runSync(symmetrySteps(prepared(m), { plane: { point: [1, 0, 0], normal: [1, 0, 0] }, chain, closed: true })), swap);
+    const hollow = dented(1);
+    const v = along(hollow, block(10, 30, 10, 30));
+    expect([v.volumeSymmetry, v.volumeA, v.volumeB]).toEqual([null, null, null]);
+    expect(v.reasons).toEqual({ volume: 'negative_volume', area: null, shape: null, deviation: null });
+    expect(v.areaA! + v.areaB!).toBeCloseTo(prepared(hollow).area, 9);
+    expect(v.areaSymmetry).toBeCloseTo(v.areaA! / v.areaB!, 9);
+    expect(v.shapeSymmetry).not.toBeNull();
+    expect(v.deviationMean).not.toBeNull();
+    expect(along(hollow, block(10, 30, 10, 30), true).reasons.volume).toBe('negative_volume');
+    // the same outline round a bump as large: both volumes
+    const bump = along(dented(-1), block(10, 30, 10, 30));
+    expect(bump.reasons.volume).toBeNull();
+    expect(bump.volumeA).toBeCloseTo((0.25 * 4) / Math.PI ** 2, 3);
+    expect(bump.volumeA! + bump.volumeB!).toBeCloseTo(prepared(dented(-1)).volume, 9);
+    // round a flat stretch: nothing on that side, and that is no hollow
+    const flat = along(mesh, block(10, 30, 10, 30));
+    expect(flat.reasons.volume).toBeNull();
+    expect([flat.volumeA, flat.volumeSymmetry]).toEqual([expect.closeTo(0, 9), expect.closeTo(0, 9)]);
+    expect(flat.volumeA!).toBeGreaterThanOrEqual(0);
+    // the pit within a side costs nothing: along the cube's own middle
+    expect(along(hollow, ring(20)).reasons.volume).toBeNull();
+    // as a project file has it; and one from before, with the volumes as they came out
+    expect(storedSymmetry({ symmetry: { refs: [JSON.parse(JSON.stringify(v))] } }, emptyProject())).toEqual([v]);
+    const before = { ...v, volumeSymmetry: 0, volumeA: -2960.75, volumeB: 61234.5, reasons: { ...v.reasons, volume: null } };
+    expect(storedSymmetry({ symmetry: { refs: [before] } }, emptyProject())).toEqual([v]);
+    expect(storedSymmetry({ symmetry: { refs: [{ ...before, volumeA: 61234.5, volumeB: -2960.75 }] } }, emptyProject())).toEqual([v]);
+  });
+
   it('the parameters are named and as asked', () => {
     expect(SYMMETRY_PARAMETERS).toMatchObject({ SYM_OVERLAP_SAMPLES: 50000, SYM_DEVIATION_SAMPLES: 50000, DEVIATION_QUANTILE: 0.95, EMPTY_SIDE_SHARE: 1e-9, LOOP_FRAGMENT_SHARE: 0.001 });
     // three unit directions, none along an axis

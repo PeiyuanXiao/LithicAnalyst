@@ -7,12 +7,13 @@ import { fmtDuration } from '../src/core/format';
 import { frameFromView } from '../src/core/frame';
 import { parseProjectFile, serializeProject } from '../src/core/schema';
 import { emptyProject, ProjectStore } from '../src/core/store';
-import { batchOutputs, batchSpecimen, batchSpecimens, failuresCsv, gmOutputs, iccCsv, mergeCsv, savedMeasures, savedResultsUsable, withAnnotator, type BatchProject, type BatchSpecimen } from '../src/io/batch';
+import { batchOutputs, batchSpecimen, batchSpecimens, failuresCsv, gmOutputs, iccCsv, mergeCsv, modelNames, savedMeasures, savedResultsUsable, withAnnotator, type BatchProject, type BatchSpecimen } from '../src/io/batch';
 import { measurementsCsv } from '../src/io/csv';
 import { MeshJobs } from '../src/io/meshJobs';
 import { autosaveFits } from '../src/io/autosave';
 import { ProjectIndex } from '../src/io/projectIndex';
-import { classify, freshFolder, legacyProjectPathFor, projectPathFor, specimenIds, timeStamp, workspaceFromHandle, type DirectoryHandle } from '../src/io/workspace';
+import { classify, freshFolder, legacyProjectPathFor, projectPathFor, specimenIds, timeStamp, workspaceFromHandle } from '../src/io/workspace';
+import { memoryFolder } from './folder';
 import { box, plyBytes } from './meshes';
 
 function specimen(id: string, size: [number, number, number], observers: Record<string, Record<string, number>> = {}, arrows = 0): BatchSpecimen {
@@ -322,6 +323,25 @@ describe('the browser’s autosave in a folder', () => {
   });
 });
 
+describe('the names of the models’ figures', () => {
+  it('by the specimens’ IDs; where one is not a model’s alone, with the model’s file name after it', () => {
+    const own = modelNames(['SDG-1', 'SDG-2', 'sdg-1', 'site1/A', 'site2/A']);
+    expect(own('SDG-1', 'a.ply')).toBe('SDG-1_a.ply');
+    expect(own('SDG-2', 'b.ply')).toBe('SDG-2');
+    // (on Windows and on a Mac the same file as the first)
+    expect(own('sdg-1', 'c.stl')).toBe('sdg-1_c.stl');
+    expect(own('site1/A', 'a.ply')).toBe('site1/A');
+    expect(own('site2/A', 'a.ply')).toBe('site2/A');
+  });
+
+  it('when an ID turns out to be another than was thought, too', () => {
+    const own = modelNames(['a', 'b', 'c']);
+    expect(['a.ply', 'b.ply', 'c.ply'].map((file) => own('X', file))).toEqual(['X', 'X_b.ply', 'X_c.ply']);
+    const same = modelNames(['a', 'A']);
+    expect([same('a', 'p'), same('a', 'p'), same('a', 'p')]).toEqual(['a_p', 'a_p_2', 'a_p_3']);
+  });
+});
+
 describe('time left', () => {
   it('rounds to what is worth saying', () => {
     expect(fmtDuration(3)).toBe('< 10 s');
@@ -331,56 +351,3 @@ describe('time left', () => {
     expect(fmtDuration(-1)).toBe('—');
   });
 });
-
-/** A folder in memory behind the File System Access API's handles. */
-function memoryFolder(name: string, files: Map<string, Uint8Array>, prefix = ''): DirectoryHandle {
-  const fileHandle = (path: string) => ({
-    kind: 'file' as const,
-    name: path.split('/').pop()!,
-    getFile: async () => new File([files.get(path)! as BlobPart], path.split('/').pop()!),
-    createWritable: async () => {
-      const parts: Uint8Array[] = [];
-      return {
-        write: async (d: string | Uint8Array) => void parts.push(typeof d === 'string' ? new TextEncoder().encode(d) : d),
-        close: async () => {
-          const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-          let o = 0;
-          for (const p of parts) out.set(p, (o += p.length) - p.length);
-          files.set(path, out);
-        },
-      };
-    },
-  });
-  const children = () => {
-    const dirs = new Set<string>(), own: string[] = [];
-    for (const p of files.keys()) {
-      if (!p.startsWith(prefix)) continue;
-      const rest = p.slice(prefix.length).split('/');
-      if (rest.length > 1) dirs.add(rest[0]);
-      else own.push(p);
-    }
-    return { dirs, own };
-  };
-  return {
-    kind: 'directory',
-    name,
-    values: async function* () {
-      const { dirs, own } = children();
-      for (const d of dirs) yield memoryFolder(d, files, `${prefix}${d}/`);
-      for (const p of own) yield fileHandle(p);
-    },
-    getFileHandle: async (n, opts) => {
-      const path = `${prefix}${n}`;
-      if (!files.has(path)) {
-        if (!opts?.create) throw new DOMException('missing', 'NotFoundError');
-        files.set(path, new Uint8Array());
-      }
-      return fileHandle(path);
-    },
-    getDirectoryHandle: async (n, opts) => {
-      const exists = [...files.keys()].some((p) => p.startsWith(`${prefix}${n}/`));
-      if (!exists && !opts?.create) throw new DOMException('missing', 'NotFoundError');
-      return memoryFolder(n, files, `${prefix}${n}/`);
-    },
-  };
-}

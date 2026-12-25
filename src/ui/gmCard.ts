@@ -1,5 +1,5 @@
 import { FRAME_GRID_PARAMETERS } from '../compute/frameGrid';
-import { GM_ANCHORS, gmMissingInputs, gmTotal, ticked, type GmAnchor } from '../compute/gm';
+import { GM_ANCHORS, gmMissingInputs, gmTotal, ticked, type GmAnchor, type GmDetail } from '../compute/gm';
 import { curveLacks, gmLeftOut, gmListable, GM_LIST_PARAMETERS } from '../compute/gmLists';
 import { FLAKE_TEMPLATE_PATCHES, gmConfigSummary, GM_TEMPLATE_PARAMETERS, usesTemplate } from '../compute/gmTemplate';
 import { setGmConfig } from '../core/actions';
@@ -25,6 +25,8 @@ export interface GmCardOptions {
   /** A curve's and a region's type as the user reads them. */
   curveName: (type: string) => string;
   regionName: (type: string) => string;
+  /** What lacks, as the user reads it. */
+  lacking: (d: GmDetail) => string;
 }
 
 /** A curve of the lists, and a patch. */
@@ -33,7 +35,7 @@ type Listed = GmConfig['curves'][number];
 /** The kinds of change that can say something new here. */
 const KINDS = ['all', 'landmarks', 'curves', 'regions', 'mesh', 'specimen', 'flake', 'frame', 'display'];
 
-const ANCHOR_NAMES: Record<GmAnchor, string> = { pop: 'landmark.pop', platform_left: 'landmark.platformLeft', platform_right: 'landmark.platformRight' };
+export const ANCHOR_NAMES: Record<GmAnchor, string> = { pop: 'landmark.pop', platform_left: 'landmark.platformLeft', platform_right: 'landmark.platformRight' };
 const FLAKE_CURVES = ['edge', 'platformOutline'] as const;
 const FLAKE_FACES = ['ventral', 'dorsal', 'platform'] as const;
 
@@ -297,7 +299,7 @@ export function gmCard(api: AppApi, body: HTMLElement, o: GmCardOptions): (kind:
     incomplete.hidden = !lacks.length || noFrame;
     clear(missing);
     missing.hidden = !lacks.length;
-    for (const d of [...named, ...lacks.filter((m) => !named.some((x) => x.code === m)).map((code) => ({ code, name: '', n: 0 }))]) missing.append(h('li', { 'data-code': d.code }, t(`gm.missing.${d.code}`, { name: d.name, n: d.n ?? 0 })));
+    for (const d of [...named, ...lacks.filter((m) => !named.some((x) => x.code === m)).map((code) => ({ code, name: '' }))]) missing.append(h('li', { 'data-code': d.code }, o.lacking(d)));
     const toCheck = r?.flagged?.length ?? 0;
     flagged.hidden = !toCheck;
     flagged.textContent = toCheck ? t('gm.flagged', { n: toCheck }) : '';

@@ -85,7 +85,7 @@ export type DisplayAspect = 'height' | 'symmetry' | 'retouch' | 'gm' | 'light' |
 export type ConfigPick = import('../core/fields').ConfigFace | import('../core/fields').BiconeCone;
 
 /** Why the bicone shows nothing: its symmetry reference is being computed, the mesh is not closed, or the curve gives no volumes. */
-export type ConfigStatus = 'computing' | 'not_closed' | 'split_invalid' | 'curve_crosses';
+export type ConfigStatus = 'computing' | 'not_closed' | 'split_invalid' | 'curve_crosses' | 'negative_volume';
 
 /** What the retouch mode's chart of the layers shows: one of their methods. */
 export type EdgeChartMethod = import('../compute/retouchAngle').RetouchAngleMethod;

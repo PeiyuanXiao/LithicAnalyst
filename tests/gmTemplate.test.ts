@@ -351,7 +351,44 @@ describe('a specimen by the lists', () => {
     expect(csv[0]).toBe('specimen_id,index,name,kind,set_id,x,y,z,set_index,flagged,row,col');
     expect(csv[2].split(',').slice(5, 8)).toEqual(['NA', 'NA', 'NA']);
     expect(landmarksTps(s.state, r).split('\n')[2]).toBe('NA NA NA');
-    expect(landmarksFcsv(r).split('\n')[4].split(',').slice(1, 4)).toEqual(['NA', 'NA', 'NA']);
+    expect(landmarksFcsv(r, 'mm').split('\n')[4].split(',').slice(1, 4)).toEqual(['NA', 'NA', 'NA']);
+  });
+
+  it('a landmark further from its curve than a tenth of the curve\'s length counts as lacking: no points of the curve, and it is told which', () => {
+    const m = dome();
+    // the rim is 188.4 long; "out" stands on the line from the middle through "east"
+    const limit = 0.1 * m.rim.reduce((sum, p, i) => sum + gap(p, m.rim[(i + 1) % m.rim.length]), 0);
+    const at = (d: number, curves: GmCurveListItem[], landmarks: GmLandmarkItem[] = []) => {
+      const s = domeProject(m, f, 'aaa', { landmarks, curves, patches: [] });
+      addLandmark(s, [30 + d, 0, 0], 'out');
+      const c = addCurve(s, shape([[30 + d, 0, 0], [35 + d, 0, 0], [40 + d, 0, 0]], false));
+      setCurveAttribute(s, c.id, 'type', 'spur');
+      addLandmark(s, [40 + d, 0, 0], 'tip');
+      return { r: pointsOf(s.state, m), inputs: gmMissingInputs(s.state) };
+    };
+    const there = (r: GmResult) => r.rows.map((x) => !x.missing);
+    const far = (name: string) => ({ code: 'landmark_far', name, curve: 'rim' });
+    for (const [d, whole] of [[limit - 0.01, true], [limit + 0.01, false]] as const) {
+      // an open curve: the end that does stand on it has its place; the other curve is whole
+      const { r, inputs } = at(d, [open('rim', 5, 'out', 'north'), open('rim', 4, 'west', 'north')]);
+      expect(r.complete).toBe(whole);
+      expect(r.missing).toEqual(whole ? [] : ['landmark_far']);
+      expect(r.details).toEqual(whole ? [] : [far('out')]);
+      expect(inputs).toEqual(r.missing);
+      expect(there(r)).toEqual([whole, whole, whole, whole, true, true, true, true]);
+      // a closed one, by its start or by the landmark on its way
+      for (const q of [loop('rim', 5, 'out', 'north'), loop('rim', 5, 'north', 'out')]) {
+        const round = at(d, [q]);
+        expect(round.r.details).toEqual(whole ? [] : [far('out')]);
+        expect(round.inputs).toEqual(round.r.missing);
+        expect(there(round.r)).toEqual([whole || q.start === 'north', whole, whole, whole]);
+      }
+      // the landmark itself is there where the list names it, and on a curve it does stand on
+      expect(there(at(d, [open('rim', 4, 'out', 'north')], [lm('out')]).r)).toEqual([true, whole, whole, true]);
+      expect(there(at(d, [open('rim', 4, 'out', 'north'), open('spur', 3, 'out', 'tip')]).r)).toEqual([true, whole, whole, true, true, true]);
+    }
+    // a region says which way round: the landmark on the way is not asked
+    expect(at(limit + 1, [loop('rim', 5, 'north', 'out', 'cap')]).r.complete).toBe(true);
   });
 
   it('two of a kind cannot be told apart: the item is left out, and says why', () => {

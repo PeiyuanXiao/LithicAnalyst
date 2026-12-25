@@ -117,7 +117,7 @@ export type SinuosityItem = 'waviness' | 'roughness' | 'sharp';
 /** A value as the interface writes it, with its unit. */
 function written(kind: Quantity, value: number, unit: string): string {
   const u = quantityUnit(kind, unit);
-  return `${fmtQuantity(kind, value)}${u === '°' || u === '%' || !u ? u : ` ${u}`}`;
+  return `${fmtQuantity(kind, value, unit)}${u === '°' || u === '%' || !u ? u : ` ${u}`}`;
 }
 
 const dimension = (part: string, role: HintRole, a: Vec3, b: Vec3, kind: Quantity, value: number, unit: string): HintLine => ({ kind: 'line', part, role, points: [a, b], label: written(kind, value, unit), labelAt: middle(a, b) });

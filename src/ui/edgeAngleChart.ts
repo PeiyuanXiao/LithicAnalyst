@@ -1,4 +1,4 @@
-import { fmtNum, fmtQuantity, MISSING, quantityUnit } from '../core/format';
+import { fmtNum, fmtQuantity, fmtSampling, MISSING, quantityUnit } from '../core/format';
 import { clear, h } from './dom';
 import { t } from './i18n';
 import { tips } from './tooltip';
@@ -206,7 +206,7 @@ export class EdgeAngleChart {
     const u = quantityUnit('length', input.unit);
     for (const [p, at, anchor] of [[view?.from ?? 0, 0, 'start'], [view?.to ?? length, length, 'end']] as const) {
       const label = svg('text', { x: atU(at), y: HEIGHT - 6, class: 'edge-chart-tick', 'text-anchor': anchor });
-      label.textContent = `${fmtNum(p, 0)}${at && u ? ` ${u}` : ''}`;
+      label.textContent = `${p ? fmtSampling(p, input.unit, 0) : '0'}${at && u ? ` ${u}` : ''}`;
       this.plot.append(label);
     }
     const keys = new Set<string>();
@@ -261,7 +261,7 @@ export class EdgeAngleChart {
       return `${s.label}: ${a === null ? (s.why?.(k) ?? MISSING) : `${fmtQuantity('angle', a)}°`}`;
     });
     this.onHover?.(this.valueAt(e));
-    tips.showAt(e.clientX, e.clientY, { label: `${t('edge.position')} ${fmtQuantity('length', c.positions[k])}${u ? ` ${u}` : ''}`, lines: parts });
+    tips.showAt(e.clientX, e.clientY, { label: `${t('edge.position')} ${fmtQuantity('length', c.positions[k], c.unit)}${u ? ` ${u}` : ''}`, lines: parts });
   }
 
   private leave(): void {

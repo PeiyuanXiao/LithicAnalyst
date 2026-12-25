@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   addCurve,
+  addRegion,
   addScarVector,
   addSection,
   addSections,
@@ -109,6 +110,26 @@ describe('commands and undo', () => {
     add(s, [0, 2, 0], [1, 2, 0]);
     expect(s.state.scars[1].label).toBe('S2');
     expect(s.history.canRedo).toBe(false);
+  });
+
+  it('passes over the names given by hand; undone, the number is there again', () => {
+    const s = new ProjectStore();
+    const a = add(s, [0, 0, 0], [1, 0, 0]);
+    add(s, [0, 1, 0], [1, 1, 0]);
+    // (the report's case: S1 renamed S3, and the third arrow was S3 too)
+    setScarLabel(s, a.id, 'S3');
+    add(s, [0, 2, 0], [1, 2, 0]);
+    expect(s.state.scars.map((x) => x.label)).toEqual(['S3', 'S2', 'S4']);
+    s.history.undo();
+    expect(s.state.nextLabelNumber).toBe(3);
+    setScarLabel(s, a.id, 'S1');
+    add(s, [0, 2, 0], [1, 2, 0]);
+    expect(s.state.scars.map((x) => x.label)).toEqual(['S1', 'S2', 'S3']);
+    // a scar without an arrow, made for a region, too
+    setScarLabel(s, a.id, 'S4');
+    addRegion(s, [0, 0, 0], 'scar', null);
+    expect(s.state.scars.at(-1)!.label).toBe('S5');
+    expect(s.state.nextLabelNumber).toBe(6);
   });
 
   it('restores a deleted arrow at its original position', () => {

@@ -2,7 +2,7 @@ import { pointAtArc } from '../compute/landmarks';
 import type { StationSection } from '../compute/retouchAngle';
 import { stretchOf, type LongestStretch, type OriginalFit, type RetouchStationDetail } from '../compute/retouchIndex';
 import type { P2, PlanLoops, PlanShape } from '../compute/retouchPlan';
-import { fmtNum } from '../core/format';
+import { fmtScale } from '../core/format';
 import type { Vec3 } from '../core/types';
 import { scaleBarLength } from './figure';
 
@@ -242,7 +242,7 @@ function scaleBar(prims: Prim[], unit: string, scale: number, width: number, hei
   if (!(len > 0)) return;
   const x = 12, y = height - 12;
   prims.push({ kind: 'path', rings: [[[x, y], [x + len * scale, y]]], stroke: ink, width: 2, id });
-  prims.push({ kind: 'text', x, y: y - 5, text: `${fmtNum(len, len < 1 ? 2 : 0)} ${unit}`, size: 11, fill: ink, id: `${id}-text` });
+  prims.push({ kind: 'text', x, y: y - 5, text: `${fmtScale(len)} ${unit}`, size: 11, fill: ink, id: `${id}-text` });
 }
 
 // ---------------------------------------------------------------- the section

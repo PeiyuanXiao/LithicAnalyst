@@ -28,11 +28,36 @@ export interface CsvOptions {
   excelBom: boolean;
 }
 
+/** A number as it is written: to six decimals, without zeros at the end; empty when there is none. */
 export const fmt = (n: number): string => {
   if (!Number.isFinite(n)) return '';
   const r = Math.round(n * 1e6) / 1e6;
   return Object.is(r, -0) ? '0' : String(r);
 };
+
+/** The significant digits a number keeps at least where the unit is not the millimetre, and the most decimals it is given for that. */
+const SIGNIFICANT_DIGITS = 6, MOST_DECIMALS = 15;
+
+/** The same, with as many decimals more as a small number needs for its significant digits (in plain notation, not 5e-6). */
+function fmtFine(n: number): string {
+  const size = Math.abs(n);
+  // (from 0.1 on six decimals are six digits)
+  if (!(size > 0 && size < 0.1)) return fmt(n);
+  const s = n.toFixed(Math.min(MOST_DECIMALS, SIGNIFICANT_DIGITS - 1 - Math.floor(Math.log10(size)))).replace(/\.?0+$/, '');
+  return s === '-0' ? '0' : s;
+}
+
+/** How a specimen's files write a number, and one that may be missing (`cell`). */
+export interface NumberFormat {
+  fmt: (n: number) => string;
+  cell: (n: number | null) => string;
+}
+
+/** By its unit: six decimals of a millimetre are plenty, of a cubic metre they are a cubic centimetre. Without a stated unit the numbers may be in metres. */
+export function numbersIn(unit: string): NumberFormat {
+  const write = unit === 'mm' ? fmt : fmtFine;
+  return { fmt: write, cell: (n) => (n === null ? '' : write(n)) };
+}
 
 export const csvCell = (v: unknown): string => {
   const s = v === null || v === undefined ? '' : String(v);
@@ -50,6 +75,7 @@ export const csvCell = (v: unknown): string => {
  * empty for none and on a generic specimen. `source` says where an imported arrow came from (`iges:<file name>`), empty for one drawn here.
  */
 export function scarVectorCsv(state: Readonly<ProjectState>, opts: CsvOptions, config: CoreConfiguration | null = null, starts: readonly StartRegion[] | null = null): string {
+  const { fmt, cell } = numbersIn(state.specimen.unit);
   const header = [
     'specimen_id',
     'scar_id',
@@ -106,6 +132,7 @@ export function scarVectorCsv(state: Readonly<ProjectState>, opts: CsvOptions, c
  * mesh is not closed, and no angle is taken). `angle_deg` empty where the section ends before the distance, or one side has no triangles.
  */
 export function edgeAnglesCsv(state: Readonly<ProjectState>, curves: readonly EdgeAngleCurve[], opts: CsvOptions, beside: readonly StationRegions[] | null = null): string {
+  const { fmt, cell } = numbersIn(state.specimen.unit);
   const header = 'specimen_id,curve_id,curve_type,station,position,x,y,z,region_left,region_right,distance_pct,distance,method,angle_deg,working_edge';
   const rows: string[] = [];
   const edgeAt = edgeLabels(state);
@@ -136,6 +163,7 @@ export function edgeAnglesCsv(state: Readonly<ProjectState>, curves: readonly Ed
  * too short or overlap, or no part of them is sharp (then `sharp_pct` is 0).
  */
 export function edgeSinuosityCsv(state: Readonly<ProjectState>, measured: readonly RingSinuosity[], opts: CsvOptions): string {
+  const { fmt, cell } = numbersIn(state.specimen.unit);
   const rows = measuredRings(state).map((ring) => {
     const r = sinuosityOf(ring, measured);
     return [csvCell(state.specimen.id), csvCell(ringLabel(ring)), csvCell(ring.curves[0].attributes.type), String(ring.closed), fmt(ring.curves.reduce((s, c) => s + curveLength(c), 0)), ...[r?.extent, r?.waviness, r?.roughness, r?.sharp].map((v) => cell(v ?? null)), csvCell(state.specimen.unit)].join(',');
@@ -145,6 +173,7 @@ export function edgeSinuosityCsv(state: Readonly<ProjectState>, measured: readon
 
 /** A flake's exterior platform angle (`epa`) and bulb angle (`bulb`): one row per angle, distance (smallest first, as in edge_angles.csv) and method. */
 export function flakeAnglesCsv(state: Readonly<ProjectState>, angles: FlakeAngles | null, opts: CsvOptions): string {
+  const { fmt, cell } = numbersIn(state.specimen.unit);
   const rows = FLAKE_ANGLES.flatMap((kind) => {
     const set = angles?.[kind];
     return (set?.pcts ?? []).flatMap((p, i) => EPA_METHODS.map((m) => [csvCell(state.specimen.id), kind, m, fmt(p), cell(set!.distances[i]), cell(set![m][i])].join(',')));
@@ -157,6 +186,7 @@ export function flakeAnglesCsv(state: Readonly<ProjectState>, angles: FlakeAngle
  * outer end, along the section; `retouch_region`: the region where the layer begins; `angle_deg` empty where the other side ends first.
  */
 export function retouchAnglesCsv(state: Readonly<ProjectState>, curves: readonly RetouchAngleCurve[], opts: CsvOptions): string {
+  const { fmt, cell } = numbersIn(state.specimen.unit);
   const header = 'specimen_id,curve_id,station,position,retouch_region,retouch_layer,distance,method,angle_deg,working_edge';
   const rows: string[] = [];
   const edgeAt = edgeLabels(state);
@@ -176,6 +206,7 @@ export function retouchAnglesCsv(state: Readonly<ProjectState>, curves: readonly
 
 /** One row per retouched station of each curve measured (`filled`: its missing area comes from the stations on either side). */
 export function retouchStationsCsv(state: Readonly<ProjectState>, r: RetouchIndices | null, opts: CsvOptions): string {
+  const { fmt, cell } = numbersIn(state.specimen.unit);
   const header = 'specimen_id,curve_id,station,position,segment,x,y,depth_dorsal,depth_ventral,removed_area,filled,original_angle_deg,recession,retouch_height,thickness,giur,working_edge';
   const label = new Map(state.curves.map((c) => [c.id, c.label]));
   const edgeAt = edgeLabels(state);
@@ -187,6 +218,7 @@ export function retouchStationsCsv(state: Readonly<ProjectState>, r: RetouchIndi
 
 /** One row per retouch region on each curve measured; regions by label; `chord` and `depth` empty where it goes all round the curve. */
 export function retouchRegionsCsv(state: Readonly<ProjectState>, r: RetouchIndices | null, opts: CsvOptions): string {
+  const { fmt, cell } = numbersIn(state.specimen.unit);
   const header = 'specimen_id,curve_id,retouch_region,retouch_layer,face,start_position,end_position,length,chord,depth,working_edge';
   const label = new Map(state.curves.map((c) => [c.id, c.label]));
   const edgeAt = edgeLabels(state);
@@ -198,6 +230,7 @@ export function retouchRegionsCsv(state: Readonly<ProjectState>, r: RetouchIndic
 
 /** The sixteen segments of a flake: how far in the retouch reaches (`penetration`, 0–1) and the score. */
 export function invasivenessCsv(state: Readonly<ProjectState>, r: RetouchIndices | null, opts: CsvOptions): string {
+  const { fmt } = numbersIn(state.specimen.unit);
   const rows = (r?.penetration ?? []).map((s) => [csvCell(state.specimen.id), s.face, String(s.segment), fmt(s.penetration), fmt(s.score)].join(','));
   return (opts.excelBom ? '\uFEFF' : '') + ['specimen_id,face,segment,penetration,score', ...rows].join('\n') + '\n';
 }
@@ -214,6 +247,7 @@ export const FRAME_COLUMNS = ['source', ...(['x_axis', 'y_axis', 'z_axis', 'orig
  * empty: not known); and whether someone has looked at it and found it right (0 / 1).
  */
 export function framesCsv(state: Readonly<ProjectState>, size: FrameSize | null, opts: CsvOptions): string {
+  const { cell } = numbersIn(state.specimen.unit);
   const f = state.specimen.frame;
   const a = f ? frameAxes(f.matrix) : null;
   const cells = f && a ? [csvCell(f.source), ...[a.x, a.y, a.z, a.origin].flat().map(frameCell), ...[size?.length, size?.width, size?.thickness].map((v) => cell(v ?? null)), csvCell(state.specimen.unit), f.checked ? '1' : '0'] : FRAME_COLUMNS.map(() => '');
@@ -225,6 +259,7 @@ export function framesCsv(state: Readonly<ProjectState>, size: FrameSize | null,
  * `y`, the lowest and highest X (`left`, `right`) and Z (`back`, `front`) in the frame's coordinates (compute/profile.ts).
  */
 export function profileCsv(state: Readonly<ProjectState>, rows: readonly ProfileRow[] | null, opts: CsvOptions): string {
+  const { fmt, cell } = numbersIn(state.specimen.unit);
   const frame = profileFrame(state)?.frame ?? '';
   const lines = (rows ?? []).map((r) => [csvCell(state.specimen.id), frame, fmt(r.position_pct), fmt(r.y), cell(r.left), cell(r.right), cell(r.back), cell(r.front), csvCell(state.specimen.unit)].join(','));
   return (opts.excelBom ? '\uFEFF' : '') + ['specimen_id,frame,position_pct,y,left,right,back,front,unit', ...lines].join('\n') + '\n';
@@ -238,6 +273,7 @@ export const WORKING_EDGE_COLUMNS = ['working_edge', 'name', 'curve_id', 'start_
  * unit, ratios as 0–1. The columns from the retouch indices are empty but for a flake. Last the edge's note.
  */
 export function workingEdgesCsv(state: Readonly<ProjectState>, edges: readonly WorkingEdgeRow[], opts: CsvOptions): string {
+  const { fmt, cell } = numbersIn(state.specimen.unit);
   const label = new Map(state.curves.map((c) => [c.id, c.label]));
   const rows = edges.filter((e) => label.has(e.curveId)).map((e) =>
     [
@@ -277,6 +313,7 @@ export const RETOUCH_FLAKE_COLUMNS = ['retouch_axis', 'retouch_fit_pct', 'retouc
  * by hand (`true` / `false`), the vertical intervals and the mesh's mean edge length round P.
  */
 export function flakesCsv(state: Readonly<ProjectState>, measures: Partial<FlakeMeasures> | null, opts: CsvOptions, retouch?: RetouchIndices | null): string {
+  const { fmt, cell } = numbersIn(state.specimen.unit);
   const header: string[] = ['specimen_id', 'unit', 'frame_source', ...FLAKE_MEASURES];
   const row = [csvCell(state.specimen.id), csvCell(state.specimen.unit), csvCell(frameSource(state)), ...FLAKE_MEASURES.map((k) => cell(measures?.[k] ?? null))];
   if (retouch !== undefined) {
@@ -299,6 +336,7 @@ export function flakesCsv(state: Readonly<ProjectState>, measures: Partial<Flake
  * have them from all of it.
  */
 export function curveCsv(state: Readonly<ProjectState>, opts: CsvOptions, sinuosity: readonly RingSinuosity[] = []): string {
+  const { fmt } = numbersIn(state.specimen.unit);
   const header = [
     'specimen_id',
     'curve_id',
@@ -352,8 +390,6 @@ export function curveCsv(state: Readonly<ProjectState>, opts: CsvOptions, sinuos
   return (opts.excelBom ? '\uFEFF' : '') + body;
 }
 
-const cell = (n: number | null): string => (n === null ? '' : fmt(n));
-
 /**
  * One row per specimen: the automatic measurements. Lengths are in the
  * specimen unit, the area in unit², the volume in unit³, `size_s` (the cube root of the volume) in the unit; volume-based values
@@ -367,6 +403,7 @@ export function measurementsCsv(
   regions: RegionTotals | null = null,
   file: string = state.mesh?.fileName ?? '',
 ): string {
+  const { cell } = numbersIn(state.specimen.unit);
   const header = [
     'specimen_id',
     'unit',
@@ -410,6 +447,7 @@ export const SYMMETRY_COLUMNS = ['specimen_id', 'symmetry_id', 'source', 'source
  * or the reason the details give (an open mesh has no volume or shape symmetry; a plane that does not cut the mesh, no sides).
  */
 export function symmetryCsv(state: Readonly<ProjectState>, values: readonly SymmetryValues[], opts: CsvOptions): string {
+  const { cell } = numbersIn(state.specimen.unit);
   const rows = state.symmetry.map((s) => {
     const v = values.find((x) => x.id === s.id);
     const src = symmetrySourceCode(s, state);
@@ -437,6 +475,7 @@ export function symmetryCsv(state: Readonly<ProjectState>, values: readonly Symm
 
 /** One row per manual measurement; points it does not use are left empty; angles are in degrees. */
 export function manualMeasurementsCsv(state: Readonly<ProjectState>, opts: CsvOptions): string {
+  const { fmt } = numbersIn(state.specimen.unit);
   const header = ['specimen_id', 'measure_id', 'type', 'value', 'unit'];
   for (let i = 1; i <= 3; i++) header.push(`p${i}_x`, `p${i}_y`, `p${i}_z`);
   const rows = state.measurements.map((m) => {
@@ -458,6 +497,7 @@ export function manualMeasurementsCsv(state: Readonly<ProjectState>, opts: CsvOp
  * centre lies on (`againstReference`); empty without a reference, or in its own row.
  */
 export function planesCsv(state: Readonly<ProjectState>, planes: readonly PlaneResult[], opts: CsvOptions): string {
+  const { fmt, cell } = numbersIn(state.specimen.unit);
   const header = ['specimen_id', 'plane_id', 'method', 'region_type', 'region_id', 'scar_id', 'curve_ids', 'area', 'rms', 'center_x', 'center_y', 'center_z', 'normal_x', 'normal_y', 'normal_z'];
   for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) header.push(`m${r}${c}`);
   header.push('reference_plane', 'reference_angle_deg', 'reference_side');
@@ -498,6 +538,7 @@ function seriesOf(state: Readonly<ProjectState>): Map<string, [string, string, s
  * `centroid_x` …: the mean place of its triangles by area, which need not lie on the surface (empty for one without any); `note`: the annotator's.
  */
 export function regionsCsv(state: Readonly<ProjectState>, regions: RegionResult[], opts: CsvOptions): string {
+  const { fmt, cell } = numbersIn(state.specimen.unit);
   const header = ['specimen_id', 'region_id', 'type', 'scar_id', 'series_id', 'series_order', 'order_in_series', 'area', 'unit', 'centroid_x', 'centroid_y', 'centroid_z', 'parent_region', 'retouch_layer', 'note'];
   // those that follow another type's annotations are not of this specimen
   const hidden = new Set(state.regions.filter((r) => !inUse(r, state.specimen.type)).map((r) => r.id));
@@ -516,6 +557,7 @@ export function regionsCsv(state: Readonly<ProjectState>, regions: RegionResult[
  * A piece of cortex may lie in two faces: `regionsCsv` has it once, with the face that has the most of it; here each face has its part. Empty numbers: the face lies nowhere on the mesh.
  */
 export function coreFacesCsv(state: Readonly<ProjectState>, regions: readonly RegionResult[], contents: readonly FaceContent[], opts: CsvOptions): string {
+  const { fmt, cell } = numbersIn(state.specimen.unit);
   const header = ['specimen_id', 'region_id', 'type', 'area', 'unit', 'n_scars', 'area_scar', 'area_cortex', 'area_joint', 'area_damage', 'area_other', 'area_unfilled', 'note'];
   const rows = (state.specimen.type === 'core' ? facesOf(state) : []).map((r) => {
     const f = contents.find((x) => x.regionId === r.id);
@@ -580,14 +622,16 @@ export function flakingSurfacesCsv(state: Readonly<ProjectState>, config: CoreCo
 }
 
 /** Observer agreement, one row per value (long format); `value` is empty when undefined (e.g. κ with one category). */
-export function agreementCsv(specimenId: string, rows: readonly AgreementRow[], opts: CsvOptions): string {
+export function agreementCsv(specimenId: string, rows: readonly AgreementRow[], unit: string, opts: CsvOptions): string {
+  const { fmt } = numbersIn(unit);
   const header = 'specimen_id,item_type,item_key,annotator_a,annotator_b,metric,value';
   const body = rows.map((r) => [csvCell(specimenId), r.itemType, csvCell(r.itemKey), csvCell(r.a), csvCell(r.b), r.metric, fmt(r.value)].join(','));
   return (opts.excelBom ? '\uFEFF' : '') + [header, ...body].join('\n') + '\n';
 }
 
 /** The agreement table summarised by item type, metric and pair of observers. */
-export function agreementSummaryCsv(specimenId: string, rows: readonly SummaryRow[], opts: CsvOptions): string {
+export function agreementSummaryCsv(specimenId: string, rows: readonly SummaryRow[], unit: string, opts: CsvOptions): string {
+  const { fmt } = numbersIn(unit);
   const header = 'specimen_id,item_type,metric,annotator_a,annotator_b,n,mean,sd,min,max';
   const body = rows.map((r) => [csvCell(specimenId), r.itemType, r.metric, csvCell(r.a), csvCell(r.b), String(r.n), fmt(r.mean), fmt(r.sd), fmt(r.min), fmt(r.max)].join(','));
   return (opts.excelBom ? '\uFEFF' : '') + [header, ...body].join('\n') + '\n';

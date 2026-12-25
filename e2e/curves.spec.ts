@@ -227,6 +227,8 @@ test('older curve types are read, shown with their names and written back as the
   const chooser = page.waitForEvent('filechooser');
   await fileMenu(page, '#btn-open-project');
   await (await chooser).setFiles({ name: 'old.lithicanalyst.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+  // (what was drawn stands in no file yet)
+  await page.locator('.modal [data-choice="replace"]').click();
   await expect.poll(() => typeOf(page, id)).toBe('ridge');
   await page.locator('#curve-list .curve-row').first().click();
   await expect(page.locator('#curve-field-type-ridge')).toHaveAttribute('aria-checked', 'true');

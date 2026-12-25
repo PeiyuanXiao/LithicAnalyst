@@ -95,6 +95,8 @@ class ArrowVisual {
   label: CSS2DObject | null = null;
   shownStart = new THREE.Vector3();
   shownEnd = new THREE.Vector3();
+  /** The two ends on the surface, from which the arrow is lifted. */
+  ends: readonly [Vec3, Vec3] = [[0, 0, 0], [0, 0, 0]];
   radius = 1;
 
   constructor(withLabel: boolean, onLabelClick?: () => void) {
@@ -229,6 +231,10 @@ export class ArrowLayer {
   private handles: [THREE.Mesh, THREE.Mesh];
   private handleMat = new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true, opacity: 0.95 });
   private handleHotMat = new THREE.MeshBasicMaterial({ color: HOT_HANDLE, depthTest: false, transparent: true, opacity: 1 });
+  /** An end the model covers from here: it cannot be taken hold of. */
+  private handleCoveredMat = new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true, opacity: 0.35 });
+  /** The end under the cursor. */
+  private hotHandle: 'start' | 'end' | null = null;
   private readonly hoverDot: THREE.MeshBasicMaterial;
   /** The arrow under the cursor of the select tool (drawn a little thicker). */
   private hovered: string | null = null;
@@ -316,6 +322,7 @@ export class ArrowLayer {
       const r = isSel || isHl ? radius * 1.15 : isHov ? radius * 1.08 : radius;
       const faded = !isSel && (this.dimmed || (!isHl && !!this.faded?.has(a.id)));
       v.update(s, e, toV(sn), r, color, display.showHidden, display.labels ? a.label : null, isSel, faded, isHov);
+      v.ends = [start, end];
     }
     for (const [id, v] of this.visuals) {
       if (!seen.has(id)) {
@@ -324,6 +331,7 @@ export class ArrowLayer {
         this.visuals.delete(id);
       }
     }
+    this.hotHandle = null;
     this.updateHandles();
     this.viewer.requestRender();
   }
@@ -360,7 +368,7 @@ export class ArrowLayer {
     this.resync();
   }
 
-  private updateHandles(hot: 'start' | 'end' | null = null): void {
+  private updateHandles(): void {
     const last = this.last;
     const v = last && last.selected && last.handles ? this.visuals.get(last.selected) : undefined;
     const r = (last ? this.viewer.diagonal * 0.0028 : 1) * 2.4;
@@ -369,13 +377,19 @@ export class ArrowLayer {
       if (!v) return;
       h.position.copy(i === 0 ? v.shownStart : v.shownEnd);
       h.scale.setScalar(r);
-      h.material = (hot === 'start' && i === 0) || (hot === 'end' && i === 1) ? this.handleHotMat : this.handleMat;
+      h.material = this.hotHandle === (i === 0 ? 'start' : 'end') ? this.handleHotMat : this.viewer.covers(v.ends[i]) ? this.handleCoveredMat : this.handleMat;
     });
   }
 
   highlightHandle(which: 'start' | 'end' | null): void {
-    this.updateHandles(which);
+    this.hotHandle = which;
+    this.updateHandles();
     this.viewer.requestRender();
+  }
+
+  /** How strongly the two handles are drawn (for tests; null: there are none). */
+  handleOpacity(): [number, number] | null {
+    return this.handles[0].visible ? (this.handles.map((h) => (h.material as THREE.MeshBasicMaterial).opacity) as [number, number]) : null;
   }
 
   setPreview(start: Vec3, end: Vec3, startNormal: Vec3, endNormal: Vec3): void {
@@ -438,38 +452,33 @@ export class ArrowLayer {
     return best ? { id: best, dist: bestD } : null;
   }
 
-  /** Endpoint handle of the selected arrow under the cursor. */
-  handleAt(clientX: number, clientY: number, maxPx = 13): 'start' | 'end' | null {
+  /** Endpoint handle of the selected arrow under the cursor (an end the model covers from here is none). */
+  handleAt(clientX: number, clientY: number): 'start' | 'end' | null {
     const last = this.last;
-    if (!last?.selected || !last.handles) return null;
-    const v = this.visuals.get(last.selected);
-    if (!v) return null;
-    const s = this.viewer.project(v.shownStart);
-    const e = this.viewer.project(v.shownEnd);
-    const ds = Math.hypot(clientX - s.x, clientY - s.y);
-    const de = Math.hypot(clientX - e.x, clientY - e.y);
-    if (Math.min(ds, de) > maxPx) return null;
-    return ds <= de ? 'start' : 'end';
+    return last?.selected && last.handles ? this.endAt(this.visuals.get(last.selected), clientX, clientY) : null;
   }
 
-  /** An end of the technological axis under the cursor, selected or not (one hidden behind the surface is not). */
-  axisHandleAt(clientX: number, clientY: number, maxPx = 13): 'start' | 'end' | null {
+  /** An end of the technological axis under the cursor, selected or not. */
+  axisHandleAt(clientX: number, clientY: number): 'start' | 'end' | null {
     const v = this.axis ? this.visuals.get(this.axis.id) : undefined;
-    if (!v || !v.root.visible) return null;
+    return v?.root.visible ? this.endAt(v, clientX, clientY) : null;
+  }
+
+  private endAt(v: ArrowVisual | undefined, clientX: number, clientY: number, maxPx = 13): 'start' | 'end' | null {
+    if (!v) return null;
     const ends = (['start', 'end'] as const)
-      .map((which) => {
-        const p = which === 'start' ? v.shownStart : v.shownEnd;
-        const s = this.viewer.project(p);
-        return { which, p, d: s.visible ? Math.hypot(clientX - s.x, clientY - s.y) : Infinity };
+      .map((which, i) => {
+        const s = this.viewer.project(which === 'start' ? v.shownStart : v.shownEnd);
+        return { which, point: v.ends[i], d: s.visible ? Math.hypot(clientX - s.x, clientY - s.y) : Infinity };
       })
       .filter((e) => e.d <= maxPx)
       .sort((a, b) => a.d - b.d);
-    const near = ends.find((e) => !this.viewer.isOccluded(e.p, v.radius * 6));
-    return near?.which ?? null;
+    return ends.find((e) => !this.viewer.covers(e.point))?.which ?? null;
   }
 
-  /** Fade labels whose anchor is hidden behind the surface. */
+  /** Fade what is hidden behind the surface: labels by their anchor, and the selected arrow's ends. */
   updateOcclusion(): void {
+    this.updateHandles();
     for (const v of this.visuals.values()) {
       if (!v.label || !v.label.visible) continue;
       const p = v.label.getWorldPosition(new THREE.Vector3());

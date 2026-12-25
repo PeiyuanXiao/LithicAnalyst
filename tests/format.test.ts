@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DIGITS, fmtCount, fmtNum, fmtQuantity, fmtShare, MISSING, quantityUnit } from '../src/core/format';
+import { DIGITS, fmtCount, fmtNum, fmtQuantity, fmtScale, fmtShare, MISSING, quantityUnit, type Quantity } from '../src/core/format';
 
 describe('number formatting', () => {
   it('writes fixed decimals without thousands separators', () => {
@@ -21,19 +21,34 @@ describe('number formatting', () => {
     for (const v of [null, undefined, NaN, Infinity, -Infinity]) {
       expect(fmtNum(v, 3)).toBe('—');
       expect(fmtCount(v)).toBe('—');
-      expect(fmtQuantity('length', v)).toBe('—');
+      expect(fmtQuantity('length', v, 'mm')).toBe('—');
     }
   });
 
   it('gives each kind of quantity its own decimals', () => {
     expect(DIGITS).toEqual({ length: 3, coord: 3, area: 2, volume: 2, percent: 2, angle: 1, ratio: 3 });
-    expect(fmtQuantity('length', 20)).toBe('20.000');
-    expect(fmtQuantity('coord', -1.23456)).toBe('-1.235');
-    expect(fmtQuantity('area', 2800)).toBe('2800.00');
-    expect(fmtQuantity('volume', 8000)).toBe('8000.00');
+    expect(fmtQuantity('length', 20, 'mm')).toBe('20.000');
+    expect(fmtQuantity('coord', -1.23456, 'mm')).toBe('-1.235');
+    expect(fmtQuantity('area', 2800, 'mm')).toBe('2800.00');
+    expect(fmtQuantity('volume', 8000, 'mm')).toBe('8000.00');
     expect(fmtQuantity('angle', 37.24)).toBe('37.2');
     expect(fmtQuantity('ratio', 0.92857)).toBe('0.929');
     expect(fmtQuantity('percent', 0.92714)).toBe('0.93');
+  });
+
+  it('a length, an area or a volume has more decimals in a larger unit, so that it is as fine; an angle has not', () => {
+    // EXP18: 4891.8 mm³
+    expect(fmtQuantity('volume', 4891.8, 'mm')).toBe('4891.80');
+    expect(fmtQuantity('volume', 4891.8e-9, 'm')).toBe('0.00000489180');
+    expect(['length', 'coord', 'area', 'volume'].map((k) => fmtQuantity(k as Quantity, 0.0123456789, 'm'))).toEqual(['0.012346', '0.012346', '0.01234568', '0.01234567890']);
+    expect(['length', 'coord', 'area', 'volume'].map((k) => fmtQuantity(k as Quantity, 1.23456789, 'cm'))).toEqual(['1.2346', '1.2346', '1.2346', '1.23457']);
+    expect(['length', 'coord', 'area', 'volume'].map((k) => fmtQuantity(k as Quantity, 1.23456789, 'in'))).toEqual(['1.2346', '1.2346', '1.23457', '1.234568']);
+    expect(['length', 'area', 'volume'].map((k) => fmtQuantity(k as Quantity, 1.23456789, ''))).toEqual(['1.235', '1.23', '1.23']);
+    expect(['angle', 'ratio', 'percent'].map((k) => fmtQuantity(k as Quantity, 1.23456789, 'm'))).toEqual(['1.2', '1.235', '1.23']);
+  });
+
+  it('a scale bar has the decimals its length needs', () => {
+    expect([20, 5, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001, 0.0005].map(fmtScale)).toEqual(['20', '5', '1', '0.50', '0.20', '0.10', '0.05', '0.02', '0.01', '0.005', '0.002', '0.001', '0.0005']);
   });
 
   it('writes a share of a whole in whole percent', () => {

@@ -4,6 +4,7 @@ import type { SpecimenType } from '../core/fields';
 import type { Curve, GmConfig, ProjectState, Vec3 } from '../core/types';
 import { resampleEven } from './flake';
 import { frameGridSteps, frameGridTotal, type FrameGridSet } from './frameGrid';
+import { GM_LIST_PARAMETERS } from './gmLists';
 import { GM_TEMPLATE_PARAMETERS } from './gmTemplate';
 import { arcLengths, nearestArc, platformSides, pointAtArc, type LandmarkRow } from './landmarks';
 import { regionPlaneSteps } from './planes';
@@ -24,7 +25,7 @@ export const GM_ANCHORS = ['pop', 'platform_left', 'platform_right'] as const;
 export type GmAnchor = (typeof GM_ANCHORS)[number];
 
 /** Why a specimen cannot have all its points. These codes are written to the manifest; keep them. */
-export const GM_MISSING = ['technological_axis', 'platform_ends', 'edge', 'platform_outline', 'platform_region', 'ventral_miss', 'dorsal_miss', 'platform_miss', 'point_count', 'landmark_missing', 'landmark_ambiguous', 'curve_missing', 'curve_ambiguous', 'curve_ends', 'region_missing', 'region_ambiguous', 'no_template', 'template_missing', 'template_stale', 'too_few_anchors', 'no_fit', 'no_frame', 'front_miss', 'back_miss', 'outline_miss'] as const;
+export const GM_MISSING = ['technological_axis', 'platform_ends', 'edge', 'platform_outline', 'platform_region', 'ventral_miss', 'dorsal_miss', 'platform_miss', 'point_count', 'landmark_missing', 'landmark_ambiguous', 'curve_missing', 'curve_ambiguous', 'curve_ends', 'landmark_far', 'region_missing', 'region_ambiguous', 'no_template', 'template_missing', 'template_stale', 'too_few_anchors', 'no_fit', 'no_frame', 'front_miss', 'back_miss', 'outline_miss'] as const;
 export type GmMissing = (typeof GM_MISSING)[number];
 
 /** The three stretches of the platform outline, in their order. */
@@ -33,11 +34,12 @@ export const GM_OUTLINE_SETS = ['platform_left_pop', 'platform_pop_right', 'plat
 /** As in the landmark exports (`setId`: the curve or grid it belongs to). */
 export type GmRow = LandmarkRow;
 
-/** What lacks: by name, for the codes that go with a thing of the specimen's; how many points (`n`), for those of a grid's part. */
+/** What lacks: by name, for the codes that go with a thing of the specimen's; how many points (`n`), for those of a grid's part; the type of the curve a landmark is too far from (`curve`). */
 export interface GmDetail {
   code: GmMissing;
   name: string;
   n?: number;
+  curve?: string;
 }
 
 export interface GmResult {
@@ -133,6 +135,16 @@ const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0
 const along = (o: Vec3, d: Vec3, t: number): Vec3 => [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
 /** Where a point stands that is not there. */
 const NOWHERE = (): Vec3 => [NaN, NaN, NaN];
+
+/**
+ * A landmark a curve begins, ends or goes by has to stand on it: no further from it than NEAR_SHARE of its length, as where the lists are made (gmLists.ts). From one further off a straight line would lead to the
+ * curve, with points of the curve laid along it.
+ */
+function offCurve(curve: Pick<Curve, 'points' | 'closed'>, p: Vec3): boolean {
+  const cum = arcLengths(curve.points, curve.closed);
+  const nearest = pointAtArc(curve.points, curve.closed, cum, nearestArc(curve.points, curve.closed, cum, p));
+  return Math.hypot(...sub(p, nearest)) > GM_LIST_PARAMETERS.NEAR_SHARE * cum[cum.length - 1];
+}
 
 /** The stretch of a polyline from arc length `from` to `to`, going forward; on a closed one it may go past the start. */
 function arcSlice(points: readonly Vec3[], closed: boolean, cum: readonly number[], from: number, to: number): Vec3[] {
@@ -251,6 +263,30 @@ const isAnchor = (name: string): name is GmAnchor => (GM_ANCHORS as readonly str
 /** The curves an item of the lists may mean. */
 const curvesOf = (state: Pick<GmState, 'curves'>, q: GmConfig['curves'][number]): Curve[] => state.curves.filter((x) => x.attributes.type === q.curveType && (!q.closed || x.closed) && x.points.length > 1);
 
+/** Where a flake's own landmarks are (null: not there, or which end of the platform is which cannot be told). */
+function anchorPoints(state: Pick<GmState, 'flake' | 'landmarks'>): Record<GmAnchor, Vec3 | null> {
+  const axis = state.flake.axis;
+  const sides = platformSides(axis?.matrix, state.landmarks);
+  const pointOf = (id: string | null) => state.landmarks.find((l) => l.id === id)?.point ?? null;
+  return { pop: axis?.matrix ? axis.start : null, platform_left: pointOf(sides.left), platform_right: pointOf(sides.right) };
+}
+
+/** A flake's own curves: whether the configuration needs them, the curve (null: not there), and which of the landmarks it is cut at stand too far from it. */
+function flakeCurves(state: Pick<GmState, 'gm' | 'landmarks' | 'curves' | 'flake'>): Record<'edge' | 'outline', { needed: boolean; curve: Curve | null; far: GmAnchor[] }> {
+  const c = state.gm, at = anchorPoints(state);
+  // (by a template the surfaces go by regions)
+  const grids = c.surfaceMethod !== 'template', faces = grids && (c.ventral.on || c.dorsal.on);
+  const ends = state.landmarks.filter((l) => l.code === 'platform_end').length;
+  const edge = state.curves.find((x) => x.attributes.type === 'edge') ?? null;
+  const outline = state.curves.find((x) => x.attributes.type === PLATFORM_OUTLINE && x.closed) ?? null;
+  const far = (curve: Curve | null, names: GmAnchor[]) => (curve && curve.points.length > 1 ? names.filter((a) => at[a] && offCurve(curve, at[a])) : []);
+  return {
+    // (without ends an open edge stops at the platform, and the line goes on across it to the point of percussion: as far from it as the platform is wide)
+    edge: { needed: c.edge.on || faces, curve: edge, far: far(edge, ends ? ['platform_left', 'platform_right'] : edge?.closed ? ['pop'] : []) },
+    outline: { needed: c.platformOutline.on || (grids && c.platform.on) || (faces && ends > 0), curve: outline, far: far(outline, ['platform_left', 'pop', 'platform_right']) },
+  };
+}
+
 /** What of a specimen's annotations a configuration needs and it has not; the rest can only be told on the mesh. */
 export function gmMissingInputs(state: Pick<GmState, 'gm' | 'landmarks' | 'curves' | 'flake'> & Partial<Pick<GmState, 'specimen'>>): GmMissing[] {
   const c = state.gm;
@@ -259,20 +295,30 @@ export function gmMissingInputs(state: Pick<GmState, 'gm' | 'landmarks' | 'curve
   if (!flake && c.coreMethod === 'grid') return state.specimen!.frame ? [] : ['no_frame'];
   // the lists: landmarks by name, curves by type
   const own = state.landmarks.filter((l) => !l.code);
+  const anchors = flake ? anchorPoints(state) : null;
   /** The landmarks of a flake's own that curves of the lists end on. */
   const ending = new Set<GmAnchor>();
-  const look = (name: string) => {
-    if (flake && isAnchor(name)) return void ending.add(name);
-    const n = own.filter((l) => l.name === name).length;
-    if (n !== 1) out.add(n ? 'landmark_ambiguous' : 'landmark_missing');
+  /** Where the landmark of a name is (null: it lacks, which this notes). */
+  const look = (name: string): Vec3 | null => {
+    if (anchors && isAnchor(name)) {
+      ending.add(name);
+      return anchors[name];
+    }
+    const found = own.filter((l) => l.name === name);
+    if (found.length === 1) return found[0].point;
+    out.add(found.length ? 'landmark_ambiguous' : 'landmark_missing');
+    return null;
   };
   for (const l of ticked(c.landmarks)) look(l.name);
   for (const q of ticked(c.curves)) {
-    const n = curvesOf(state, q).length;
-    if (n !== 1) out.add(n ? 'curve_ambiguous' : 'curve_missing');
+    const found = curvesOf(state, q);
+    if (found.length !== 1) out.add(found.length ? 'curve_ambiguous' : 'curve_missing');
     // (which way round a closed one runs may be told by a region instead)
-    for (const name of q.closed ? [q.start, ...(q.leftRegion ? [] : [q.via])] : [q.start, q.end]) if (name) look(name);
-    else out.add('curve_ends');
+    for (const name of q.closed ? [q.start, ...(q.leftRegion ? [] : [q.via])] : [q.start, q.end]) {
+      const at = name ? look(name) : null;
+      if (!name) out.add('curve_ends');
+      else if (at && found.length === 1 && offCurve(found[0], at)) out.add('landmark_far');
+    }
   }
   if (!flake) return GM_MISSING.filter((m) => out.has(m));
   const byTemplate = c.surfaceMethod === 'template';
@@ -283,9 +329,10 @@ export function gmMissingInputs(state: Pick<GmState, 'gm' | 'landmarks' | 'curve
   const platform = !byTemplate && c.platform.on;
   const needEnds = c.fixed.platform_left || c.fixed.platform_right || ending.has('platform_left') || ending.has('platform_right') || c.platformOutline.on || platform;
   if ((needEnds && ends !== 2) || ((c.edge.on || grid) && ends === 1)) out.add('platform_ends');
-  if ((c.edge.on || grid) && !state.curves.some((x) => x.attributes.type === 'edge')) out.add('edge');
-  const outlined = state.curves.some((x) => x.attributes.type === PLATFORM_OUTLINE && x.closed);
-  if ((c.platformOutline.on || platform || (grid && ends > 0)) && !outlined) out.add('platform_outline');
+  const lines = flakeCurves(state);
+  if (lines.edge.needed && !lines.edge.curve) out.add('edge');
+  if (lines.outline.needed && !lines.outline.curve) out.add('platform_outline');
+  if ([lines.edge, lines.outline].some((x) => x.needed && x.far.length)) out.add('landmark_far');
   return GM_MISSING.filter((m) => out.has(m));
 }
 
@@ -309,9 +356,9 @@ const newSink = (landmark: (sink: RowSink) => (name: string) => Vec3 | null): Ro
   return sink;
 };
 
-function note(sink: RowSink, code: GmMissing, name: string): void {
+function note(sink: RowSink, code: GmMissing, name: string, curve?: string): void {
   sink.missing.add(code);
-  if (!sink.details.some((d) => d.code === code && d.name === name)) sink.details.push({ code, name });
+  if (!sink.details.some((d) => d.code === code && d.name === name && d.curve === curve)) sink.details.push({ code, name, ...(curve === undefined ? {} : { curve }) });
 }
 
 /** A row more (`point` null: the specimen has no such point); its number. */
@@ -358,6 +405,10 @@ function* listedCurvesSteps(state: GmState, mesh: GmMesh, sink: RowSink, taken: 
         // (a landmark of a flake's own keeps its name)
         i = addRow(sink, taken && isAnchor(name) ? name : nameAt(k), 'curve', set, p);
         sink.numbered.set(name, i);
+      } else if (p && sink.rows[i - 1].missing) {
+        // (too far from the curve that came to it first)
+        const { missing: _, ...row } = sink.rows[i - 1];
+        sink.rows[i - 1] = { ...row, point: [p[0], p[1], p[2]] };
       }
       return i;
     };
@@ -365,7 +416,14 @@ function* listedCurvesSteps(state: GmState, mesh: GmMesh, sink: RowSink, taken: 
     if (found.length !== 1) note(sink, found.length ? 'curve_ambiguous' : 'curve_missing', set);
     const curve = found.length === 1 ? found[0] : null;
     if (!q.start || (q.closed ? !q.leftRegion && !q.via : !q.end)) note(sink, 'curve_ends', set);
-    const start = q.start ? sink.landmark(q.start) : null;
+    /** The landmark of a name; one too far from the curve counts as lacking. */
+    const onCurve = (name: string): Vec3 | null => {
+      const p = name ? sink.landmark(name) : null;
+      if (!p || !curve || !offCurve(curve, p)) return p;
+      note(sink, 'landmark_far', name, set);
+      return null;
+    };
+    const start = onCurve(q.start);
     let line: Vec3[] | null = null, end: Vec3 | null = null;
     if (q.closed) {
       let way: 1 | -1 | null = null;
@@ -377,14 +435,14 @@ function* listedCurvesSteps(state: GmState, mesh: GmMesh, sink: RowSink, taken: 
       }
       // by the landmark on the way round only when no region says it
       if (way === null && curve && q.leftRegion && !q.via) note(sink, 'curve_ends', set);
-      const via = way === null && q.via ? sink.landmark(q.via) : null;
+      const via = way === null ? onCurve(q.via) : null;
       if (curve && start && (way !== null || via)) {
         const loop = loopFrom(curve, start, way ?? via!);
         line = loop.points;
         if (loop.uncertain) sink.uncertain.push(set);
       }
     } else {
-      end = q.end ? sink.landmark(q.end) : null;
+      end = onCurve(q.end);
       if (curve && start && end) line = curveBetween(curve, start, end);
     }
     const pts = line ? resampleEven(line, q.count) : null;
@@ -528,7 +586,7 @@ function* gmOfFrameSteps(state: GmState, mesh: GmMesh): Steps<GmResult> {
   return { method: 'grid', complete: missing.length === 0, missing, ...(missing.length ? { details: missing.map((code) => ({ code, name: '', n: lost.get(code)! })) } : {}), rows, curves: [], surfaces: [] };
 }
 
-/** The stretch of a curve between two landmarks, ending on them; on a closed one the shorter way. */
+/** The stretch of a curve between two landmarks that stand on it (`offCurve`), ending on them; on a closed one the shorter way. */
 function curveBetween(curve: Pick<Curve, 'points' | 'closed'>, a: Vec3, b: Vec3): Vec3[] {
   const pts = curve.points;
   const cum = arcLengths(pts, curve.closed);
@@ -562,9 +620,7 @@ export function* gmSteps(state: GmState, mesh: GmMesh): Steps<GmResult> {
   const o: Vec3 = mesh.offset ?? [0, 0, 0];
   const axis = state.flake.axis;
   const f = axis?.matrix ? frameAxes(axis.matrix) : null;
-  const sides = platformSides(axis?.matrix, state.landmarks);
-  const pointOf = (id: string | null) => state.landmarks.find((l) => l.id === id)?.point ?? null;
-  const anchors: Record<GmAnchor, Vec3 | null> = { pop: axis?.matrix ? axis.start : null, platform_left: pointOf(sides.left), platform_right: pointOf(sides.right) };
+  const anchors = anchorPoints(state);
   const sink = newSink((s) => {
     const own = ownLandmark(state, s);
     return (name) => (isAnchor(name) ? anchors[name] : own(name));
@@ -597,11 +653,13 @@ export function* gmSteps(state: GmState, mesh: GmMesh): Steps<GmResult> {
   };
   const left = anchors.platform_left, right = anchors.platform_right, pop = anchors.pop;
   const ends = state.landmarks.filter((l) => l.code === 'platform_end').length;
-  const edge = state.curves.find((x) => x.attributes.type === 'edge');
-  const outline = state.curves.find((x) => x.attributes.type === PLATFORM_OUTLINE && x.closed);
+  const own = flakeCurves(state), edge = own.edge.curve, outline = own.outline.curve;
+  // (a landmark too far from its curve counts as lacking)
+  if (own.edge.needed) for (const a of own.edge.far) note(sink, 'landmark_far', a, 'edge');
+  if (own.outline.needed) for (const a of own.outline.far) note(sink, 'landmark_far', a, PLATFORM_OUTLINE);
   const hasEnds = !!left && !!right;
-  const line = f && pop && edge && edge.points.length > 1 && (hasEnds || ends === 0) ? edgeLine(edge, f, pop, left, right) : null;
-  const stretches = pop && hasEnds && outline && outline.points.length > 2 ? outlineStretches(outline, left!, pop, right!) : null;
+  const line = f && pop && edge && edge.points.length > 1 && !own.edge.far.length && (hasEnds || ends === 0) ? edgeLine(edge, f, pop, left, right) : null;
+  const stretches = pop && hasEnds && outline && outline.points.length > 2 && !own.outline.far.length ? outlineStretches(outline, left!, pop, right!) : null;
   /** By a template a curve that is not there still has its rows. */
   const blankCurve = (count: number, setId: string, start: GmAnchor, end: GmAnchor) => {
     const first = anchorAt(start, setId);

@@ -20,7 +20,8 @@ export interface EdgeEnd {
 
 /** Taking hold of the ends of the working edges. */
 export interface EdgeEnds {
-  at(x: number, y: number): EdgeEnd | null;
+  /** The end there, with its place on the model. */
+  at(x: number, y: number): (EdgeEnd & { point: Vec3 }) | null;
   highlight(end: EdgeEnd | null): void;
   /** Dragged to a client position: it stops at what it may not pass. */
   drag(end: EdgeEnd, x: number, y: number): void;

@@ -210,20 +210,21 @@ test('an autosave not taken up in a folder: the model’s project file opens, ne
   await dialog.getByRole('button', { name: 'Open project file' }).click();
   await expect.poll(arrows).toBe(1);
   expect(await folderText(page, projectPath('a.ply'))).toBe(written);
-  // taken up: the autosave
+  // taken up: the autosave, and the project file has it at once
   await openWithAutosave('two arrows');
   await dialog.getByRole('button', { name: 'Restore' }).click();
   await expect.poll(arrows).toBe(2);
+  await expect.poll(() => arrowsIn(page, 'a.ply')).toBe(2);
   // nothing to offer, or not readable: the project file, with no question
   await openWithAutosave('nothing in it');
-  await expect.poll(arrows).toBe(1);
+  await expect.poll(arrows).toBe(2);
   await openWithAutosave('not a project');
-  await expect.poll(arrows).toBe(1);
+  await expect.poll(arrows).toBe(2);
   await expect(dialog).toBeHidden();
 
   // the next edit adds to the project
   await arrowOnBox(page, 4);
-  await expect.poll(() => arrowsIn(page, 'a.ply')).toBe(2);
+  await expect.poll(() => arrowsIn(page, 'a.ply')).toBe(3);
 });
 
 test('in a read-only folder two models with the same bytes are each offered their own autosave', async ({ page }, info) => {

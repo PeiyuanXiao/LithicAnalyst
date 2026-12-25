@@ -22,6 +22,8 @@ export interface IndexedProject {
  */
 export class ProjectIndex {
   private byPath = new Map<string, IndexedProject>();
+  /** The others, which could not be read (any .json next to the models is tried, so not all of them are project files). */
+  private unreadable = new Set<string>();
   private building: Promise<void> | null = null;
 
   constructor(
@@ -32,21 +34,34 @@ export class ProjectIndex {
 
   /** Read the files (once; later calls wait for the same reading). */
   ready(): Promise<void> {
-    this.building ??= (async () => {
-      for (const path of this.paths()) {
-        if (this.byPath.has(path)) continue;
-        try {
-          this.add(path, JSON.parse(await this.read(path)));
-        } catch {
-          // not a project file of this app (any .json next to the models is tried)
-        }
-      }
-    })();
+    this.building ??= this.load(this.paths());
     return this.building;
+  }
+
+  /** Read those of these files that were not read yet. */
+  async load(paths: readonly string[]): Promise<void> {
+    for (const path of paths) {
+      if (this.byPath.has(path) || this.unreadable.has(path)) continue;
+      try {
+        const raw: unknown = JSON.parse(await this.read(path));
+        // (written by the app meanwhile: that is the later one)
+        if (this.byPath.has(path) || this.add(path, raw)) continue;
+      } catch {
+        // (broken, or written by a newer version)
+      }
+      if (!this.byPath.has(path)) this.unreadable.add(path);
+    }
   }
 
   get built(): boolean {
     return this.building !== null;
+  }
+
+  /** The file is no longer there, or cannot be read. */
+  remove(path: string, unreadable = false): void {
+    this.byPath.delete(path);
+    if (unreadable) this.unreadable.add(path);
+    else this.unreadable.delete(path);
   }
 
   /** A project file as written by the app (parsed JSON), in place of what the path held. */
@@ -61,6 +76,7 @@ export class ProjectIndex {
       appVersion: typeof r.app?.version === 'string' ? r.app.version : '',
     };
     this.byPath.set(path, entry);
+    this.unreadable.delete(path);
     return entry;
   }
 

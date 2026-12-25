@@ -134,8 +134,18 @@ export const boxPoint = (x: number, y: number, z: number): Vec3 => [BOX.center[0
 
 export const boxMesh = (): Mesh => cuboidMesh(BOX.center, BOX.size, BOX.n);
 
+/** The box with another height: models of one name told apart by their bytes. */
+export const boxOfHeight = (h: number): Mesh => cuboidMesh(BOX.center, [BOX.size[0], BOX.size[1], h], BOX.n);
+
+/** What a project file says of it. */
+export const boxInfo = (h = BOX.size[2]) => ({
+  triangleCount: 12 * BOX.n ** 2,
+  bboxMin: boxPoint(-BOX.size[0] / 2, -BOX.size[1] / 2, -h / 2),
+  bboxMax: boxPoint(BOX.size[0] / 2, BOX.size[1] / 2, h / 2),
+});
+
 /** A closed axis-aligned box of `size` around `center`, each face an n × n grid. */
-function cuboidMesh(center: Vec3, size: Vec3, n: number): Mesh {
+export function cuboidMesh(center: Vec3, size: Vec3, n: number): Mesh {
   const [hx, hy, hz] = size.map((s) => s / 2);
   // origin corner and two edge vectors per face, u × v pointing outward
   const faces: Array<[Vec3, Vec3, Vec3]> = [

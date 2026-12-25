@@ -139,5 +139,14 @@ export function* autoMeasurementsSteps(positions: ArrayLike<number>, base: Surfa
   };
 }
 
+/** Whether a vertex of a triangle has an invalid coordinate: then neither the area nor the volume is a number. */
+export const hasInvalidVertex = (m: Pick<AutoMeasurements, 'surfaceArea'> | null | undefined): boolean => Number.isNaN(m?.surfaceArea);
+
+/** Why the whole specimen's area and volume are empty (null: they are not). */
+export function wholeReasons(m: Pick<AutoMeasurements, 'surfaceArea' | 'volume'>): { area: 'invalidVertex' | null; volume: 'invalidVertex' | 'notClosed' | null } {
+  const invalid = hasInvalidVertex(m) ? 'invalidVertex' : null;
+  return { area: invalid, volume: invalid ?? (m.volume === null ? 'notClosed' : null) };
+}
+
 export const autoMeasurements = (positions: ArrayLike<number>, base: SurfaceMeasures, offset: Vec3 = [0, 0, 0], morph?: MorphDimensions | null): AutoResult =>
   runSync(autoMeasurementsSteps(positions, base, offset, morph));

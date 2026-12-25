@@ -43,9 +43,9 @@ test('measures the size and shape of a closed model and exports them', async ({ 
   await expect(page.locator('#auto-volume')).toHaveText('8000.00');
   await expect(page.locator('#auto-volume-unit')).toHaveText('mm³');
 
-  // the unit is only a declaration: values stay, the unit label follows
+  // the unit is only a declaration: values stay, the unit label follows, and a larger unit has more decimals
   await setUnit(page, 'cm');
-  await expect(page.locator('#auto-area')).toHaveText('2800.00');
+  await expect(page.locator('#auto-area')).toHaveText('2800.0000');
   await expect(page.locator('#auto-area-unit')).toHaveText('cm²');
 
   const csv = await exportFile(page, 'measurements');

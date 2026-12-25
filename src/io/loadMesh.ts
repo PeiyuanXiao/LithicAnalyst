@@ -26,10 +26,12 @@ export interface LoadedMesh {
   /** +1 if triangles face outward (positive volume), −1 if inward. */
   orientationSign: number;
   diagonal: number;
+  /** It lies too far from the origin: its coordinates, and with them its shape, are not precise (`centredMesh`). */
+  coarse: boolean;
 }
 
 export function buildLoadedMesh(raw: RawMesh): LoadedMesh {
-  const { positions: local, index, offset, min, max } = centredMesh(raw);
+  const { positions: local, index, offset, min, max, coarse } = centredMesh(raw);
   const n = local.length / 3;
 
   const geometry = new THREE.BufferGeometry();
@@ -49,6 +51,7 @@ export function buildLoadedMesh(raw: RawMesh): LoadedMesh {
     scanColors: raw.colors,
     orientationSign: vol < 0 ? -1 : 1,
     diagonal,
+    coarse,
     info: {
       fileName: raw.fileName,
       format: raw.format,

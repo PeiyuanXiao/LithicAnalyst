@@ -61,7 +61,8 @@ Readers should ignore keys they do not know. Future annotation layers will be ad
 
 `mesh.sha256` is the checksum of the file's bytes; `vertexCount` and `triangleCount` describe the
 mesh as the app uses it: vertices with identical coordinates merged (also in PLY files whose
-faces each have vertices of their own) and degenerate triangles left out.
+faces each have vertices of their own), faces with more than three corners parted into triangles,
+and degenerate triangles left out.
 
 ## Imports
 
@@ -400,6 +401,9 @@ lower volumes by its junction curve (which the bicone stands on: a closed one).
    nor are there where a larger piece lies away from it, another body in the file (`no_cut`).
 3. Volumes `volumeA`, `volumeB` (unit³): by the plane, each side closed by its section, which with the plane's point as the reference adds
    no volume (divergence theorem); along the edge, each side closed by a fan from the line's centre. Closed meshes only (`not_closed`).
+   Round a hollow, such as a scar's outline, the fan lies outside the specimen and the volume of that side is below 0: then neither volume says how
+   large a side is, and both are empty with their symmetry (`negative_volume`; less than `EMPTY_SIDE_SHARE` of the two together is rounding, and counts as 0).
+   The areas, the shape symmetry and the deviation do not go by the fan and stay.
 4. Areas `areaA`, `areaB` (unit²): the model's own surface on either side (the clipped triangles' parts on their sides; no cap); open
    meshes too.
 5. The three symmetries, each without unit, 0 to 1, 1 symmetric:
@@ -441,7 +445,8 @@ computed in full, in their order:
 ```
 
 `plane` is in original coordinates, the normal toward side A (after `swap`). `reasons` say why a value is empty: `volume` (the volume
-symmetry and the volumes), `area` (the area symmetry and the areas), `shape`, `deviation`; each `no_source`, `not_closed`, `no_cut`, `curve_crosses`, `too_short`, `overlap` or null.
+symmetry and the volumes), `area` (the area symmetry and the areas), `shape`, `deviation`; each `no_source`, `not_closed`, `no_cut`, `curve_crosses`, `negative_volume` (of `volume` alone), `too_short`, `overlap` or null.
+A file of before 34u may have a volume below 0: read for the summary export, both volumes and their symmetry are empty with that reason.
 The values of a reference on open curves in a file whose `parameters` are not these are not used but measured again; the others stand.
 A file of stage 34 stored no symmetries (`sourcePlane`, `optimized`, `rounds`, `angleToSourceDeg`, `offsetToSource` and `volumeRatio`
 instead): read for the summary export, its volume and area symmetries follow from its sides, its shape symmetry is empty.
@@ -835,7 +840,7 @@ In a folder the configuration is the folder's: `LithicAnalyst/gm-config.json` ho
 * A core or a generic specimen, by `coreMethod`: `template`, the three lists, whose order is the order of the export (no names are preset, and with nothing `on` it has no points); or `grid`, `coreGrid` in its frame ("By the grid in the specimen frame"; `rows`, `cols` 4 to 50), for which the lists and the template do not count and stay as they are.
 * The lists:
   * `landmarks`: matched by name to the specimen's landmarks. A landmark that is in no list is in no table of these points.
-  * `curves`: of `curveType`, `count` points equally spaced by arc length, both ends among them. Open: the stretch between the points nearest the landmarks `start` and `end`. `closed`: from the point nearest `start` once round; its end is its start, which `count` holds twice. An end that is a listed landmark is that one point; any other is written once, where it is first needed. On a flake `start`, `end` and `via` may also be `pop`, `platform_left` or `platform_right`.
+  * `curves`: of `curveType`, `count` points equally spaced by arc length, both ends among them. Open: the stretch between the points nearest the landmarks `start` and `end`. `closed`: from the point nearest `start` once round; its end is its start, which `count` holds twice. An end that is a listed landmark is that one point; any other is written once, where it is first needed. On a flake `start`, `end` and `via` may also be `pop`, `platform_left` or `platform_right`. A landmark has to stand on the curve that begins, ends or goes by it: further from it than 10 % of the curve's length (`NEAR_SHARE`, the limit below), it counts as lacking for that curve (`landmark_far`), and none of the curve's points are made.
   * **The way round a closed curve**: the one that has the region of type `leftRegion` on its left, seen from outside the model. The triangles beside the curve tell it, each side by the length of the curve they lie along. Where `leftRegion` is empty, or no such region lies along the curve on this specimen, the way that reaches the landmark `via` sooner. When the two ways to `via` differ by less than 10 % of the curve's length, or the region lies along the two sides by lengths less than 10 % apart (`GM_WAY_ROUND_SHARE`), the points are made and the curve is to be looked at (`uncertain`): a landmark about half-way round is reached sooner one way on one specimen and the other way on the next. With neither, the curve lacks its ends (`curve_ends`).
   * `patches`: by the template. `count`: 10 to 2000. `regionType`, like `leftRegion`, is a text alone: where a core has a face and a lower region of the same text, the face is meant.
 * **The lists by one specimen's own annotations** ("Use this specimen as the template"; `GM_LIST_PARAMETERS`), on a core or a generic specimen: its landmarks whose names are given once; the curves and regions that are the only ones of their type, with 20 and 100 points (the outline of a core's face is left out, since it may be drawn roughly; it can be listed by hand). An open curve goes between the landmarks nearest its two ends, a closed one from the landmark nearest it, none of them further than 10 % of the curve's length. `leftRegion` is the first region of the list that lies along the closed curve on one side only; without one, `via` is the next nearest landmark. A curve that lacks a landmark, or a way round, is listed with `on` false. The template's points are then laid. All of it is one step.
@@ -851,6 +856,7 @@ The points, in their order. None can be moved on its own; a change of the config
 2. **Curves**, equally spaced, both ends among them. A curve's end is a single point: the fixed landmark, or, when that is left out, a point (kind `curve`) written where it is first needed.
    * `edge`: from the left end, by the distal end, to the right end (clockwise with the dorsal face toward the viewer). A closed curve is cut at the points nearest the ends, and the part reaching further distally taken. Without platform ends it begins and ends at the point of percussion, clockwise.
    * `platform_left_pop`, `platform_pop_right` (the inner rim), `platform_right_left` (the outer rim): the closed platform outline, parted at the points nearest the three landmarks; each part ends on its landmark.
+   * The landmarks a flake's own curves are cut at have to stand on them as those of the list do (`landmark_far`): the platform ends on the edge, all three on the platform outline. Without platform ends the point of percussion has to stand on a closed edge; an open one stops at the platform, and the line goes on across it to that point, however wide the platform is.
    * Then the curves of the list, in its order, their points named `<type>_<n>` with their type as `set_id`; an end that has not been written yet comes where it is first needed.
 3. **Surfaces**, row by row:
    * `ventral`, `dorsal`: in the technological frame (the lines are cast at the whole mesh, so a back, told apart or not, gives the dorsal face the same points). The polygon of the edge and the inner rim (a point platform: the edge alone) in the XY plane. Row i of R at Y = Ymin + i/(R+1) × (Ymax − Ymin); between the row's leftmost and rightmost crossings of the polygon, column j of C at i/(C+1). A line along Z there: the lowest crossing of the mesh for the ventral face, the highest for the dorsal.
@@ -874,9 +880,9 @@ Where the line at a column meets the mesh an odd number of times one of the face
 * The template's own points are those laid. Every specimen has the same rows; what it lacks has `missing: true` and no coordinates (`null` in the file, `NA` in the exports).
 * A flake's patch of type `dorsal` takes its backs with it: the dorsal region and every `back` region, laid on and projected onto together.
 
-**Derived** (`derived.gm`): `config` (as above, of `template` only `file`, `sha256`, `seed`, the two hashes and `points`, how many), `complete`, `missing` (codes, below), `rows` (`{ index, name, kind, setId, point }`, original coordinates; `kind`: `fixed`, `curve` or `surface`), `curves` (`[before, slide, after]` by point number from 1), `surfaces` (point numbers). A result saved before the lists has in `config` the grid's fields alone. By a template also: `method: "template"`, `details` (`{ code, name }`: which landmark, curve or region a code is about), `flagged` (point numbers), `key` (a hash of what the points are made from: the template's points and anchors, the specimen's anchors, regions and mesh, the configuration's version; while it is the same a summary uses them), and in `rows` `setIndex` (the number within its curve), `flagged` and `missing`. By the grid `method: "grid"`. Points of a grid have `row` and `col` in `rows` (a point of the outline of the specimen frame's grid one of the two; numbers from 1), and what the specimen frame's grid lacks has `missing` and in `details` how many points (`n`). `uncertain`: the types of the closed curves whose way round is to be looked at; absent when there are none. `key` goes with the grid in the frame too, made from the frame, the numbers of rows and columns and the mesh.
+**Derived** (`derived.gm`): `config` (as above, of `template` only `file`, `sha256`, `seed`, the two hashes and `points`, how many), `complete`, `missing` (codes, below), `rows` (`{ index, name, kind, setId, point }`, original coordinates; `kind`: `fixed`, `curve` or `surface`), `curves` (`[before, slide, after]` by point number from 1), `surfaces` (point numbers). A result saved before the lists has in `config` the grid's fields alone. By a template also: `method: "template"`, `details` (`{ code, name }`: which landmark, curve or region a code is about; with `landmark_far` also `curve`, the type of the curve it is too far from; by a flake's grids there too), `flagged` (point numbers), `key` (a hash of what the points are made from: the template's points and anchors, the specimen's anchors, regions and mesh, the configuration's version; while it is the same a summary uses them), and in `rows` `setIndex` (the number within its curve), `flagged` and `missing`. By the grid `method: "grid"`. Points of a grid have `row` and `col` in `rows` (a point of the outline of the specimen frame's grid one of the two; numbers from 1), and what the specimen frame's grid lacks has `missing` and in `details` how many points (`n`). `uncertain`: the types of the closed curves whose way round is to be looked at; absent when there are none. `key` goes with the grid in the frame too, made from the frame, the numbers of rows and columns and the mesh.
 
-`missing`: `technological_axis`, `platform_ends`, `edge`, `platform_outline` (a closed one), `platform_region`, `ventral_miss`, `dorsal_miss`, `platform_miss` (a point finds no triangle), `point_count`; `landmark_missing`, `landmark_ambiguous`, `curve_missing`, `curve_ambiguous`, `curve_ends` (a row without its ends), `region_missing`, `region_ambiguous`, `no_template`, `template_missing` (its model is not in the folder: nothing is passed on), `template_stale` (the lists no longer match what was laid), `too_few_anchors`, `no_fit`; `no_frame`, `front_miss`, `back_miss`, `outline_miss` (the grid in the specimen frame). By a flake's grids a specimen lacking any of them has no GM exports; in a summary it is listed instead, with `point_count` for one whose number of points, or way of making them, differs from the others'. By a template, or by the grid in the specimen frame, it is exported with `NA` where it lacks, and listed in the manifest's `gmIncomplete`; only a specimen with no point at all is left out.
+`missing`: `technological_axis`, `platform_ends`, `edge`, `platform_outline` (a closed one), `platform_region`, `ventral_miss`, `dorsal_miss`, `platform_miss` (a point finds no triangle), `point_count`; `landmark_missing`, `landmark_ambiguous`, `curve_missing`, `curve_ambiguous`, `curve_ends` (a row without its ends), `landmark_far` (a landmark too far from the curve that begins, ends or goes by it), `region_missing`, `region_ambiguous`, `no_template`, `template_missing` (its model is not in the folder: nothing is passed on), `template_stale` (the lists no longer match what was laid), `too_few_anchors`, `no_fit`; `no_frame`, `front_miss`, `back_miss`, `outline_miss` (the grid in the specimen frame). By a flake's grids a specimen lacking any of them has no GM exports; in a summary it is listed instead, with `point_count` for one whose number of points, or way of making them, differs from the others'. By a template, or by the grid in the specimen frame, it is exported with `NA` where it lacks, and listed in the manifest's `gmIncomplete`; only a specimen with no point at all is left out.
 
 ## Surface region
 
@@ -1353,7 +1359,8 @@ Automatic measurements (`<specimen>_measurements.csv`, one row):
 specimen_id,unit,length,width,thickness,surface_area,volume,size_s,closed
 ```
 
-`size_s`: S, the specimen's size, the cube root of the volume, in the unit (empty with the volume); the distances of the angles and the fitted length of the retouch indices are percentages of it (see "Settings of the measurements").
+`size_s`: S, the specimen's size, the cube root of the volume, in the unit (empty with the volume); the distances of the angles and the fitted length of the retouch indices are percentages of it (see "Settings of the measurements"). The volume is empty when the mesh is not closed, and
+with the area when a vertex of the file has an invalid coordinate.
 
 Manual measurements (`<specimen>_manual_measurements.csv`, one row each; unused points empty,
 angles with unit `deg`):
@@ -1654,6 +1661,7 @@ Folders. When a folder is open, the app keeps its own files in `LithicAnalyst/` 
     default-frame.json                            the specimen frame given to cores and generic specimens opened without one
     gm-config.json                                which points its specimens have for geometric morphometrics, and the template's
     projects/<model path>.lithicanalyst.json     e.g. projects/site1/EXP03.ply.lithicanalyst.json
+    backups/<model path>.<YYYY-MM-DD_HHMMSS>.json project files that others took the place of, never overwritten
     exports/<YYYY-MM-DD_HHMMSS>/                  one new folder per export, never overwritten
       manifest.json, failures.csv (only when something failed)
       measurements.csv, frames.csv, profile.csv, scar_vectors.csv …   (whole folder)
@@ -1670,6 +1678,13 @@ Folders. When a folder is open, the app keeps its own files in `LithicAnalyst/` 
   folder belongs to a model by `mesh.sha256` (other observers). When the folder holds the same model
   more than once (files with the same bytes), a summary export gives each project file to one of them: the
   one it is kept for by its path, else one named as its `mesh.fileName`, else the first in path order.
+* **`backups/`** has the annotations that others took the place of: a project file that could not be read (broken, or written by a newer version); one
+  made on another model (the model was exported anew); of two versions, this window's and that of another window or computer, the one the user let go of; what an opened project took the place of; and the
+  file of a model that was renamed or moved, whose annotations go on under the new path. Each is copied before the new file is written, and the app deletes none (`-2`, `-3` … go after the time where there is one of the
+  same second). Nothing reads them: they are in no summary and no comparison. To take one back up, open it with File ▸ Open project.
+  Two versions differ when their annotations do. Results, times, ids, the app's version and a project's copy of the folder's settings (`sampling`, `gm`) are no difference.
+* A subfolder that was opened by itself before has a `LithicAnalyst/projects/` of its own. Opened from above, its project files can be copied to where this
+  folder keeps them; they are not read otherwise, and are not changed.
 * `default-frame.json`: `{ "source": "normals" }`, `"vertices"`, `"model"` or `"none"` (as without the file). It is given when a core or a generic
   specimen is opened that has no frame and was never given one, and noted in its project (`specimen.defaultFrameApplied`). Flakes,
   specimens with a frame and models never opened are left as they are.
@@ -1678,7 +1693,8 @@ Folders. When a folder is open, the app keeps its own files in `LithicAnalyst/` 
   (`site1/EXP03`), and with the extension when that is still the same (`EXP03.ply`). The manifest
   lists these names (`duplicateNames`).
 * A read-only folder (a directory upload) gets the same layout in one ZIP to unpack into it: the
-  exports, and "Download all project files" (`LithicAnalyst/projects/…`).
+  exports, and "Download all project files" (`LithicAnalyst/projects/…`, with the files that unpacking it writes over in `LithicAnalyst/backups/`).
+* Where specimens whose figures go into the same subfolder have the same ID, the model's file name goes after it: `SDG-1_a.ply_figure.svg`, `SDG-1_b.ply_figure.svg`.
 * `manifest.json`: `app` (`name`, `version`, `author`: the authors, joined with commas, `license`, `repository`, `citation`: how to cite
   this version, APA style), `createdAt`, `scope` (`specimen` or `folder`), `folder`, `kind`
   (`tables` or `figures`), `options` (figures: `format` and `figure`, the figure settings: `views`, `lightElevation`, `overlays` — `arrows`, `curves`, `planes`, `regions`, `landmarks`, `scaleBar`, `sections` (where the sections cut the model, marked on the views), `legend` (what the colours drawn stand for; `false` by default) —, `scale`, `dpi` and `background`: `white` or `transparent`), `parameters` (`flake`, `symmetry`, `edgeAngle`, `stationRegion`, `edgeSinuosity`, `measuredLine`, `retouchIndex`, `workingEdge`, `sampling`, `normalFrame`, `profile`: the named parameters of the flake measurements, the symmetry references, the edge angles, the regions beside their stations, the waviness and roughness, the line measured, the retouch indices, the working edges, the settings of the measurements, with the `settings` themselves (see "Settings of the measurements"), the frame by the surface normals and what the front goes by, and the heights of `profile.csv` (`STEP_PCT`); `defaultFrame`: the folder's default frame, `none`, `normals`, `vertices` or `model`; `gm`: the configuration; `gmTemplate`, `tps`: the laying's and the spline's; from 34d `flake` has `MIN_AXIS_EDGES`, `MIN_STRIP_TRIANGLES` and `BSA_REF_TRIM`, `edgeAngle` `LINE_REACH_EDGES` and `SLAB_MIN_EDGES`, `retouchIndex` `SLIVER_EDGES`), an export of the compare mode `options.agreement` (`distanceLimit`: the distance limit of the pairing, coordinate units, as it was set; `curveSamples` 128 and `curveMatchSamples` 32: how the curves were resampled), `gm` (how the points for geometric morphometrics were made: `method`, `grid` or `template`, null when none are asked for; `configVersion`; `grids`: by a grid the `rows` and `cols` of each face, by the `set_id` of its points, `ventral`, `dorsal` and `platform` or `front` and `back`; `template`: the template's model, and its `seed`; `framesToCheck`: by the grid in the specimen frame, how many of the specimens have a frame nobody has confirmed, else null), and of a summary `gmSkipped` (`file`, `id`, `missing`: specimens left out of the coordinates), `gmIncomplete` (the same: those in them with `NA` where they lack) and `gmUncertain` (`file`, `id`, `curves`: those with closed curves whose way round is to be looked at, by type), `specimens` (`id`, `file` = model path, `sha256`, `project`
@@ -1700,7 +1716,7 @@ single rater; over the models every observer measured; measures: the manual meas
 row). From 34d only what was annotated by hand: before, it also had length, width, thickness, `cortex_ratio` and a
 flake's measures, which are computed from the annotations (and length, width and thickness the same for every observer); their
 agreement can be had from each project file's rows. A model that cannot be read or measured is left out
-and listed in `failures`. The stored results of a model's project files are used instead of
+and listed in `failures`; so is one whose own project file cannot be read, or was made on another model (it was exported anew since), but for the rows of other observers' files. Figures of a whole folder leave such a model out as well. The stored results of a model's project files are used instead of
 reading the model when every one of them was written by the same version of the app and holds
 `derived.measurements` (and `derived.vertices` when it has planes); the tables are the same
 either way. A project file marked `unfinished` (see "Derived results") is never used so: everything a table takes from the model is measured
@@ -1723,7 +1739,7 @@ specimen_id,symmetry_id,source,source_id,volume_symmetry,area_symmetry,shape_sym
 `symmetry_id`: its label; `source`: `plane`, `curve` or `frame`; `source_id`: the plane's label, the curve's, or those of the open curves the edge is made of (`C1+C2`), or `technological_x`, `specimen_x`,
 `specimen_y`, `specimen_z`; `volume_symmetry`, `area_symmetry`, `shape_symmetry`: 0–1, no unit (see "Symmetry"); volumes in `unit`³, areas
 in `unit`², the deviation in `unit`; empty when not computed or as the reasons say (an open mesh has no volume or shape symmetry and no
-volumes; a plane that does not cut the mesh, none of the three and no sides; open curves that make no ring, nothing). Dropped in stage 34a: `optimized`, `angle_to_source_deg`,
+volumes; a curve round a hollow, no volume symmetry and no volumes; a plane that does not cut the mesh, none of the three and no sides; open curves that make no ring, nothing). Dropped in stage 34a: `optimized`, `angle_to_source_deg`,
 `offset_to_source` (the best plane of symmetry is gone) and `volume_ratio` (A / B: from `volume_a` and `volume_b` when needed).
 
 In the summary export, `flakes.csv` holds the flakes, from the `derived.flake` their project files stored
@@ -1733,7 +1749,8 @@ box (`derived.configuration`) stands for its model like the other stored results
 no box and uses the stored volumes of its symmetry reference (`derived.symmetry`; a file of before stage 34: its stored `derived.split` as S1's).
 
 Enumerated fields are written as their codes, which are the same in every interface language.
-Numbers use `.` as the decimal separator and up to six decimals (`frames.csv`: nine). Text is quoted per RFC 4180.
+Numbers use `.` as the decimal separator and up to six decimals (the axes and origins in `frames.csv`: nine). In a unit other than `mm`, and without a stated one, a number below 0.1 has as many decimals as
+six significant digits take, 15 at most: a flake's volume of 7.18 cm³ is `0.00000718` in m³, not `0.000007`. Text is quoted per RFC 4180.
 The optional UTF-8 byte-order mark helps Excel read non-ASCII notes.
 
 Notes on regions, landmarks and working edges (`note`) came without a new format version: a file without them reads as one with empty notes, and a reader that ignores unknown keys reads the new files. So did the outlines

@@ -152,7 +152,7 @@ describe('landmark table and exports', () => {
     const { s } = project();
     const t = landmarkTable(s.state);
     expect(landmarksTps(s.state, t)).toBe('LM3=2\n2 0 0\n8 0 0\nID=LB 3\n');
-    const fcsv = landmarksFcsv(t).split('\n');
+    const fcsv = landmarksFcsv(t, 'mm').split('\n');
     expect(fcsv.slice(0, 3)).toEqual(['# Markups fiducial file version = 4.11', '# CoordinateSystem = LPS', '# columns = id,x,y,z,ow,ox,oy,oz,vis,sel,lock,label,desc,associatedNodeID']);
     expect(fcsv[3]).toBe('1,2,0,0,0,0,0,1,1,1,0,LM1,,');
     expect(fcsv[4]).toBe('2,8,0,0,0,0,0,1,1,1,0,"tip, distal",,');

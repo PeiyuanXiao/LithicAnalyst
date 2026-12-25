@@ -1,7 +1,7 @@
 import { icc21 } from '../compute/agreement';
 import { biconeVolumes, coreConfiguration, type CoreConfiguration } from '../compute/bicone';
 import { SINUOSITY_PARAMETERS } from '../compute/sinuosity';
-import { alike, partingRings, SYMMETRY_PARAMETERS, symmetryRing, type SymmetryReason, type SymmetryValues } from '../compute/symmetry';
+import { alike, hollowSide, partingRings, SYMMETRY_PARAMETERS, symmetryRing, type SymmetryReason, type SymmetryValues } from '../compute/symmetry';
 import { storedBox, type ConfigBox } from '../compute/configuration';
 import { landmarkTable } from '../compute/landmarks';
 import type { PrincipalAxes } from '../compute/meshGeometry';
@@ -106,11 +106,11 @@ function storedAxes(v: unknown): PrincipalAxes | null {
   return a && isVec(a.mean) && Array.isArray(a.axes) && a.axes.length === 3 && a.axes.every(isVec) && Array.isArray(a.variances) ? a : null;
 }
 
-const REASONS = ['no_source', 'not_closed', 'no_cut', 'curve_crosses', 'too_short', 'overlap'] as const satisfies readonly SymmetryReason[];
+const REASONS = ['no_source', 'not_closed', 'no_cut', 'curve_crosses', 'negative_volume', 'too_short', 'overlap'] as const satisfies readonly SymmetryReason[];
 
 /**
  * A reference's results as a project file stores them; one of stage 34 (before the three symmetries) has the sides' values only:
- * the volume and area symmetries follow from them, the shape symmetry is empty.
+ * the volume and area symmetries follow from them, the shape symmetry is empty. Volumes stored with one of them negative count as none.
  */
 export function storedSymmetryValues(raw: unknown): SymmetryValues | null {
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
@@ -120,21 +120,23 @@ export function storedSymmetryValues(raw: unknown): SymmetryValues | null {
   const rs = (r.reasons && typeof r.reasons === 'object' ? r.reasons : {}) as Record<string, unknown>;
   const pl = r.plane as { point?: unknown; normal?: unknown } | null | undefined;
   const vec = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === 'number' && Number.isFinite(x));
+  const a = num(r.volumeA), b = num(r.volumeB);
+  const hollow = a !== null && b !== null && hollowSide(a, b);
   const v: Omit<SymmetryValues, 'volumeSymmetry' | 'areaSymmetry'> = {
     id: r.id,
     plane: pl && vec(pl.point) && vec(pl.normal) ? { point: [...pl.point] as Vec3, normal: [...pl.normal] as Vec3 } : null,
     shapeSymmetry: num(r.shapeSymmetry),
-    volumeA: num(r.volumeA),
-    volumeB: num(r.volumeB),
+    volumeA: hollow ? null : a,
+    volumeB: hollow ? null : b,
     areaA: num(r.areaA),
     areaB: num(r.areaB),
     deviationMean: num(r.deviationMean),
     deviationRms: num(r.deviationRms),
     deviationP95: num(r.deviationP95),
-    reasons: { volume: why(rs.volume), area: why(rs.area), shape: why(rs.shape ?? rs.volume), deviation: why(rs.deviation) },
+    reasons: { volume: hollow ? 'negative_volume' : why(rs.volume), area: why(rs.area), shape: why('shape' in rs ? rs.shape : rs.volume), deviation: why(rs.deviation) },
   };
   const of = (a: number | null, b: number | null) => (a !== null && b !== null ? alike(a, b) : null);
-  return { ...v, volumeSymmetry: num(r.volumeSymmetry) ?? of(v.volumeA, v.volumeB), areaSymmetry: num(r.areaSymmetry) ?? of(v.areaA, v.areaB) };
+  return { ...v, volumeSymmetry: hollow ? null : (num(r.volumeSymmetry) ?? of(a, b)), areaSymmetry: num(r.areaSymmetry) ?? of(v.areaA, v.areaB) };
 }
 
 /** What the symmetry references' results are stored with: their edges. */
@@ -566,10 +568,26 @@ export function gmOutputs(all: readonly BatchSpecimen[], opts: CsvOptions, kinds
       let own = stem;
       for (let n = 2; stems.has(own.toLowerCase()); n++) own = `${stem}_${n}`;
       stems.add(own.toLowerCase());
-      files.push({ suffix: `${own}_gm_landmarks.fcsv`, text: landmarksFcsv(s.gm) });
+      files.push({ suffix: `${own}_gm_landmarks.fcsv`, text: landmarksFcsv(s.gm, s.state.specimen.unit) });
     }
   }
   return { files, skipped, incomplete, uncertain, written: kept };
+}
+
+/**
+ * Names for one file of each of several models, by their specimens' IDs (`wanted`: all of them, as far as they are known beforehand). Where a name is not
+ * one model's alone, whatever its case (one file on Windows and on a Mac), the model's file name goes after it; numbered when that is taken too.
+ */
+export function modelNames(wanted: readonly string[]): (name: string, file: string) => string {
+  const key = (x: string) => x.toLowerCase();
+  const times = new Map<string, number>(), taken = new Set<string>();
+  for (const x of wanted) times.set(key(x), (times.get(key(x)) ?? 0) + 1);
+  return (name, file) => {
+    let own = times.get(key(name))! > 1 ? `${name}_${file}` : name;
+    for (let n = 1; taken.has(key(own)); n++) own = `${name}_${file}${n > 1 ? `_${n}` : ''}`;
+    taken.add(key(own));
+    return own;
+  };
 }
 
 /** The specimens whose frame waits to be checked. */

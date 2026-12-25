@@ -50,10 +50,12 @@ import {
   setScarLabel,
 } from '../core/actions';
 import { curveLength } from '../core/curveGeometry';
+import { wholeReasons } from '../compute/measure';
 import { measuredLine } from '../compute/measuredLine';
 import { onCoreEdge, planeChoices, referencePlane, type PlaneChoice } from '../compute/planes';
 import { BACK_RIDGE, BICONE_ROLES, CONFIG_MODELS, CONFIG_ROLES, CURVE_FIELDS, customValue, faceOptions, faceRank, fieldLock, followsOutline, hasEdgeAngles, hasWorkingEdges, isCustomValue, isFace, isUpperRegion, regionsInUse, regionsOfType, measuresEdgeAngle, offeredOptions, optionKey, PLATFORM_OUTLINE, POLARITIES, REGION_FIELDS, RETOUCH_LAYERS, SCAR_FIELDS, SPECIMEN_TYPES, takesWorkingEdges, type BiconeRole, type ConfigFace, type ConfigModel, type ConfigRole, type FieldDef, type Polarity, type SpecimenType } from '../core/fields';
 import { biconeRefOf, edgeCurves, isBicone, soleEdgeCurve, type BiconeResult } from '../compute/bicone';
+import type { GmAnchor, GmDetail } from '../compute/gm';
 import { symmetryRing, type SymmetryReason, type SymmetryValues } from '../compute/symmetry';
 import { edgeRings, measuredRings, ringLabel, type EdgeRing } from '../core/edgeRings';
 import { EDGE_ANGLE_METHODS, type EdgeAngleMethod, type EdgeAngleResult } from '../compute/edgeAngle';
@@ -68,6 +70,7 @@ import { VI_WIDTHS_MM } from '../compute/bulb';
 import { landmarkName, platformSides, shownLandmarks } from '../compute/landmarks';
 import type { ConfigurationResult, FlakingSurface } from '../compute/configuration';
 import { SECTION_DIRECTIONS, SECTION_MIDDLE_PCT, SECTION_QUARTERS, type SectionDirection } from '../compute/sectionPlane';
+import type { AutoMeasurements } from '../core/derived';
 import { fmtCount, fmtDuration, fmtNum, fmtPct, fmtQuantity, fmtSampling, fmtShare, MISSING, quantityUnit, type Quantity } from '../core/format';
 import { measurementUnit, measurementValue } from '../core/measurements';
 import { vectorLength } from '../core/store';
@@ -93,10 +96,11 @@ import { clear, h, icon, ICONS, revealInList } from './dom';
 import { EdgeAngleChart, type ChartSeries } from './edgeAngleChart';
 import { SamplingBlock, sharedMark, SizeText } from './samplingBlock';
 import { frameCheck } from './frameCheck';
-import { gmCard } from './gmCard';
+import { ANCHOR_NAMES, gmCard } from './gmCard';
 import { t, tl } from './i18n';
 import { lightBall } from './lightBall';
 import { reducedMotion } from './motion';
+import { reasonText } from './reasons';
 import { tip, tips } from './tooltip';
 import { keepFocus, letGoAfterClick } from './boxes';
 
@@ -122,19 +126,19 @@ interface Section {
 }
 
 /** A quantity as a number and its unit, for the separate columns of lists and tables. */
-const quantity = (kind: Quantity, v: number | null | undefined, unit: string): [string, string] => [fmtQuantity(kind, v), quantityUnit(kind, unit)];
+const quantity = (kind: Quantity, v: number | null | undefined, unit: string): [string, string] => [fmtQuantity(kind, v, unit), quantityUnit(kind, unit)];
 
 /** A manual measurement's value and unit. */
 function measurementParts(m: Measurement, unit: string): [string, string] {
   const v = measurementValue(m);
-  return m.type === 'angle' ? quantity('angle', v, unit) : [fmtQuantity('length', v), measurementUnit(m, unit)];
+  return m.type === 'angle' ? quantity('angle', v, unit) : [fmtQuantity('length', v, unit), measurementUnit(m, unit)];
 }
 
 /** The value and unit cells of a list row (`.num-list`). */
 const valueCells = ([value, unit]: [string, string]) => [h('span', { class: 'arrow-len num' }, value), h('span', { class: 'unit' }, unit)];
 
 /** A point's coordinates, each with the decimals of a coordinate. */
-const coords = (p: Vec3): string[] => [p[0], p[1], p[2]].map((x) => fmtQuantity('coord', x));
+const coords = (p: Vec3, unit: string): string[] => [p[0], p[1], p[2]].map((x) => fmtQuantity('coord', x, unit));
 
 /** How long a card takes to open or close (the style sheet's `::details-content` transition). */
 const FOLD_MS = 200;
@@ -252,6 +256,14 @@ export const gmToCheck = (s: { flagged?: number; uncertain?: readonly string[] }
     ...(s.flagged ? [t('gm.flagged', { n: s.flagged })] : []),
     ...(s.uncertain?.length ? [`${t('gm.uncertain')}: ${s.uncertain.map((v) => fieldText(CURVE_FIELDS[0], v)).join(t('fill.listJoin'))}`] : []),
   ].join(' · ');
+
+/** What a specimen's points lack: curves and regions by the names of their types, a flake's own landmarks by theirs. */
+export function gmLacking(d: GmDetail, type: SpecimenType): string {
+  const curve = (v: string) => v && fieldText(CURVE_FIELDS[0], v);
+  const own = type === 'flake' ? ANCHOR_NAMES[d.name as GmAnchor] : undefined;
+  const name = d.code.startsWith('curve_') ? curve(d.name) : d.code.startsWith('region_') ? d.name && fieldText(REGION_FIELDS[0], d.name) : own ? t(own) : d.name;
+  return t(`gm.missing.${d.code}`, { name, n: d.n ?? 0, curve: curve(d.curve ?? '') });
+}
 
 function listSummary(attributes: Record<string, AttributeValue>, fields: FieldDef[] = SCAR_FIELDS): string {
   const parts: string[] = [];
@@ -426,7 +438,7 @@ function arrowsSection(api: AppApi): Section {
     refs.coords.hidden = refs.length.hidden = !v;
     if (v) {
       const cu = quantityUnit('coord', u);
-      refs.coords.append(...coordRow(t('arrows.start'), coords(v.start), cu), ...coordRow(t('arrows.end'), coords(v.end), cu));
+      refs.coords.append(...coordRow(t('arrows.start'), coords(v.start, u), cu), ...coordRow(t('arrows.end'), coords(v.end, u), cu));
       refs.length.append(numRow(t('arrows.length'), ...quantity('length', vectorLength(v), u), 'arrow-length'));
     }
   };
@@ -449,7 +461,7 @@ function arrowsSection(api: AppApi): Section {
  */
 export function popOffText(distance: number, reach: number, edges: number | null, unit: string): string {
   const u = quantityUnit('length', unit);
-  const len = (v: number) => `${fmtQuantity('length', v)}${u ? ` ${u}` : ''}`;
+  const len = (v: number) => `${fmtQuantity('length', v, unit)}${u ? ` ${u}` : ''}`;
   return edges === null ? t('flake.popOff', { d: len(distance), reach: len(reach) }) : t('flake.popOffEdges', { d: len(distance), n: String(edges), reach: len(reach) });
 }
 
@@ -459,7 +471,7 @@ function backWhy(api: AppApi, curveId: string): { label: string; lines?: string[
   const st = api.store.state;
   if (info.ends.every((e) => e.joined)) return { label: t('curves.backBothJoined') };
   const u = quantityUnit('length', st.specimen.unit) || t('unit.coordUnits');
-  const len = (v: number) => `${fmtQuantity('length', v)} ${u}`;
+  const len = (v: number) => `${fmtQuantity('length', v, st.specimen.unit)} ${u}`;
   const lines = info.ends.map((e, i) => {
     const to = st.curves.find((x) => x.id === e.to);
     return t(i === 0 ? 'curves.endStart' : 'curves.endEnd', {
@@ -827,7 +839,7 @@ function displaySection(api: AppApi): Section {
     id: 'symmetry-limit', label: t('display.symmetryLimit'), min: 0, max: 1, step: 0.01, value: 1,
     format: (v) => {
       const u = api.symmetryLimit()?.unit ?? '';
-      return `${fmtQuantity('length', v)}${u ? ` ${u}` : ''}`;
+      return `${fmtQuantity('length', v, u)}${u ? ` ${u}` : ''}`;
     },
     onInput: (v) => api.setSymmetryLimit(v),
   });
@@ -842,7 +854,7 @@ function displaySection(api: AppApi): Section {
     id: 'height-range', label: t('display.heightRange'), min: range0.min, max: range0.max, step: range0.step, value: range0.value,
     format: (v) => {
       const u = api.heightRange().unit;
-      return `± ${fmtNum(v, u === 'mm' ? 2 : 3)}${u ? ` ${u}` : ''}`;
+      return `± ${fmtSampling(v, u, u ? 2 : 3)}${u ? ` ${u}` : ''}`;
     },
     onInput: (v) => api.setHeightRange(v),
   });
@@ -1062,14 +1074,14 @@ interface MeasureCell {
 
 /**
  * Measures that differ two ways, as a small table: a row for each, a column for each way; in its corner what it measures and
- * its unit (no cell repeats it). Each cell is a measure of its own: the pointer on it or the focus shows how it was taken, a
+ * its unit (no cell repeats it); `unit`: the specimen's, for the decimals. Each cell is a measure of its own: the pointer on it or the focus shows how it was taken, a
  * click fixes that; its row's name and its column's head are lit with it. A cell null: no measure there (left blank).
  */
-function measureTable(id: string, corner: string, kind: Quantity, columns: Array<string | Array<string | HTMLElement>>, rows: Array<{ head: string | HTMLElement[]; kind?: Quantity; cells: Array<MeasureCell | null> }>): HTMLTableElement {
+function measureTable(id: string, corner: string, kind: Quantity, unit: string, columns: Array<string | Array<string | HTMLElement>>, rows: Array<{ head: string | HTMLElement[]; kind?: Quantity; cells: Array<MeasureCell | null> }>): HTMLTableElement {
   const cell = (c: MeasureCell | null, rowKind: Quantity | undefined) => {
     if (!c) return h('td', { class: 'is-blank' });
     if (c.span) return h('td', { class: 'measure-why', id: c.id, colspan: c.span }, emptyLine(c.reason ?? ''));
-    const td = h('td', { class: `num${c.value === null ? ' is-missing' : ''}`, id: c.id, 'aria-label': c.label }, c.text ?? fmtQuantity(c.kind ?? rowKind ?? kind, c.value));
+    const td = h('td', { class: `num${c.value === null ? ' is-missing' : ''}`, id: c.id, 'aria-label': c.label }, c.text ?? fmtQuantity(c.kind ?? rowKind ?? kind, c.value, unit));
     if (c.value !== null) {
       td.dataset.hint = c.hint;
       td.tabIndex = 0;
@@ -1123,6 +1135,14 @@ function valueFlash(api: AppApi, box: HTMLElement): () => void {
   };
 }
 
+/** The whole specimen's area and volume; one that is empty says why. */
+function wholeRows(m: AutoMeasurements | null, unit: string, prefix: 'auto' | 'flake'): HTMLElement[] {
+  const why = m && wholeReasons(m);
+  const row = (kind: 'area' | 'volume', v: number | null | undefined) =>
+    why?.[kind] ? textValueRow(t(`measure.${kind}`), t(`measure.${why[kind]}`), `${prefix}-${kind}`) : measureRow(t(`measure.${kind}`), kind, v ?? null, unit, `${prefix}-${kind}`, `${prefix}:${kind}`);
+  return [row('area', m?.surfaceArea), row('volume', m?.volume)];
+}
+
 function measureAutoSection(api: AppApi): Section {
   const { el, body } = section('measure-auto', t('sec.measureAuto'));
   const box = h('div', { class: 'measure-groups measure-auto', id: 'measure-auto' });
@@ -1138,7 +1158,6 @@ function measureAutoSection(api: AppApi): Section {
         return;
       }
       const u = api.store.state.specimen.unit;
-      const row = (id: string, term: string, kind: Quantity, v: number | null) => measureRow(term, kind, v, u, `auto-${id}`, `auto:${id}`);
       // the largest dimension, the width across it, the thickness across both, whatever the orientation; and the box along the specimen
       // frame, which goes with it: so its column says when no one has checked the frame yet
       const frame = api.store.state.specimen.frame, along = api.frameSize();
@@ -1151,10 +1170,10 @@ function measureAutoSection(api: AppApi): Section {
         ],
       }));
       box.append(
-        measureGroup(t('measure.group.size'), measureTable('auto-size-table', quantityUnit('length', u), 'length', [morph, frame?.checked === false ? [framed, h('span', { class: 'pill pill-warn', id: 'auto-frame-to-check' }, t('frame.toCheck'))] : framed], sizes)),
+        measureGroup(t('measure.group.size'), measureTable('auto-size-table', quantityUnit('length', u), 'length', u, [morph, frame?.checked === false ? [framed, h('span', { class: 'pill pill-warn', id: 'auto-frame-to-check' }, t('frame.toCheck'))] : framed], sizes)),
         measureGroup(
           t('measure.group.whole'),
-          measureList(row('area', t('measure.area'), 'area', m.surfaceArea), m.volume === null ? textValueRow(t('measure.volume'), t('measure.notClosed'), 'auto-volume') : row('volume', t('measure.volume'), 'volume', m.volume)),
+          measureList(...wholeRows(m, u, 'auto')),
         ),
       );
     });
@@ -1190,7 +1209,7 @@ function flakeSection(api: AppApi): Section {
   tips.attach(meshPill, () => {
     const v = api.flakeMeasures()?.pop_mesh_edge ?? null;
     const u = quantityUnit('length', api.store.state.specimen.unit);
-    return v === null ? null : { label: `${t('flake.pop_mesh_edge')}: ${fmtQuantity('length', v)}${u ? ` ${u}` : ''}` };
+    return v === null ? null : { label: `${t('flake.pop_mesh_edge')}: ${fmtQuantity('length', v, u)}${u ? ` ${u}` : ''}` };
   });
   // the proximal angles' group stays as the rest is drawn anew: the bulb angle's distances are typed in it
   const before = h('div', { class: 'measure-part' }), after = h('div', { class: 'measure-part' });
@@ -1220,7 +1239,7 @@ function flakeSection(api: AppApi): Section {
       const value = (k: FlakeMeasure) => m?.[k] ?? null;
       const off = api.flakePopOff();
       // P off the platform: how far and how far it may be
-      const said = (why: FlakeAngleReason | undefined) => (why === 'pop_off_platform' && off ? popOffText(off.distance, off.reach, off.edges, u) : why ? t(`flake.empty.${why}`) : undefined);
+      const said = (why: FlakeAngleReason | undefined) => (why === 'pop_off_platform' && off ? popOffText(off.distance, off.reach, off.edges, u) : why ? reasonText(api, `flake.empty.${why}`) : undefined);
       const reason = (k: FlakeMeasure) => said(empty?.[k]);
       const row = (k: FlakeMeasure, label = t(`flake.${k}`), unit: string | false = u) => measureRow(label, flakeQuantity(k), value(k), unit, `flake-${k}`, `flake:${k}`, reason(k));
       const cell = (k: FlakeMeasure): MeasureCell => ({ id: `flake-${k}`, hint: `flake:${k}`, value: value(k), label: t(`flake.${k}`), reason: reason(k) });
@@ -1240,21 +1259,17 @@ function flakeSection(api: AppApi): Section {
           'size',
           t('measure.group.size'),
           () => [
-            measureTable('flake-size-table', mm, 'length', [t('flake.table.tech'), t('flake.table.morph')], [
+            measureTable('flake-size-table', mm, 'length', u, [t('flake.table.tech'), t('flake.table.morph')], [
               { head: t('measure.length'), cells: [cell('tech_length'), cell('morph_length')] },
               { head: t('measure.width'), cells: [cell('tech_width'), cell('morph_width')] },
               { head: t('measure.thickness'), cells: [cell('tech_thickness'), cell('morph_thickness')] },
             ]),
-            measureList(
-              row('morph_tech_angle_deg'),
-              measureRow(t('measure.area'), 'area', a?.surfaceArea ?? null, u, 'flake-area', 'flake:area'),
-              a && a.volume === null ? textValueRow(t('measure.volume'), t('measure.notClosed'), 'flake-volume') : measureRow(t('measure.volume'), 'volume', a?.volume ?? null, u, 'flake-volume', 'flake:volume'),
-            ),
+            measureList(row('morph_tech_angle_deg'), ...wholeRows(a, u, 'flake')),
           ],
           !!a,
         ),
         group('platform', t('measure.group.platform'), () => [
-          measureTable('flake-platform-table', mm, 'length', [t('flake.table.chord'), t('flake.table.path')], [
+          measureTable('flake-platform-table', mm, 'length', u, [t('flake.table.chord'), t('flake.table.path')], [
             { head: t('flake.table.width'), cells: [cell('platform_width_chord'), cell('platform_width_path')] },
             { head: t('flake.table.depth'), cells: [cell('platform_depth_chord'), cell('platform_depth_path')] },
           ]),
@@ -1264,7 +1279,7 @@ function flakeSection(api: AppApi): Section {
       after.append(
         group('bulb', t('measure.group.bulb'), () => [
           measureList(row('bsa', t('flake.bsaAt', { level }))),
-          measureTable('flake-vi-table', cornerOf('VI', mm), 'length', VI_WIDTHS_MM.map((w) => `${fmtNum(w, 1)} mm`), [{ head: '', cells: [cell('vi_0_5mm'), cell('vi_1_0mm'), cell('vi_1_5mm')] }]),
+          measureTable('flake-vi-table', cornerOf('VI', mm), 'length', u, VI_WIDTHS_MM.map((w) => `${fmtNum(w, 1)} mm`), [{ head: '', cells: [cell('vi_0_5mm'), cell('vi_1_0mm'), cell('vi_1_5mm')] }]),
         ]),
       );
       // the unit in the group's title: none in a table's corner, none on the rows
@@ -1283,7 +1298,7 @@ function flakeSection(api: AppApi): Section {
       /** An angle's table: the method chosen, a distance a column; a click on one shows it. */
       const table = (kind: FlakeAngleKind, name: string) => {
         const pcts = angles?.[kind].pcts ?? [], from = FLAKE_ANGLE_SAMPLING[kind];
-        return pickable(measureTable(`flake-${kind}-table`, name, 'angle', pcts.map(fmtPct), [{ head: t(`edge.method.${api.epaMethod}`), cells: at(kind, api.epaMethod) }]), pcts, api.samplingPick(from), (v) => api.pickSampling(from, v, 'section'));
+        return pickable(measureTable(`flake-${kind}-table`, name, 'angle', '', pcts.map(fmtPct), [{ head: t(`edge.method.${api.epaMethod}`), cells: at(kind, api.epaMethod) }]), pcts, api.samplingPick(from), (v) => api.pickSampling(from, v, 'section'));
       };
       if (cells.length) anglesHead.append(epaMethod.el);
       // (its distances are the edge angles': none yet, a press goes to their box)
@@ -1384,7 +1399,7 @@ function edgeAngleSection(api: AppApi): Section {
   /** Why none of these stations has an angle by a method at a distance. */
   const noAngle = (edge: EdgeAngleResult, stations: readonly number[], m: EdgeAngleMethod, pct: number): string => {
     if (!stations.length) return t('edge.empty.noStations');
-    if (api.meshOpen()) return t('sampling.open');
+    if (api.meshOpen()) return reasonText(api, 'sampling.open');
     if (m !== 'surface_average') return t('edge.empty.tooShort');
     return (stations.some((k) => edge.stations[k].point) ? tooCoarse(pct) : null) ?? t('edge.empty.oneSide');
   };
@@ -1504,7 +1519,7 @@ function edgeSinuositySection(api: AppApi): Section {
       });
       const one = oneReason(rows.map(({ r }) => r?.sharp ?? null), rows.map(({ why }) => why));
       if (one) box.append(emptyLine(one, 'edge-sinuosity-empty'));
-      else if (rows.length) box.append(measureTable('edge-sinuosity-table', t('sinuosity.unit'), 'percent', [t('sinuosity.waviness'), t('sinuosity.roughness'), t('sinuosity.sharp')], rows.map(({ ring, r, why }) => rowOf(ring, r, why))));
+      else if (rows.length) box.append(measureTable('edge-sinuosity-table', t('sinuosity.unit'), 'percent', '', [t('sinuosity.waviness'), t('sinuosity.roughness'), t('sinuosity.sharp')], rows.map(({ ring, r, why }) => rowOf(ring, r, why))));
     });
     flash();
   };
@@ -1595,7 +1610,7 @@ function retouchIndicesSection(api: AppApi): Section {
       const value = (v: number | null, key: EdgeRetouchKey) => {
         const c = h('td', { class: 'num' }, fmtQuantity('ratio', v));
         const why = v === null ? d.reasons[key] : undefined;
-        if (why) tip(c, t(`retouch.empty.${why}`));
+        if (why) tip(c, reasonText(api, `retouch.empty.${why}`));
         return c;
       };
       edgeRows.append(
@@ -1636,7 +1651,7 @@ function retouchIndicesSection(api: AppApi): Section {
     }
     const why = (k: RetouchSummaryKey) => {
       const reason = (r?.indices[k] ?? null) === null ? r?.reasons[k] : undefined;
-      return reason ? t(`retouch.empty.${reason}`) : undefined;
+      return reason ? reasonText(api, `retouch.empty.${reason}`) : undefined;
     };
     // nothing at all, for the one reason: one line
     const keys: RetouchSummaryKey[] = [...RETOUCH_SCORES.map((s) => s.key), 'edge_curvature'];
@@ -1692,7 +1707,7 @@ function retouchParamsSection(api: AppApi): Section {
     coarse.hidden = !tooCoarse;
     reset.hidden = stored() === ORIGINAL_FIT_DEFAULT_PCT;
   };
-  tips.attach(length, () => (api.meshOpen() ? { label: t('sampling.open') } : null));
+  tips.attach(length, () => (api.meshOpen() ? { label: reasonText(api, 'sampling.open') } : null));
   /** Nothing is being typed any more: `write`: what was goes into the settings, when it is a percentage. */
   const settle = (write: boolean) => {
     const v = write ? parsePct(box.value) : null;
@@ -1763,7 +1778,7 @@ function retouchSegmentsSection(api: AppApi): Section {
           h('td', { class: 'mono' }, st.regions.find((r) => r.id === s.region)?.label ?? ''),
           h('td', { class: 'num' }, String(s.layer)),
           h('td', {}, s.face ? t(`retouch.face.${s.face}`) : MISSING),
-          h('td', { class: 'num' }, fmtQuantity('length', s.length)),
+          h('td', { class: 'num' }, fmtQuantity('length', s.length, st.specimen.unit)),
         ),
       );
     });
@@ -2604,7 +2619,7 @@ function configurationPanel(api: AppApi): Section & { pill: HTMLElement } {
     swap.hidden = !bicone || !current;
     const reason = api.configStatus();
     status.hidden = !reason;
-    const reasons = { computing: 'config.computing', not_closed: 'config.notClosed', split_invalid: 'config.splitInvalid', curve_crosses: 'symmetry.reason.curve_crosses' } as const;
+    const reasons = { computing: 'config.computing', not_closed: 'config.notClosed', split_invalid: 'config.splitInvalid', curve_crosses: 'symmetry.reason.curve_crosses', negative_volume: 'symmetry.reason.negative_volume' } as const;
     status.textContent = reason ? t(reasons[reason]) : '';
     const wasHidden = sketch.hidden;
     sketch.hidden = traits.hidden = !!reason;
@@ -2948,7 +2963,7 @@ function landmarksSection(api: AppApi): Section {
       clear(holder);
       const i = st.landmarks.indexOf(l);
       holder.append(
-        h('dl', { class: 'coord-grid', id: 'landmark-coords' }, ...coordRow('x, y, z', coords(l.point), quantityUnit('coord', st.specimen.unit))),
+        h('dl', { class: 'coord-grid', id: 'landmark-coords' }, ...coordRow('x, y, z', coords(l.point, st.specimen.unit), quantityUnit('coord', st.specimen.unit))),
         h(
           'div',
           { class: 'btn-row' },
@@ -2969,7 +2984,7 @@ function landmarksSection(api: AppApi): Section {
 function gmSection(api: AppApi): Section {
   const total = h('span', { class: 'badge mono', id: 'gm-total-badge' }, '0');
   const { el, body } = section('gm', t('sec.gm'), total, false);
-  const refresh = gmCard(api, body, { count: (n) => setCount(total, n), curveName: (v) => fieldText(CURVE_FIELDS[0], v), regionName: (v) => fieldText(REGION_FIELDS[0], v) });
+  const refresh = gmCard(api, body, { count: (n) => setCount(total, n), curveName: (v) => fieldText(CURVE_FIELDS[0], v), regionName: (v) => fieldText(REGION_FIELDS[0], v), lacking: (d) => gmLacking(d, api.store.state.specimen.type) });
   refresh('all');
   return { el, refresh, visible: () => true };
 }
@@ -3062,7 +3077,7 @@ function symmetrySection(api: AppApi): Section {
   const progress = h('p', { class: 'symmetry-progress busy-inline', id: 'symmetry-progress', role: 'status', hidden: true });
   const results = h('div', { class: 'symmetry-results', id: 'symmetry-results' });
 
-  const reasonText = (r: SymmetryReason | null | undefined): string | undefined => (r ? t(`symmetry.reason.${r}`) : undefined);
+  const said = (r: SymmetryReason | null | undefined): string | undefined => (r ? reasonText(api, `symmetry.reason.${r}`) : undefined);
 
   /** "Computing 42 %" over the values while the reference is computed; nothing once it is all there. */
   const renderProgress = (s: SymmetryRef | undefined) => {
@@ -3080,7 +3095,7 @@ function symmetrySection(api: AppApi): Section {
     const done = shown?.done ?? { sides: false, deviation: false, shape: false };
     /** A value: the present one when its part is there, else the one before (faded), else none (with the reason when there is one). */
     const pick = (part: keyof typeof done, get: (v: SymmetryValues) => number | null, why: (v: SymmetryValues) => SymmetryReason | null) => {
-      if (done[part] && now) return { value: get(now), stale: false, reason: get(now) === null ? reasonText(why(now)) : undefined };
+      if (done[part] && now) return { value: get(now), stale: false, reason: get(now) === null ? said(why(now)) : undefined };
       const old = before ? get(before) : null;
       return { value: old, stale: old !== null, reason: undefined };
     };
@@ -3132,7 +3147,7 @@ function symmetrySection(api: AppApi): Section {
         [sides((v) => v.volumeA, (v) => v.reasons.volume, 'symmetry-volume-a', 'volume'), sides((v) => v.volumeB, (v) => v.reasons.volume, 'symmetry-volume-b', 'volume')],
         [sides((v) => v.areaA, (v) => v.reasons.area, 'symmetry-area-a', 'area'), sides((v) => v.areaB, (v) => v.reasons.area, 'symmetry-area-b', 'area')],
       ];
-      const table = measureTable('symmetry-table', t('symmetry.raw'), 'volume', [t('symmetry.sideA'), t('symmetry.sideB')], [
+      const table = measureTable('symmetry-table', t('symmetry.raw'), 'volume', u, [t('symmetry.sideA'), t('symmetry.sideB')], [
         { head: cornerOf(t('symmetry.volume'), quantityUnit('volume', u)), kind: 'volume', cells: cells[0] },
         { head: cornerOf(t('symmetry.area'), quantityUnit('area', u)), kind: 'area', cells: cells[1] },
       ]);
@@ -3644,7 +3659,7 @@ function agreementSection(api: AppApi): Section {
           // scar regions are paired; region types are compared over the area both observers typed
           const n = new Set(rows.filter((r) => r.itemType === 'region' && r.itemKey.includes('|')).map((r) => r.itemKey)).size;
           const area = value('region_type', 'all', 'area');
-          pairing = [n ? t('agree.paired', { n }) : '', area !== undefined ? `${t('agree.metric.area')} ${fmtQuantity('area', area)} ${unitOf('area', 'region_type', 'all')}`.trim() : ''].filter(Boolean).join(' · ');
+          pairing = [n ? t('agree.paired', { n }) : '', area !== undefined ? `${t('agree.metric.area')} ${fmtQuantity('area', area, u)} ${unitOf('area', 'region_type', 'all')}`.trim() : ''].filter(Boolean).join(' · ');
         } else if (group === 'technological_axis') {
           // one axis each: nothing to pair
           pairing = '';
@@ -3680,7 +3695,7 @@ function agreementSection(api: AppApi): Section {
           const clickable = AGREE_PAIRS.has(g.type) && g.values.length > 0;
           const rowKey = `${g.type}|${g.metric}|${a}|${b}`;
           const q = kindOf(g.metric, g.type, g.key);
-          const valueCell = h('td', { class: 'num' }, fmtQuantity(q, v));
+          const valueCell = h('td', { class: 'num' }, fmtQuantity(q, v, u));
           if (kappaWhy) tip(valueCell, kappaWhy);
           const tr = h(
             'tr',
@@ -3688,7 +3703,7 @@ function agreementSection(api: AppApi): Section {
               'data-item': g.type,
               'data-metric': g.metric,
               class: `${clickable ? 'is-clickable' : ''}${focus === rowKey ? ' is-focused' : ''}`,
-              title: g.values.length > 1 ? `n = ${g.values.length} · max ${fmtQuantity(q, Math.max(...g.values))}` : undefined,
+              title: g.values.length > 1 ? `n = ${g.values.length} · max ${fmtQuantity(q, Math.max(...g.values), u)}` : undefined,
               onclick: clickable ? () => api.focusAgreement(g.type, g.metric, a, b) : undefined,
             },
             h('td', {}, name),

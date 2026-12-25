@@ -509,8 +509,9 @@ function drawFigure(ctx: FigureContext, settings: FigureSettings, overlays: Figu
             const n: Vec3 = [a.startNormal[0] + t * (a.endNormal[0] - a.startNormal[0]), a.startNormal[1] + t * (a.endNormal[1] - a.startNormal[1]), a.startNormal[2] + t * (a.endNormal[2] - a.startNormal[2])];
             pts.push(vadd(base, n, lift));
           }
-          const r = runs(pts, false);
           const tip = visible(pts[24]) ? toPx(pts[24]) : null;
+          // both ends seen: the whole of it, though the surface may rise through it between them
+          const r = tip && visible(pts[0]) ? [pts.map(toPx)] : runs(pts, false);
           const back = toPx(pts[0]);
           if (r.length || tip) seen.arrows.add(k);
           return { runs: r, head: tip ? ([back[0], back[1], tip[0], tip[1]] as [number, number, number, number]) : null, color: a.color };

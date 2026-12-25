@@ -27,11 +27,12 @@ import { backRidges, faceOptions, faceOutlines, faceRank, facesOf, keyIndex, CUR
 import { parseDefaultFrame, parseGmConfig, parseProjectFile, parseSampling, serializeProject, upgradeDerived, type ProjectFile } from '../core/schema';
 import { emptyProject, ProjectStore, type Change } from '../core/store';
 import { hasVector, retouchSettingsOf, scarsToCheck, type DefaultFrame, type SpecimenFrame, SAMPLING_KINDS, type RetouchAxisChoice, type Curve, type Measurement, type ProjectState, type Region, type RegionType, type Sampling, type SamplingKind, type Scar, type Section, type GmConfig, type MeshInfo, type TechnologicalAxis, type Vec3 } from '../core/types';
-import { autosaveAvailable, clearAutosave, readAutosave, readPref, writeAutosave, writePref } from '../io/autosave';
+import { autosaveAvailable, autosaveDownloaded, autosaveHolds, autosavesOf, clearAutosave, passAutosave, readPref, writeAutosave, writePref } from '../io/autosave';
 import { configurationCsv, coreFacesCsv, curveCsv, edgeAnglesCsv, edgeSinuosityCsv, flakeAnglesCsv, invasivenessCsv, retouchAnglesCsv, retouchRegionsCsv, retouchStationsCsv, flakesCsv, flakingSurfacesCsv, framesCsv, manualMeasurementsCsv, measurementsCsv, planesCsv, profileCsv, regionsCsv, relationsCsv, scarVectorCsv, seriesCsv, symmetryCsv, workingEdgesCsv, type CsvOptions } from '../io/csv';
-import { buildLoadedMesh, extensionOf, MeshLoadError, readMeshFile, type LoadedMesh } from '../io/loadMesh';
-import { APP_DIR, baseName, DEFAULT_FRAME_FILE, GM_CONFIG_FILE, SAMPLING_FILE, folderPicker, igesFor, freshFolder, legacyProjectPathFor, projectPathFor, specimenIds, timeStamp, workspaceFromFiles, workspaceFromHandle, type DirectoryHandle, type Workspace } from '../io/workspace';
-import { batchOutputsSteps, framesToCheck, gmExpected, gmOutputs, GM_FOLDER, batchSpecimens, isPrimary, resultsToMeasure, storedMeshResults, failuresCsv, manifestJson, savedMeasures, savedResultsUsable, withResults, withSampling, type BatchFailure, type BatchProject, type BatchSpecimen, type Manifest, type ModelMeasures } from '../io/batch';
+import { buildLoadedMesh, extensionOf, MeshLoadError, readMeshFile, SUPPORTED_EXTENSIONS, type LoadedMesh } from '../io/loadMesh';
+import { APP_DIR, BACKUPS_DIR, backupPathFor, baseName, DEFAULT_FRAME_FILE, GM_CONFIG_FILE, SAMPLING_FILE, folderPicker, igesFor, freshFolder, legacyProjectPathFor, modelPathOf, projectPathFor, specimenIds, timeStamp, workspaceFromFiles, workspaceFromHandle, type DirectoryHandle, type Workspace } from '../io/workspace';
+import { annotationsHash, annotationsText, asRead, modelFit, nothingAnnotated, ProjectFiles, readProjectText, withoutGivenFrame, type ProjectSave, type ProjectText, type ReadProject, type SaveOutcome } from '../io/projectFiles';
+import { batchOutputsSteps, framesToCheck, gmExpected, gmOutputs, GM_FOLDER, batchSpecimens, isPrimary, resultsToMeasure, storedMeshResults, failuresCsv, manifestJson, modelNames, savedMeasures, savedResultsUsable, withResults, withSampling, type BatchFailure, type BatchProject, type BatchSpecimen, type Manifest, type ModelMeasures } from '../io/batch';
 import { ProjectIndex, type IndexedProject } from '../io/projectIndex';
 import { createMeasurer, type MeshMeasurer } from '../io/meshMeasurer';
 import type { IgesCheck } from '../io/meshJobs';
@@ -68,7 +69,7 @@ import { expectedAngleRows, type ProjectResults } from '../compute/projectResult
 import { CoverageLayer, type CoverageItem, type CoverageRole } from '../render/coverageLayer';
 import { EdgeSectionPage } from './edgeSectionPage';
 import { gmListsSteps } from '../compute/gmLists';
-import { gmAnchorRows, gmAnchorsSteps, gmMissingInputs, gmSteps, ticked, type GmMesh, type GmMissing, type GmResult } from '../compute/gm';
+import { gmAnchorRows, gmAnchorsSteps, gmMissingInputs, gmSteps, ticked, type GmDetail, type GmMesh, type GmResult } from '../compute/gm';
 import { anchorsHashOf, gmCacheKey, gmConfigSummary, gmInUse, gmManifest, gmStanding, GM_TEMPLATE_PARAMETERS, layPatchSteps, regionsHashOf, sameGmConfig, usesTemplate, type GmStanding } from '../compute/gmTemplate';
 import { bandGroupsOf, curveSidesOf, faceContentsOf, faceCutsSteps, facePieces, fillLayersOf, freeFacesOf, inLowerLayer, joinedCurvesSteps, projectLayersSteps, regionFitsSteps, regionPieces, regionSourceOf, retouchLayerPieces, scarPiecesOf, startRegionsOf, STATION_SIDE_PARAMETERS, stationRegionsOf, stationSideDistance, upperBordersOf, upperComponentsOf, upperFacesOf, type FaceContent, type FaceCuts, type FreeFace, type MeshFinder, type RegionLayers, type StartRegion, type StationRegions, type UpperFaces } from '../compute/projectRegions';
 import { TPS_PARAMETERS } from '../compute/tps';
@@ -137,16 +138,17 @@ import type { EdgeEnd, ToolContext } from '../tools/tool';
 import { ToolController } from '../tools/toolController';
 import { APP_MODES, type AppApi, type AppMode, type CurveEndInfo, type EdgeChartMethod, type ConfigPick, type ConfigStatus, type DisplayAspect, type DisplaySettings, type DistanceInfo, type SamplingInfo } from './appApi';
 import { PREVIEW_SIMPLIFY, simplifySteps, type SimplifiedMesh } from '../compute/simplify';
-import { fmtCount, fmtNum, fmtQuantity, MISSING, mmPerUnit, quantityUnit, type Quantity } from '../core/format';
+import { fmtCount, fmtQuantity, fmtSampling, MISSING, mmPerUnit, quantityUnit, type Quantity } from '../core/format';
 import { numRow, rowCells, segmented, softSet, textRow, textValueRow } from './controls';
 import { floatingPanel } from './floatingPanel';
 import { Popovers, onViewport } from './popover';
 import { clear, h, icon, icon20, ICONS, ICONS20 } from './dom';
-import { BUSY_LOGO_AFTER_MS, Feedback } from './feedback';
+import { BUSY_LOGO_AFTER_MS, Feedback, type ChoiceButton } from './feedback';
 import { BRAND, brandEl, svgFrom } from './brand';
 import { aboutPanel, appInfo } from './about';
 import { dateLocale, getLang, htmlLang, langInfo, LANGS, onLangChange, setLang, t, tl } from './i18n';
-import { buildSidebar, fieldText, gmToCheck, popOffText, type RefreshKind, type Sidebar } from './sidebar';
+import { reasonText } from './reasons';
+import { buildSidebar, fieldText, gmLacking, gmToCheck, popOffText, type RefreshKind, type Sidebar } from './sidebar';
 import { buildStartPage, RINGS, type StartPage } from './startPage';
 import { getTheme, onThemeChange, toggleThemeFrom } from './theme';
 import { tip, tips } from './tooltip';
@@ -309,15 +311,54 @@ function loadMode(): AppMode {
   return (APP_MODES as readonly string[]).includes(saved) ? (saved as AppMode) : 'annotate';
 }
 
-/** "3 arrows · 2 curves" for toasts and dialogs. */
+/** "3 arrows · 2 curves" for toasts and dialogs: how many there are of each kind; where there is none of these, but something else was done, that. */
 function countsText(state: Readonly<ProjectState>): string {
-  const arrows = state.scars.length, curves = state.curves.length, measures = state.measurements.length;
-  const parts: string[] = [];
-  if (arrows > 0 || (curves === 0 && measures === 0)) parts.push(t('count.arrows', { n: arrows }));
-  if (curves > 0) parts.push(t('count.curves', { n: curves }));
-  if (measures > 0) parts.push(t('count.measurements', { n: measures }));
-  return parts.join(' · ');
+  const counted = [['arrows', state.scars], ['curves', state.curves], ['regions', state.regions], ['landmarks', state.landmarks], ['measurements', state.measurements], ['planes', state.planes]] as const;
+  const parts = counted.flatMap(([kind, list]) => (list.length ? [t(`count.${kind}`, { n: list.length })] : []));
+  return parts.join(' · ') || (nothingAnnotated(state) ? t('count.arrows', { n: 0 }) : t('count.other'));
 }
+
+/** What a dialog says, line by line; `file`: the path it is about, first. */
+const dialogLines = (file: string | null, ...lines: Array<string | null | false>): HTMLElement =>
+  h('div', {}, file ? h('p', { class: 'mono dlg-file' }, file) : null, ...lines.filter((x) => !!x).map((x) => h('p', {}, x as string)));
+
+/** Another model was asked for while this one was being read: it is of no use any more. */
+class Overtaken extends Error {}
+
+/** Why a model could not be opened. */
+function openingError(e: unknown): string {
+  const key = e instanceof MeshLoadError ? ({ unsupported: 'error.unsupported', pointcloud: 'error.pointcloud', empty: 'error.empty', coarse: 'error.coarse', parse: 'error.parse' } as const)[e.code] : 'error.parse';
+  return t(key, { msg: e instanceof Error ? e.message : String(e) });
+}
+
+/** A project file of the folder to be written, and what follows once it is. */
+interface FolderSave extends ProjectSave {
+  file: ProjectFile;
+  written: () => void;
+}
+
+/** What the folder holds of a model about to open. */
+interface FoundProject {
+  /** Its project file, as it is on the disk now. */
+  disk: ProjectText;
+  /** The annotations made on this very model; `waiting`: they are later than the file, which could not be written yet. */
+  kept: ProjectState | null;
+  waiting: boolean;
+  /** Else those that were made on another model kept in its place (it was exported anew). */
+  other: ReadProject | null;
+  /** Why the project file cannot be read. */
+  trouble: string | null;
+}
+
+/** A project file opened by the user, with where Save writes it again. */
+interface OpenedProject {
+  state: ProjectState;
+  handle: ProjectFileHandle | null;
+}
+
+const NO_PROJECT: ProjectText = { kind: 'none' };
+/** What could not be written into the folder is tried again after this long. */
+const RETRY_FOLDER_MS = 5000;
 
 /** A press this near a station's point takes it, in pixels. */
 const STATION_REACH_PX = 24;
@@ -550,18 +591,41 @@ export class App implements AppApi {
   /** The agreement row shown in 3D and the item it shows for each observer (by observer id). */
   private agreementFocused: { key: string; items: Map<string, string> } | null = null;
   private workspace: Workspace | null = null;
-  /** The workspace model that is open (−1: none, or a model opened from elsewhere). */
-  private wsIndex = -1;
-  /** The path of the model on screen in the open folder (null: not opened from it); another file there may be the same model (the same bytes). */
+  /** The open folder's project files: all that is written of them goes through here (with `workspace`). */
+  private files: ProjectFiles<FolderSave> | null = null;
+  /**
+   * The path of the model on screen in the open folder (null: not opened from it); another file there may be the same model (the same bytes).
+   * Set as the model comes on screen, never before: where its annotations are written follows from it alone.
+   */
   private modelPath: string | null = null;
+  /** The number of the last opening asked for: one still under way when another is asked for is given up. */
+  private openToken = 0;
+  /** The folder's model being opened, and the last one that could not be (null: none): stepping goes on from there. */
+  private opening: string | null = null;
+  private notOpened: string | null = null;
   private folderSaveTimer = 0;
+  private retryTimer = 0;
+  /** The folder could not be written to, and that was said: not again before it can. */
+  private folderTrouble = false;
+  /** The user is being asked which stays, the annotations on the screen or those another window or computer has put into the project file; or has put it off (until Save, or the model is opened again). */
+  private askingWhich = false;
+  private putOff = false;
+  /** The project file the open model had under another name or in another place: it goes into the backups with the next write (`ProjectSave.retire`). */
+  private retiring: string | null = null;
+  /** The annotations of the open model's project file as last read or written, hashed (null: it has none): what an autosave's changes were made on. */
+  private baseHash: string | null = null;
+  /** The state right after the folder's default frame was given on opening, while it is all that was done. */
+  private givenAt = -1;
+  /** A batch run gives a default frame for its figure alone: nothing of it is kept. */
+  private borrowing = false;
+  /** What a batch run has put aside of the screen (`rememberScreen`) is in no file, nor in the browser's autosave. */
+  private asideUnkept = false;
   /** Specimen ID of each model of the folder (by path), and the file names several models share. */
   private wsIds = new Map<string, string>();
   private wsDuplicates: Array<{ name: string; files: string[] }> = [];
   /** The folder's project files by model checksum (read the first time a batch or a comparison needs them). */
   private projectIndex: ProjectIndex | null = null;
-  /** Read-only folder: the project of each model edited in this session (JSON), and those not downloaded since. */
-  private sessionProjects = new Map<string, string>();
+  /** Read-only folder: the models edited in this session and not downloaded since (their projects are the folder's `session`). */
   private undownloaded = new Set<string>();
   private batch: { kind: 'measure' | 'figures'; done: number; total: number; failed: number; cancelled: boolean; started: number; pausedMs: number; pausedAt: number | null } | null = null;
   private batchTimer = 0;
@@ -595,30 +659,27 @@ export class App implements AppApi {
   private curvBusy = false;
   /** Background computations asked for and not begun yet, by what they compute. */
   private readonly waiting = new Map<string, number>();
-  private pendingProject: ProjectState | null = null;
+  /** A project opened before its model: it is the next model's, if that is the one it was made on. */
+  private pendingProject: OpenedProject | null = null;
   /**
    * The file the open model's project is saved into: chosen in the save dialog, opened or dropped (File System Access
    * API). It belongs to the model by its checksum; `granted`: may be written without asking first.
    */
   private projectHandle: { handle: ProjectFileHandle; sha256: string; granted: boolean } | null = null;
-  /** The handle of the project waiting in `pendingProject`: the model's once that model has opened. */
-  private pendingHandle: ProjectFileHandle | null = null;
+  /** Writes into such files: each waits for the one before, so that a file ends up with what was saved last. */
+  private fileWriting: Promise<unknown> = Promise.resolve();
   /** This browser can only download project files: said with the first download of the session. */
   private downloadNoted = false;
   private lastHover: SurfaceHit | null = null;
   private autosaveTimer = 0;
   private readonly autosaveOk = autosaveAvailable();
   private autosaveWarned = false;
-  /** The last autosave could not be written (the browser's storage is full). */
-  private autosaveFailed = false;
-  /** Edits since the project file was last written (downloaded; in a read-only folder, kept for the session): what would be lost. */
+  /** Edits since the project file was last written (downloaded; in a read-only folder, kept for the session). */
   private unsaved = false;
   /** The results the project file holds (`derived`) that were asked for and are not out yet, by what is computed; one whose computation failed stays. */
   private readonly due = new Map<StoredResult, { failed: boolean }>();
   /** What was last written of the open model (its project file, its copy in this session, or the autosave) was written before its results were out: it is written again when they are (opening one writes nothing). */
   private savedUnfinished = false;
-  /** The last write of a project into the folder: each waits for the one before, so that the file ends up with the last. */
-  private folderWriting: Promise<void> = Promise.resolve();
   private closeItem: HTMLButtonElement | null = null;
   private occlusionDirty = true;
   private lastOcclusion = 0;
@@ -1175,9 +1236,12 @@ export class App implements AppApi {
     this.wireFiles();
     this.wireKeyboard();
     window.addEventListener('pagehide', () => this.flushAutosave());
-    // a read-only folder keeps this session's edits in memory only: ask before they go
+    // edits that are in memory only (a read-only folder's, or those the browser cannot hold): ask before they go
     window.addEventListener('beforeunload', (e) => {
-      if (!this.lossOnLeaving()) return;
+      this.flushAutosave();
+      const loss = this.lossOnLeaving();
+      void this.flushFolderSave();
+      if (!loss) return;
       e.preventDefault();
       e.returnValue = '';
     });
@@ -1924,7 +1988,7 @@ export class App implements AppApi {
         // three right-aligned columns of fixed width, so the reading does not jump
         const u = quantityUnit('coord', this.store.state.specimen.unit);
         for (const [k, v] of [['x', hit.point.x], ['y', hit.point.y], ['z', hit.point.z]] as const)
-          this.coordEl.append(h('span', { class: 'coord-k' }, k), h('span', { class: 'coord-v' }, fmtQuantity('coord', v)));
+          this.coordEl.append(h('span', { class: 'coord-k' }, k), h('span', { class: 'coord-v' }, fmtQuantity('coord', v, this.store.state.specimen.unit)));
         if (u) this.coordEl.append(h('span', { class: 'unit' }, ` ${u}`));
       } else if (m) {
         this.coordEl.textContent = t('status.mesh', { v: fmtCount(m.vertexCount), t: fmtCount(m.triangleCount) });
@@ -2036,11 +2100,12 @@ export class App implements AppApi {
     }
     if (['scars', 'sequences', 'reset'].includes(c.kind)) this.updateSequenceBar();
     this.relationChip?.update();
-    const wasUnsaved = this.unsaved;
-    this.unsaved = c.kind !== 'reset';
-    // a read-only folder: the first edit makes something to download
-    if (this.unsaved && !wasUnsaved && this.workspace && !this.workspace.writable) this.sidebar.refresh('workspace');
-    if (c.kind !== 'reset') {
+    if (c.kind === 'reset') this.unsaved = false;
+    else if (!this.borrowing) {
+      const first = !this.unsaved;
+      this.unsaved = true;
+      // a read-only folder: the first edit makes something to download
+      if (first && this.workspace && !this.workspace.writable) this.sidebar.refresh('workspace');
       this.scheduleAutosave();
       this.scheduleFolderSave();
     }
@@ -2294,7 +2359,8 @@ export class App implements AppApi {
     const sides = ref && this.symmetry.hasSource(ref.id) ? this.symmetry.shown(ref, this.loaded?.offset ?? null) : null;
     if (!this.measureBase || (sides && !sides.done.sides)) return 'computing';
     if (this.measureBase.topology.closed === false) return 'not_closed';
-    return sides?.now?.reasons.volume === 'curve_crosses' ? 'curve_crosses' : 'split_invalid';
+    const why = sides?.now?.reasons.volume;
+    return why === 'curve_crosses' || why === 'negative_volume' ? why : 'split_invalid';
   }
 
   symmetryUpHint(curveId: string): Vec3 {
@@ -2798,7 +2864,7 @@ export class App implements AppApi {
     const v = measurementValue(m);
     if (m.type === 'angle') return `${fmtQuantity('angle', v)}°`;
     const u = measurementUnit(m, this.store.state.specimen.unit);
-    return `${fmtQuantity('length', v)}${u ? ` ${u}` : ''}`;
+    return `${fmtQuantity('length', v, u)}${u ? ` ${u}` : ''}`;
   }
 
   autoMeasurements(): AutoMeasurements | null {
@@ -2965,14 +3031,22 @@ export class App implements AppApi {
     }
   }
 
-  /** The folder's default frame for the model just opened, when it wants one (core/actions.ts `applyDefaultFrame`); the view stays as it is. */
-  private async giveDefaultFrame(): Promise<void> {
+  /** The folder's default frame for the model just opened, when it wants one (core/actions.ts `applyDefaultFrame`); the view stays as it is. `borrowed`: for the figure of a batch run, and nowhere kept. */
+  private async giveDefaultFrame(borrowed = false): Promise<void> {
     const source = this.defaultFrame();
-    if (source === 'none' || !this.workspace || this.wsIndex < 0 || !wantsDefaultFrame(this.store.state)) return;
+    if (source === 'none' || this.modelPath === null || !wantsDefaultFrame(this.store.state)) return;
     const loaded = this.loaded;
     const c = this.modelCentre();
     const frame = source === 'normals' ? await this.frameByNormals() : source === 'vertices' ? await this.frameByVertices() : c && storedFrame(modelFileFrame(c), frameFrom('model'));
-    if (frame && this.loaded === loaded) applyDefaultFrame(this.store, frame);
+    if (!frame || this.loaded !== loaded) return;
+    const first = !this.unsaved;
+    this.borrowing = borrowed;
+    try {
+      applyDefaultFrame(this.store, frame);
+    } finally {
+      this.borrowing = false;
+    }
+    if (first) this.givenAt = this.store.history.stateId;
   }
 
   turnFrame(deg: number, base?: number[], axis: FrameAxis = 'z'): void {
@@ -4554,7 +4628,7 @@ export class App implements AppApi {
     // (a flake's own grids are told by what is stored of the configuration)
     this.gm = byTemplate || !this.isFlake() ? { ...result, key: gmCacheKey(st) } : result;
     this.gmDoneKey = key;
-    if (this.workspace && this.wsIndex >= 0) this.gmSeen.set(this.workspace.meshes[this.wsIndex], gmStanding(this.gm));
+    if (this.modelPath !== null) this.gmSeen.set(this.modelPath, gmStanding(this.gm));
     this.syncGmLayer();
     this.sidebar.refresh('landmarks');
     this.updateStatus();
@@ -4592,8 +4666,7 @@ export class App implements AppApi {
     const t = st.gm.template;
     if (!t) return null;
     if (st.mesh?.sha256 === t.sha256) return st;
-    const i = this.workspace?.meshes.indexOf(t.file) ?? -1;
-    return i >= 0 ? (this.modelProject(t.file, i)?.state ?? null) : null;
+    return this.workspace?.meshes.includes(t.file) ? (this.modelProject(t.file)?.state ?? null) : null;
   }
 
   /** How the template stands, for the panel; null without one. */
@@ -4656,13 +4729,13 @@ export class App implements AppApi {
       const from = { anchorsHash: anchorsHashOf(gmAnchorRows(st).rows.map((r) => r.point)), regionsHash: regionsHashOf(st) };
       const anchors = await runSliced(gmAnchorsSteps(st, sides));
       if (!same()) return;
-      const lacks: Array<{ code: GmMissing; name: string }> = [...(anchors.details ?? []), ...anchors.missing.filter((m) => !(anchors.details ?? []).some((d) => d.code === m)).map((code) => ({ code, name: '' }))];
+      const lacks: GmDetail[] = [...(anchors.details ?? []), ...anchors.missing.filter((m) => !(anchors.details ?? []).some((d) => d.code === m)).map((code) => ({ code, name: '' }))];
       const found = asked.map((p) => {
         const f = source.find(p.regionType);
         if ('reason' in f) lacks.push({ code: f.reason, name: p.regionType });
         return f;
       });
-      if (lacks.length) return without(t('gm.template.cannot', { what: lacks.map((d) => t(`gm.missing.${d.code}`, { name: d.name })).join(', ') }));
+      if (lacks.length) return without(t('gm.template.cannot', { what: lacks.map((d) => gmLacking(d, st.specimen.type)).join(', ') }));
       const seed = st.gm.template?.sha256 === sha256 ? st.gm.template.seed + 1 : GM_TEMPLATE_PARAMETERS.SEED_START;
       const patches: NonNullable<GmConfig['template']>['patches'] = [];
       for (const [i, p] of asked.entries()) {
@@ -4682,8 +4755,9 @@ export class App implements AppApi {
 
   async useAsGmTemplate(): Promise<void> {
     const { landmarks, curves, patches } = this.store.state.gm;
-    if (landmarks.length + curves.length + patches.length && !(await this.feedback.confirm(t('gm.replace.title'), t('gm.replace.body'), t('gm.replace.yes')))) return;
-    await this.layGmTemplate(true);
+    const loaded = this.loaded;
+    if (landmarks.length + curves.length + patches.length && !(await this.feedback.confirm(t('gm.replace.title'), t('gm.replace.body'), t('gm.replace.yes'), undefined, { about: 'model' }))) return;
+    if (this.loaded === loaded) await this.layGmTemplate(true);
   }
 
   gmLayingNow(): boolean {
@@ -4699,10 +4773,10 @@ export class App implements AppApi {
     }
   }
 
-  /** In a folder the configuration is the folder's: kept in its file (read-only folder: for the session, and with the projects to download). */
+  /** In a folder the configuration is the folder's: kept in its file (read-only folder: for the session, and with the projects to download). A model from elsewhere has its own. */
   private keepFolderGm(): void {
     const ws = this.workspace;
-    if (!ws) return;
+    if (!ws || this.modelPath === null) return;
     const config = structuredClone(this.store.state.gm);
     if (JSON.stringify(config) === JSON.stringify(this.folderGm)) return;
     this.folderGm = config;
@@ -4725,10 +4799,10 @@ export class App implements AppApi {
    */
   private async gmOfFolder(specimens: BatchSpecimen[], config: GmConfig, measurer: MeshMeasurer, failures: BatchFailure[]): Promise<void> {
     const ws = this.workspace!;
-    const start = this.wsIndex;
     const summary = gmConfigSummary(config);
     const there = !config.template || ws.meshes.includes(config.template.file);
-    let opened = false;
+    /** Puts back what was on the screen, once a model had to be opened. */
+    let back: (() => void) | null = null;
     for (const s of specimens) {
       const type = s.state.specimen.type;
       s.state = { ...s.state, gm: config };
@@ -4743,11 +4817,11 @@ export class App implements AppApi {
         continue;
       }
       if (byTemplate || type !== 'flake') {
-        const key = gmCacheKey(s.state);
-        if (s.gm?.key === key) continue;
-        const i = ws.meshes.indexOf(s.file);
-        if (i < 0) continue;
-        if (this.gm?.key === key && this.wsIndex === i) {
+        const key = gmCacheKey(s.state), { gm } = s;
+        // (but for one made when an annotation that counts as lacking now did not)
+        if (gm?.key === key && gmMissingInputs(s.state).every((m) => gm.missing.includes(m))) continue;
+        if (!ws.meshes.includes(s.file)) continue;
+        if (this.gm?.key === key && this.modelPath === s.file) {
           s.gm = { config: summary, ...this.gm };
           continue;
         }
@@ -4763,19 +4837,20 @@ export class App implements AppApi {
         continue;
       }
       if (s.gm && sameGmConfig(s.gm.config, config, type)) continue;
-      const i = ws.meshes.indexOf(s.file);
-      if (i < 0) continue;
-      opened = true;
-      await this.openWorkspaceMesh(i, true);
-      await this.settled();
-      await this.gmSettled();
-      if (this.gm && this.wsIndex === i) s.gm = { config: summary, ...this.gm };
+      if (!ws.meshes.includes(s.file)) continue;
+      back ??= await this.rememberScreen();
+      const trouble = await this.openFolderModel(s.file, true);
+      if (!trouble) {
+        await this.settled();
+        await this.gmSettled();
+      }
+      if (this.gm && !trouble && this.modelPath === s.file) s.gm = { config: summary, ...this.gm };
       else {
         s.gm = null;
-        failures.push({ file: s.file, reason: 'The points for geometric morphometrics could not be made.' });
+        failures.push({ file: s.file, reason: trouble ?? 'The points for geometric morphometrics could not be made.' });
       }
     }
-    if (opened && start >= 0) await this.openWorkspaceMesh(start, true);
+    back?.();
   }
 
   retouchAngleResult(curveId: string): RetouchAngleResult | null {
@@ -4883,10 +4958,10 @@ export class App implements AppApi {
     else this.updateProfile();
   }
 
-  /** In a folder these settings are the folder's: kept in their file (read-only folder: for the session, and with the projects to download). */
+  /** In a folder these settings are the folder's: kept in their file (read-only folder: for the session, and with the projects to download). A model from elsewhere has its own. */
   private keepFolderSampling(): void {
     const ws = this.workspace;
-    if (!ws) return;
+    if (!ws || this.modelPath === null) return;
     const sampling = structuredClone(this.store.state.sampling);
     if (JSON.stringify(sampling) === JSON.stringify(this.folderSampling)) return;
     this.folderSampling = sampling;
@@ -5230,7 +5305,7 @@ export class App implements AppApi {
     const detail = s ? this.stationDetail(s.curveId, s.k) : null;
     const point = s ? this.edgeResults.get(s.curveId)?.result?.stations[s.k]?.point : null;
     const noStation = point ? 'no_retouch_on_edge' : 'section_misses_curve';
-    const entry = (id: string, label: string, kind: Quantity, v: number | null | undefined, why: string | null, note?: string): SectionReading => ({ id: `retouch-read-${id}`, label: t(label), value: fmtQuantity(kind, v), unit: quantityUnit(kind, u), why: v === null || v === undefined ? t(`retouch.empty.${why ?? noStation}`) : null, note });
+    const entry = (id: string, label: string, kind: Quantity, v: number | null | undefined, why: string | null, note?: string): SectionReading => ({ id: `retouch-read-${id}`, label: t(label), value: fmtQuantity(kind, v, u), unit: quantityUnit(kind, u), why: v === null || v === undefined ? reasonText(this, `retouch.empty.${why ?? noStation}`) : null, note });
     const surface = detail?.reason ?? null;
     const giur = detail?.giurReason ?? null;
     const faces = row && row.depth_dorsal === null ? 'no_faces' : null;
@@ -5263,7 +5338,7 @@ export class App implements AppApi {
             curveId: s.curveId,
             station: s.k,
             count: edge.stations.length,
-            position: `${fmtNum(at.position, 1)} / ${fmtNum(edge.length, 1)}${st.specimen.unit ? ` ${st.specimen.unit}` : ''}`,
+            position: `${fmtSampling(at.position, st.specimen.unit, 1)} / ${fmtSampling(edge.length, st.specimen.unit, 1)}${st.specimen.unit ? ` ${st.specimen.unit}` : ''}`,
             edge: this.workingEdgeAt(s.curveId, at.position),
             model: this.stationModel(this.fitTyped),
             unit: mm !== null ? st.specimen.unit : null,
@@ -6374,15 +6449,21 @@ export class App implements AppApi {
 
   /** File ▸ Import scar vectors (IGES): read it; a file imported into this specimen before is imported again only when asked. */
   private async importIgesFile(file: File): Promise<void> {
-    if (!this.hasMesh() || this.batch) return;
+    const loaded = this.loaded;
+    if (!loaded || this.batch) return;
     const iges = await this.readIgesFile(file);
-    if (!iges || !this.hasMesh()) return;
+    if (!iges || this.loaded !== loaded) return;
     if (this.store.state.imports.some((r) => r.sha256 === iges.sha256)) {
-      const choice = await this.feedback.choose(t('import.again.title'), t('import.again.body', { file: iges.name }), [
-        { id: 'cancel', label: t('dlg.cancel') },
-        { id: 'again', label: t('import.again.yes'), kind: 'primary' },
-      ]);
-      if (choice !== 'again') return;
+      const choice = await this.feedback.choose(
+        t('import.again.title'),
+        t('import.again.body', { file: iges.name }),
+        [
+          { id: 'cancel', label: t('dlg.cancel') },
+          { id: 'again', label: t('import.again.yes'), kind: 'primary' },
+        ],
+        { about: 'model' },
+      );
+      if (choice !== 'again' || this.loaded !== loaded) return;
     }
     this.startAlign(iges);
   }
@@ -6474,7 +6555,7 @@ export class App implements AppApi {
     const ws = this.workspace;
     if (!ws || !ws.has(igesPath)) return;
     const iges = await this.readIgesFile(await ws.read(igesPath));
-    if (iges && this.workspace === ws && this.wsIndex >= 0 && ws.meshes[this.wsIndex] === path) this.startAlign(iges, path);
+    if (iges && this.workspace === ws && this.modelPath === path) this.startAlign(iges, path);
   }
 
   // ------------------------------------------------------------ workspace
@@ -6482,31 +6563,32 @@ export class App implements AppApi {
   workspaceInfo(): { name: string; writable: boolean; meshes: string[]; index: number; started: boolean[]; toAlign: boolean[]; types: Array<SpecimenType | null>; completion: Array<{ done: number; total: number } | null>; gm: Array<GmStanding | null>; template: string | null; framesToCheck: boolean[]; undownloaded: number } | null {
     const ws = this.workspace;
     if (!ws) return null;
-    const models = ws.meshes.map((p, i) => this.modelProject(p, i));
-    return { name: ws.name, writable: ws.writable, meshes: ws.meshes, index: this.wsIndex, started: ws.meshes.map((p) => this.started(p)), toAlign: ws.meshes.map((p) => this.pendingAlign.has(p)), types: models.map((m) => m?.state.specimen.type ?? null), completion: models.map((m) => {
+    const models = ws.meshes.map((p) => this.modelProject(p));
+    return { name: ws.name, writable: ws.writable, meshes: ws.meshes, index: this.modelPath === null ? -1 : ws.meshes.indexOf(this.modelPath), started: ws.meshes.map((p) => this.started(p)), toAlign: ws.meshes.map((p) => this.pendingAlign.has(p)), types: models.map((m) => m?.state.specimen.type ?? null), completion: models.map((m) => {
       if (!m) return null;
       const { done, total } = annotationStatus(m.state, m.regions);
       return { done, total };
-    }), gm: ws.meshes.map((p, i) => this.modelGm(p, i)), template: this.store.state.gm.template?.file ?? this.folderGm?.template?.file ?? null, framesToCheck: models.map((m) => m?.state.specimen.frame?.checked === false), undownloaded: this.undownloadedCount() };
+    }), gm: ws.meshes.map((p) => this.modelGm(p)), template: this.store.state.gm.template?.file ?? this.folderGm?.template?.file ?? null, framesToCheck: models.map((m) => m?.state.specimen.frame?.checked === false), undownloaded: this.undownloadedCount() };
   }
 
   /** How a model's points stand, as far as they are known, when points have been asked for (null: they have not, or there is no project). */
-  private modelGm(path: string, i: number): GmStanding | null {
-    const m = this.modelProject(path, i);
+  private modelGm(path: string): GmStanding | null {
+    const m = this.modelProject(path);
     const config = this.folderGm ?? this.store.state.gm;
     if (!m || !gmInUse(config, m.state.specimen.type)) return null;
-    if (i === this.wsIndex && this.hasMesh()) return gmStanding(this.gm);
+    if (path === this.modelPath) return gmStanding(this.gm);
     const seen = this.gmSeen.get(path);
     if (seen) return seen;
     const index = this.projectIndex;
     const stored = (index?.get(projectPathFor(path)) ?? index?.get(legacyProjectPathFor(path)))?.derived.gm as GmDerived | null | undefined;
-    // points made by another configuration say nothing of this one
-    return gmStanding(stored && sameGmConfig(stored.config, config, m.state.specimen.type) ? stored : null);
+    // points made by another configuration say nothing of this one, nor do any where an annotation it needs lacks
+    const { state } = m;
+    return gmStanding(stored && sameGmConfig(stored.config, config, state.specimen.type) && !gmMissingInputs({ ...state, gm: config }).length ? stored : null);
   }
 
   /** The open model's project, or what its project file holds, with the regions found on the mesh, as far as they are known (null: no project, or none read yet). */
-  private modelProject(path: string, i: number): { state: Readonly<ProjectState>; regions: ReadonlyArray<{ type: string; area: number | null }> | null } | null {
-    if (i === this.wsIndex && this.hasMesh()) return { state: this.store.state, regions: this.regions?.results ?? [] };
+  private modelProject(path: string): { state: Readonly<ProjectState>; regions: ReadonlyArray<{ type: string; area: number | null }> | null } | null {
+    if (path === this.modelPath) return { state: this.store.state, regions: this.regions?.results ?? [] };
     const index = this.projectIndex;
     const file = index?.get(projectPathFor(path)) ?? index?.get(legacyProjectPathFor(path));
     if (!file) return null;
@@ -6514,10 +6596,13 @@ export class App implements AppApi {
     return { state: file.state, regions: Array.isArray(stored) && stored.length ? (stored as Array<{ type: string; area: number | null }>) : null };
   }
 
-  /** A model has a project (in the folder, from an earlier version next to it, or edited in this session); none are read for this. */
+  /** The project file a model has in the folder: its own (a read-only folder's of this session too), else one from an earlier version next to it (null: none); none are read for this. */
+  private projectOf(path: string): string | null {
+    return [projectPathFor(path), legacyProjectPathFor(path)].find((p) => this.workspace?.has(p)) ?? null;
+  }
+
   private started(path: string): boolean {
-    const ws = this.workspace;
-    return !!ws && (this.sessionProjects.has(path) || ws.has(projectPathFor(path)) || ws.has(legacyProjectPathFor(path)));
+    return this.projectOf(path) !== null;
   }
 
   /** Open a folder of models: writable through the File System Access API, else read from a directory upload. */
@@ -6525,29 +6610,37 @@ export class App implements AppApi {
     if (this.batch) return;
     const pick = folderPicker();
     if (pick) {
+      let ws: Workspace | null = null;
       try {
-        await this.useWorkspace(await workspaceFromHandle(await pick()));
-        return;
+        ws = await workspaceFromHandle(await pick());
       } catch (e) {
         if ((e as DOMException)?.name === 'AbortError') return;
         // not allowed here (e.g. inside a frame): read the folder instead
+      }
+      if (ws) {
+        await this.useWorkspace(ws);
+        return;
       }
     }
     this.folderInput.click();
   }
 
   private async useWorkspace(ws: Workspace): Promise<void> {
-    await this.flushFolderSave();
     if (!ws.meshes.length) {
       this.feedback.toast(t('workspace.empty', { name: ws.name }), 'warn');
       return;
     }
-    // edits of a read-only folder that were not downloaded would be lost with it
-    if (this.lossOnLeaving() && !(await this.feedback.confirm(t('dlg.closeModel.title'), t('dlg.closeModel.notDownloaded'), t('dlg.closeModel.yes'), t('dlg.cancel')))) return;
+    await this.flushFolderSave();
     // (with its place in the folder left)
     this.flushAutosave();
+    if (!(await this.mayLeave())) return;
+    this.stopOpening();
+    const token = this.openToken;
+    // (what is lost with it, the user has agreed to; what the browser holds is under its place in the folder left)
+    this.unsaved = false;
     this.workspace = ws;
-    this.wsIndex = -1;
+    this.files = new ProjectFiles<FolderSave>(ws);
+    this.folderTrouble = false;
     this.modelPath = null;
     this.projectHandle = null;
     this.updateStartPage();
@@ -6555,84 +6648,304 @@ export class App implements AppApi {
     this.wsIds = ids;
     this.wsDuplicates = duplicates;
     this.projectIndex = new ProjectIndex(() => ws.projects, async (p) => (await ws.read(p)).text());
-    this.sessionProjects.clear();
     this.undownloaded.clear();
     this.pendingAlign.clear();
     this.gmSeen.clear();
     this.folderSampling = await this.readFolderSampling(ws);
     this.folderGm = await this.readFolderGm(ws);
     this.folderFrame = await this.readFolderFrame(ws);
+    if (ws.unread.length) this.feedback.toast(t('workspace.unread', { names: `${ws.unread.slice(0, 5).join(', ')}${ws.unread.length > 5 ? ', …' : ''}` }), 'warn', 8000);
+    await this.offerNested(ws);
+    if (this.workspace !== ws) return;
     this.sidebar.refresh('workspace');
     // the list shows each model's type: every project file is read once, in the background
     const index = this.projectIndex;
     void index.ready().then(() => {
       if (this.projectIndex === index) this.sidebar.refresh('workspace');
     });
-    await this.openWorkspaceMesh(0);
+    if (token === this.openToken) await this.openWorkspaceMesh(0);
   }
 
-  /** The project files that may be model `path`'s, best first: edited in this session, in LithicAnalyst/projects, next to the model (earlier versions). */
-  private async folderProjects(path: string): Promise<ProjectState[]> {
-    const ws = this.workspace;
-    if (!ws) return [];
-    const out: ProjectState[] = [];
-    const session = this.sessionProjects.get(path);
-    if (session) out.push(parseProjectFile(JSON.parse(session)));
-    for (const p of [projectPathFor(path), legacyProjectPathFor(path)]) {
-      if (!ws.has(p)) continue;
-      // read once: what the index holds already is not read again
-      const known = this.projectIndex?.get(p);
-      try {
-        if (known) out.push(structuredClone(known.state));
-        else {
-          const raw: unknown = JSON.parse(await (await ws.read(p)).text());
-          out.push(parseProjectFile(raw));
-          this.projectIndex?.add(p, raw);
+  /** Subfolders that were opened by themselves before have project files of their own: copied, on the user's word, to where this folder keeps them, when it has none there. The files copied stay as they are. */
+  private async offerNested(ws: Workspace): Promise<void> {
+    const lacking = new Map<string, string[]>();
+    for (const { from, to } of ws.nested) if (!ws.has(to)) lacking.set(to, [...(lacking.get(to) ?? []), from]);
+    if (!lacking.size) return;
+    if (!(await this.feedback.confirm(t('dlg.nested.title'), t('dlg.nested.body', { n: lacking.size }), t('dlg.copy.button'), t('dlg.nested.no')))) return;
+    try {
+      for (const [to, froms] of lacking) {
+        // (two subfolders in one another may both have one for the same model: the later)
+        let best: { bytes: Uint8Array; modifiedAt: string } | null = null;
+        for (const from of froms) {
+          const bytes = await ws.bytesOf(from), read = froms.length > 1 ? readProjectText(bytes) : null;
+          const modifiedAt = read?.kind === 'project' ? read.state.modifiedAt : '';
+          if (bytes && (!best || modifiedAt > best.modifiedAt)) best = { bytes, modifiedAt };
         }
-      } catch (e) {
-        this.feedback.toast(t('error.project', { msg: `${p}: ${(e as Error).message}` }), 'error');
+        if (!best) continue;
+        await ws.write(to, best.bytes);
+        if (!ws.writable) this.undownloaded.add(modelPathOf(to) ?? to);
       }
+    } catch (e) {
+      this.feedback.toast(t('workspace.saveFailed', { msg: (e as Error).message }), 'error');
     }
-    return out;
   }
 
-  /** Open model `i` of the folder with its project (the first of its project files made on this very model). */
-  async openWorkspaceMesh(i: number, quiet = false): Promise<void> {
+  /** What the folder holds of a model, looked at now: another window or computer may have changed it since the folder was opened. */
+  private async findProject(path: string, sha256: string): Promise<FoundProject> {
+    const files = this.files!, index = this.projectIndex!;
+    const own = projectPathFor(path), old = legacyProjectPathFor(path);
+    const look = async (p: string): Promise<ProjectText> => {
+      let got: ProjectText;
+      try {
+        got = await files.look(p);
+      } catch (e) {
+        // (there, but it cannot be read now)
+        got = { kind: 'unreadable', bytes: new Uint8Array(), text: '', reason: (e as Error).message };
+      }
+      if (got.kind === 'project') index.add(p, structuredClone(got.raw));
+      else index.remove(p, got.kind === 'unreadable');
+      return got;
+    };
+    /** The annotations a file holds, where they were made on this very model. */
+    const made = (p: ProjectText): ProjectState | null => (p.kind === 'project' && p.sha256 === sha256 ? p.state : null);
+    const disk = await look(own);
+    // what this window could not write yet is later than the file
+    const waiting = files.waiting(path);
+    const unwritten = waiting ? readProjectText(new TextEncoder().encode(waiting.text)) : NO_PROJECT;
+    if (unwritten.kind === 'project') index.add(own, structuredClone(unwritten.raw));
+    const later = made(unwritten);
+    if (later) return { disk, kept: later, waiting: true, other: null, trouble: null };
+    const its = made(disk);
+    if (its) return { disk, kept: its, waiting: false, other: null, trouble: null };
+    const beside = this.workspace?.has(old) ? await look(old) : NO_PROJECT;
+    const trouble = disk.kind === 'unreadable' ? `${own}: ${disk.reason}` : disk.kind === 'none' && beside.kind === 'unreadable' ? `${old}: ${beside.reason}` : null;
+    const legacy = made(beside);
+    if (legacy) return { disk, kept: legacy, waiting: false, other: null, trouble };
+    // (one next to the model may be another file's of the same name: `a.stl` beside `a.ply`)
+    const other = [unwritten, disk, beside].find((p) => p.kind === 'project' && (p !== beside || p.state.mesh?.fileName === baseName(path)));
+    return { disk, kept: null, waiting: false, other: other?.kind === 'project' ? other : null, trouble };
+  }
+
+  /**
+   * The project made on this very model at a path where the folder no longer has a model: it was renamed or moved. Where the model it was
+   * made on is still there, this one is a copy, whose annotations are its own. The latest, where there are several.
+   */
+  private async movedProject(path: string, sha256: string): Promise<{ path: string; from: string; project: ReadProject } | null> {
+    const ws = this.workspace!, files = this.files!, index = this.projectIndex!;
+    const models = new Set(ws.meshes);
+    const gone = ws.projects.flatMap((p) => {
+      const from = modelPathOf(p);
+      return from === null || from === path || models.has(from) || ws.unread.some((d) => from.startsWith(`${d}/`)) ? [] : [{ path: p, from }];
+    });
+    await index.load(gone.map((g) => g.path));
+    // (other files kept in that folder, such as another annotator's, are named after no model)
+    const found = gone.filter((g) => index.get(g.path)?.sha256 === sha256 && index.get(g.path)!.state.mesh?.fileName === baseName(g.from));
+    found.sort((a, b) => (index.get(a.path)!.state.modifiedAt < index.get(b.path)!.state.modifiedAt ? 1 : -1));
+    for (const g of found) {
+      const project = await files.look(g.path).catch(() => NO_PROJECT);
+      if (project.kind === 'project' && project.sha256 === sha256 && !(await ws.exists(g.from))) return { ...g, project };
+    }
+    return null;
+  }
+
+  /** Open model `i` of the folder. */
+  async openWorkspaceMesh(i: number): Promise<void> {
+    const path = this.workspace?.meshes[i];
+    if (path !== undefined) await this.openFolderModel(path);
+  }
+
+  /**
+   * Open a model of the folder with its annotations (`takeUp`). One that cannot be read leaves the screen and the list as they are, and says why.
+   * `quiet`: a batch run's: nothing is asked, said or written, and a model whose project file cannot be used is not opened. Resolves with why it
+   * was not opened (null: it is on the screen).
+   */
+  private async openFolderModel(path: string, quiet = false): Promise<string | null> {
     const ws = this.workspace;
-    if (!ws || i < 0 || i >= ws.meshes.length) return;
-    await this.flushFolderSave();
-    const path = ws.meshes[i];
-    const projects = await this.folderProjects(path);
-    this.wsIndex = i;
-    await this.openMeshFile(await ws.read(path), { project: projects, quiet, specimenId: this.wsIds.get(path), path });
-    if (this.store.state.mesh?.fileName !== baseName(path)) this.wsIndex = -1;
+    if (!ws || !this.viewer) return t('batch.notOpened');
+    const current = await this.beginOpening(path);
+    let loaded: LoadedMesh, found: FoundProject;
+    let why = '';
+    try {
+      // (a batch run puts the screen back as it was)
+      if (!current() || !(quiet || (await this.mayDrop()))) throw new Overtaken();
+      loaded = await this.readModel(await ws.read(path), current);
+      found = await this.findProject(path, loaded.info.sha256);
+      if (!current()) throw new Overtaken();
+      if (quiet) why = this.unusable(found);
+    } catch (e) {
+      // (another was asked for meanwhile: that one has the word)
+      if (!current()) return t('batch.notOpened');
+      this.stopOpening();
+      if (e instanceof Overtaken) return t('batch.notOpened');
+      why = openingError(e);
+      if (quiet) return why;
+      this.notOpened = path;
+      this.feedback.toast(`${path}: ${why}`, 'error');
+      return why;
+    }
+    if (why) {
+      this.stopOpening();
+      return why;
+    }
+    this.opening = this.notOpened = null;
+    this.installMesh(loaded, this.wsIds.get(path), path);
+    this.feedback.busy(null);
+    if (quiet) {
+      // (one renamed: with the annotations it had, as the summary has them)
+      const kept = found.kept ?? (await this.movedProject(path, loaded.info.sha256))?.project.state;
+      if (kept) this.applyProject(structuredClone(kept), null);
+      await this.giveDefaultFrame(true);
+      return null;
+    }
+    this.saidLoaded(loaded, baseName(path));
     this.sidebar.refresh('workspace');
+    const begun = await this.takeUp(loaded, path, found);
+    if (this.loaded !== loaded) return null;
+    // a project opened before its model, which turns out to be this one
+    const pending = this.takePending(loaded);
+    if (pending) await this.replaceWith(pending.state, pending.handle);
+    if (this.loaded !== loaded) return null;
     // its IGES file to align: into that mode with it
     const iges = this.pendingAlign.get(path);
-    if (iges && !quiet && this.wsIndex === i) await this.alignFromFolder(path, iges);
-    if (this.wsIndex === i) await this.giveDefaultFrame();
+    if (iges) await this.alignFromFolder(path, iges);
+    if (begun && this.loaded === loaded) await this.giveDefaultFrame();
     // its file was written before its results were out: once they are, it is written again
     const kept = this.projectIndex?.get(projectPathFor(path));
-    if (quiet || this.wsIndex !== i || !kept?.derived.unfinished || kept.sha256 !== this.store.state.mesh?.sha256) return;
+    if (this.loaded !== loaded || !kept?.derived.unfinished || kept.sha256 !== loaded.info.sha256) return null;
     this.savedUnfinished = true;
     this.resultsIn();
+    return null;
+  }
+
+  /** Why the project file of a model cannot be used by a batch run, which has nobody to ask ('' : it can, or there is none). */
+  private unusable(found: FoundProject): string {
+    if (found.trouble) return found.trouble;
+    return found.other ? t('batch.otherModel', { file: found.other.state.mesh?.fileName ?? MISSING }) : '';
+  }
+
+  /**
+   * The annotations of the folder's model just put on the screen: changes of this window that still wait to be written; else the browser's autosave,
+   * where the user wants it back; else its project file's; else, on the user's word, those of the model it was exported from anew, or those it had
+   * under another name. False: nothing was decided on, or its file cannot be read: it stays as it is, and nothing is written, until it is worked on.
+   */
+  private async takeUp(loaded: LoadedMesh, path: string, found: FoundProject): Promise<boolean> {
+    const files = this.files!, { disk, kept, other } = found;
+    const there = () => this.loaded === loaded;
+    if (found.trouble) this.feedback.toast(t('error.project', { msg: found.trouble }), 'error');
+    if (kept && found.waiting) {
+      this.retiring = files.waiting(path)?.retire ?? null;
+      this.applyProject(kept, null);
+      this.notInFile();
+      return true;
+    }
+    // what is written from here on goes on from its file
+    const own = disk.kind === 'project' && disk.sha256 === loaded.info.sha256 ? disk : NO_PROJECT;
+    files.took(path, own);
+    this.baseHash = kept && annotationsHash(kept);
+    const saved = await this.autosaveToRestore(loaded, kept);
+    if (!there()) return false;
+    if (saved) {
+      this.applyProject(saved.state, null);
+      this.feedback.toast(t('toast.restored', { what: countsText(saved.state) }));
+      // (made on another version of the file, they take its place: that one goes into the backups)
+      files.took(path, own, !saved.goesOn);
+      this.notInFile();
+      return true;
+    }
+    if (kept) {
+      // whatever became of the autosave: an empty project here would be written over the file with the next edit
+      this.applyProject(kept, null);
+      return true;
+    }
+    if (other) {
+      // (with nothing in it, there is nothing to ask)
+      if (this.textHere(other.state) === this.textHere(this.store.state)) return true;
+      const choice = await this.askAboutOther(other, loaded.info);
+      if (!there() || !choice) return false;
+      if (choice === 'keep') {
+        this.applyProject(structuredClone(other.state));
+        this.notInFile();
+      }
+      return true;
+    }
+    if (found.trouble) return false;
+    const moved = await this.movedProject(path, loaded.info.sha256);
+    if (!there()) return false;
+    if (!moved) return true;
+    const choice = await this.feedback.choose(
+      t('dlg.moved.title'),
+      dialogLines(moved.from, countsText(moved.project.state)),
+      [
+        { id: 'new', label: t('dlg.restore.no') },
+        { id: 'use', label: t('dlg.moved.yes'), kind: 'primary' },
+      ],
+      { about: 'model' },
+    );
+    if (!there() || !choice) return false;
+    // (left where it is, the model would have two sets of rows in a summary)
+    this.retiring = moved.path;
+    if (choice === 'use') {
+      this.applyProject(structuredClone(moved.project.state));
+      this.notInFile();
+    }
+    return true;
+  }
+
+  /** The model was exported anew since it was annotated: whether its annotations are kept, told by how many there are and by what changed of the model. */
+  private askAboutOther(other: ReadProject, now: MeshInfo): Promise<string | null> {
+    const was = other.state.mesh, fit = modelFit(was, now), unit = quantityUnit('length', other.state.specimen.unit);
+    const size = (m: MeshInfo) => `${m.bboxMax.map((v, k) => fmtQuantity('length', v - m.bboxMin[k], unit)).join(' × ')} ${unit}`.trim();
+    const body = dialogLines(
+      null,
+      countsText(other.state),
+      was && fit.size && t(`dlg.other.size.${fit.size}`, { a: size(was), b: size(now) }),
+      fit.moved && t('dlg.other.place'),
+      was && fit.triangles && t(`dlg.other.triangles.${fit.triangles}`, { a: fmtCount(was.triangleCount), b: fmtCount(now.triangleCount) }),
+      !fit.fits && t('dlg.other.off'),
+    );
+    const keep: ChoiceButton = { id: 'keep', label: t('dlg.other.keep') }, anew: ChoiceButton = { id: 'new', label: t('dlg.restore.no') };
+    return this.feedback.choose(t('dlg.other.title'), body, fit.fits ? [anew, { ...keep, kind: 'primary' }] : [keep, { ...anew, kind: 'primary' }], { about: 'model' });
+  }
+
+  /** The annotations just put on the screen are in no file of this model yet: they count as unsaved, and in a folder they are written at once. */
+  private notInFile(): void {
+    this.unsaved = true;
+    this.store.history.markUnsaved();
+    this.scheduleAutosave();
+    if (this.modelPath !== null) void this.saveToFolder(false);
+  }
+
+  /** The annotations of a project as one text, as they would be on the screen for the open model: with the folder's settings where it is the folder's, and without a default frame nobody touched. */
+  private textHere(state: Readonly<ProjectState>): string {
+    const own = withoutGivenFrame(asRead(state));
+    return annotationsText(this.modelPath === null ? own : this.withFolderSettings(own));
+  }
+
+  /** The place in the list stepping goes on from: the model being opened, the last one that could not be, else the one on the screen (−1: none of the folder's). */
+  private stepFrom(): number {
+    const at = this.opening ?? this.notOpened ?? this.modelPath;
+    return at === null ? -1 : (this.workspace?.meshes.indexOf(at) ?? -1);
   }
 
   stepWorkspace(step: number): void {
     const ws = this.workspace;
     if (!ws || this.batch) return;
-    const i = Math.max(0, Math.min(ws.meshes.length - 1, (this.wsIndex < 0 ? 0 : this.wsIndex) + step));
-    if (i !== this.wsIndex) void this.openWorkspaceMesh(i);
+    const from = this.stepFrom();
+    const i = Math.max(0, Math.min(ws.meshes.length - 1, from + step));
+    if (i === from) return;
+    // back to the one on the screen: it is still there
+    if (ws.meshes[i] === this.modelPath) this.stopOpening();
+    else void this.openWorkspaceMesh(i);
   }
 
   /** The next model (after the open one, round to the start) without a project, or with an IGES file to align. */
   nextUnstarted(): void {
     const ws = this.workspace;
     if (!ws || this.batch) return;
-    const n = ws.meshes.length;
+    const n = ws.meshes.length, from = this.stepFrom();
     for (let k = 1; k <= n; k++) {
-      const i = ((this.wsIndex < 0 ? -1 : this.wsIndex) + k + n) % n;
-      if (i !== this.wsIndex && (!this.started(ws.meshes[i]) || this.pendingAlign.has(ws.meshes[i]))) {
+      const i = (from + k + n) % n, path = ws.meshes[i];
+      if (path !== this.modelPath && (!this.started(path) || this.pendingAlign.has(path))) {
         void this.openWorkspaceMesh(i);
         return;
       }
@@ -6644,18 +6957,25 @@ export class App implements AppApi {
    * File ▸ Import matching IGES (whole folder): each model's IGES file of the same name in its folder, read and judged (unit, and
    * whether it lies on the model) one model at a time in the batch worker; models whose project has that file imported already
    * are passed by. A summary, then on the user's word: those that lie on their model are imported into their projects (written
-   * as the folder's copy is, or kept for the session in a read-only folder), the others marked "to align", which opening one
-   * takes into the "Align vectors" mode with its file. Files that cannot be read are listed and leave the rest alone.
+   * as any project file of the folder is), the others marked "to align", which opening one takes into the "Align vectors" mode
+   * with its file. Files that cannot be read, and models whose project file cannot be used, are listed and leave the rest alone.
    */
   async importFolderIges(): Promise<void> {
-    const ws = this.workspace;
-    if (!ws || this.batch) return;
+    const ws = this.workspace, projects = this.files;
+    if (!ws || !projects || this.batch) return;
     await this.flushFolderSave();
-    this.keepSessionProject();
-    const index = this.projectIndex;
-    await index?.ready();
-    type Ready = { path: string; iges: IgesFile; check: IgesCheck; project: ProjectState | null; open: boolean };
+    type Ready = { path: string; iges: IgesFile; check: IgesCheck };
     const ready: Ready[] = [], toAlign: Array<{ path: string; igesPath: string; iges: IgesFile }> = [], failures: BatchFailure[] = [];
+    /** The annotations a model of the folder has now (null: none); one whose project file cannot be used is not added to. */
+    const present = async (path: string, sha: string): Promise<{ found: FoundProject | null; state: Readonly<ProjectState> | null }> => {
+      const found = await this.findProject(path, sha), why = this.unusable(found);
+      if (why) throw new Error(why);
+      if (this.modelPath === path && this.store.state.mesh?.sha256 === sha) return { found: null, state: this.store.state };
+      // (one of its own would hide the annotations it had under another name)
+      const moved = found.kept ? null : await this.movedProject(path, sha);
+      if (moved) throw new Error(`${t('dlg.moved.title')}: ${moved.from}`);
+      return { found, state: found.kept };
+    };
     let without = 0, already = 0;
     const host = this.startShown() ? this.startEl : this.viewportEl;
     const measurer = await createMeasurer(this.workerFactory());
@@ -6675,8 +6995,7 @@ export class App implements AppApi {
           if (!read.segments.length) throw new Error(t('import.none'));
           const iges: IgesFile = { name: file.name, sha256: await sha256Hex(buffer), read };
           const sha = await measurer.hash(i, await ws.read(path));
-          const open = i === this.wsIndex && this.hasMesh() && this.store.state.mesh?.sha256 === sha;
-          const project = open ? this.store.state : ((await this.folderProjects(path)).find((p) => p.mesh?.sha256 === sha) ?? null);
+          const { state: project } = await present(path, sha);
           if (project?.imports.some((r) => r.sha256 === iges.sha256)) {
             measurer.drop(i);
             already++;
@@ -6684,7 +7003,7 @@ export class App implements AppApi {
           }
           const unit = project?.specimen.unit ?? readPref('unit', this.store.state.specimen.unit || 'mm');
           const check = await measurer.iges(i, read.segments, headerFactor(igesUnitMm(read.units), unit));
-          if (check.judgement.aligned && check.arrows?.length) ready.push({ path, iges, check, project: open ? null : project, open });
+          if (check.judgement.aligned && check.arrows?.length) ready.push({ path, iges, check });
           else toAlign.push({ path, igesPath, iges });
         } catch (e) {
           measurer.drop(i);
@@ -6711,85 +7030,156 @@ export class App implements AppApi {
     const something = ready.length + toAlign.length > 0;
     const choice = await this.feedback.choose(t('import.folder.title'), body, something ? [{ id: 'cancel', label: t('dlg.cancel') }, { id: 'import', label: t('import.folder.import'), kind: 'primary' }] : [{ id: 'cancel', label: t('dlg.close') }]);
     if (choice !== 'import' || this.workspace !== ws) return;
-    let opened: { path: string; iges: IgesFile } | null = null;
-    for (const r of ready) {
-      const j = r.check.judgement;
-      const record = { kind: 'iges-scars' as const, file: r.iges.name, sha256: r.iges.sha256, unitsFlag: r.iges.read.units.flag, unitsName: r.iges.read.units.name, scale: j.factor, transform: placementMatrix(placementOf(j.factor)), pairs: [], residual: j.residual };
-      const arrows = r.check.arrows!;
+    let opened: { path: string; iges: IgesFile } | null = null, done = 0;
+    for (const { path, iges, check } of ready) {
+      const j = check.judgement;
+      const record = { kind: 'iges-scars' as const, file: iges.name, sha256: iges.sha256, unitsFlag: iges.read.units.flag, unitsName: iges.read.units.name, scale: j.factor, transform: placementMatrix(placementOf(j.factor)), pairs: [], residual: j.residual };
       try {
+        // what it has now, which another window or another model on the screen may have changed since it was checked
+        const { found, state } = await present(path, check.info.sha256);
         // the open model: its own project, which the folder's copy follows
-        if (r.open && this.wsIndex >= 0 && ws.meshes[this.wsIndex] === r.path) {
-          importScars(this.store, arrows, record);
+        if (!found) {
+          importScars(this.store, check.arrows!, record);
+          done++;
           continue;
         }
-        const store = new ProjectStore(structuredClone(r.project ?? this.freshProject(r.check.info, this.wsIds.get(r.path))));
-        importScars(store, arrows, record);
-        const stored = index?.get(projectPathFor(r.path)) ?? index?.get(legacyProjectPathFor(r.path));
-        const file = serializeProject(store.state, __APP_VERSION__, stored ? storedMeshResults(stored.derived, stored.state) : null);
-        const text = JSON.stringify(file, null, 2);
-        if (ws.writable) await ws.write(projectPathFor(r.path), text);
-        else {
-          this.sessionProjects.set(r.path, text);
-          this.undownloaded.add(r.path);
+        const store = new ProjectStore(structuredClone(state as ProjectState | null) ?? this.freshProject(check.info, this.wsIds.get(path), true));
+        importScars(store, check.arrows!, record);
+        const stored = this.projectIndex?.get(projectPathFor(path)) ?? this.projectIndex?.get(legacyProjectPathFor(path));
+        const file = serializeProject(store.state, __APP_VERSION__, stored && !found.waiting ? storedMeshResults(stored.derived, stored.state) : null);
+        if (!found.waiting) projects.took(path, found.disk);
+        const save: FolderSave = { path, sha256: check.info.sha256, text: JSON.stringify(file, null, 2), file, written: () => void (ws.writable || this.undownloaded.add(path)) };
+        const out = await projects.write(save);
+        if (out.kind === 'changed') {
+          // by another window, in this very moment: nobody is asked about a model that is not on the screen, and the arrows can be imported again
+          if (!found.waiting) projects.drop(path);
+          throw new Error(t('dlg.changed.title'));
         }
-        index?.add(projectPathFor(r.path), structuredClone(file));
+        await this.folderSaved(projects, save, out, false);
+        if (out.kind === 'written') done++;
       } catch (e) {
-        this.feedback.toast(t('workspace.saveFailed', { msg: `${r.path}: ${(e as Error).message}` }), 'error');
+        this.feedback.toast(t('workspace.saveFailed', { msg: `${path}: ${(e as Error).message}` }), 'error');
       }
     }
     for (const a of toAlign) {
       this.pendingAlign.set(a.path, a.igesPath);
-      if (this.wsIndex >= 0 && ws.meshes[this.wsIndex] === a.path && this.hasMesh()) opened = { path: a.path, iges: a.iges };
+      if (this.modelPath === a.path) opened = { path: a.path, iges: a.iges };
     }
     this.sidebar.refresh('workspace');
-    this.feedback.toast(t('import.folder.done', { n: ready.length, m: toAlign.length }), 'info', 4000);
+    this.feedback.toast(t('import.folder.done', { n: done, m: toAlign.length }), 'info', 4000);
     if (opened) this.startAlign(opened.iges, opened.path);
   }
 
-  /** Keep the open model's project up to date: in the folder, or (read-only folder) in this session's memory. */
+  /** Keep the open model's project file up to date in the folder (a read-only one: for the session). */
   private scheduleFolderSave(): void {
-    if (!this.workspace || this.wsIndex < 0) return;
+    if (this.modelPath === null) return;
     clearTimeout(this.folderSaveTimer);
     this.folderSaveTimer = window.setTimeout(() => void this.flushFolderSave(), 800);
   }
 
-  /** Write what is waiting to be written into the folder, and wait for a write under way. */
+  /** Write what waits to be written into the folder, try once more what could not be, and wait for it (and for the user's word, where that has to be asked for now). */
   private async flushFolderSave(): Promise<void> {
-    if (!this.folderSaveTimer) return this.folderWriting;
-    clearTimeout(this.folderSaveTimer);
-    this.folderSaveTimer = 0;
-    this.keepSessionProject();
-    const ws = this.workspace;
-    const st = this.store.state;
-    if (!ws?.writable || this.wsIndex < 0 || st.mesh?.fileName !== baseName(ws.meshes[this.wsIndex])) return;
-    const file = this.keptProjectFile();
-    await this.writeFolderProject(file, JSON.stringify(file, null, 2), this.store.history.stateId, false);
+    const files = this.files;
+    if (!files) return;
+    await Promise.all([this.folderSaveTimer ? this.saveToFolder(false) : null, this.retryFolderSaves()]);
+    await files.settled();
   }
 
-  /** Write the open model's project into the writable folder; `asked`: Save asked for it (now, and it says where). */
-  private writeFolderProject(file: ProjectFile, text: string, savedAt: number, asked: boolean): Promise<void> {
-    const ws = this.workspace;
-    if (!ws?.writable || this.wsIndex < 0) return this.folderWriting;
+  /** Write the project file of the open model as it stands at this moment, into its place in the folder. `asked`: Save asked for it (it says where, and what is wrong each time). */
+  private async saveToFolder(asked: boolean): Promise<void> {
     // the same contents are not written again a moment later
-    if (asked) {
-      clearTimeout(this.folderSaveTimer);
-      this.folderSaveTimer = 0;
+    clearTimeout(this.folderSaveTimer);
+    this.folderSaveTimer = 0;
+    const ws = this.workspace, files = this.files, path = this.modelPath, mesh = this.store.state.mesh;
+    if (!ws || !files || path === null || !mesh) return;
+    const file = this.keptProjectFile(), savedAt = this.store.history.stateId;
+    const save: FolderSave = { path, sha256: mesh.sha256, text: JSON.stringify(file, null, 2), file, written: ws.writable ? this.savedMark(file, savedAt) : this.keptMark(path, savedAt), ...(this.retiring !== null && { retire: this.retiring }) };
+    await this.folderSaved(files, save, await files.write(save), asked);
+  }
+
+  /** What came of a write into the folder: said where it matters, tried again, or the user asked which annotations stay. */
+  private async folderSaved(files: ProjectFiles<FolderSave>, save: FolderSave, out: SaveOutcome, asked: boolean): Promise<void> {
+    if (out.kind === 'written') save.written();
+    // (the folder was left meanwhile)
+    if (this.files !== files) return;
+    const at = projectPathFor(save.path);
+    if (out.kind === 'written') {
+      if (!files.failing) this.folderTrouble = false;
+      this.projectIndex?.add(at, structuredClone(save.file));
+      if (save.retire && !out.left) this.projectIndex?.remove(save.retire);
+      if (save.retire === this.retiring) this.retiring = null;
+      for (const path of out.backups) this.feedback.toast(t('toast.backedUp', { path }), 'info', 6000);
+      if (out.left) this.feedback.toast(t('workspace.saveFailed', { msg: `${out.left.path}: ${out.left.error.message}` }), 'error');
+      if (asked) this.feedback.toast(t('toast.savedFolder', { path: at }));
+      this.sidebar.refresh('workspace');
+    } else if (out.kind === 'failed') {
+      if (asked || !this.folderTrouble) this.feedback.toast(t('workspace.saveFailed', { msg: out.error.message }), 'error');
+      this.folderTrouble = true;
+      clearTimeout(this.retryTimer);
+      this.retryTimer = window.setTimeout(() => void this.retryFolderSaves(), RETRY_FOLDER_MS);
+    } else await this.askWhichStays(files, save.path, out.disk, asked);
+  }
+
+  /** Try again what could not be written into the folder; it says nothing when it goes through. */
+  private async retryFolderSaves(): Promise<void> {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = 0;
+    const files = this.files;
+    if (files?.failing) for (const { save, outcome } of await files.retry()) await this.folderSaved(files, save, outcome, false);
+  }
+
+  /**
+   * Another window or computer has changed the project file of the open model (`disk`) since this window read or wrote it: which annotations stay, those
+   * or the ones on the screen. The others go into the backups. Until the user has said, nothing is written and the browser's autosave holds
+   * what is on the screen; put off, it is asked again at the next Save, or when the model is opened again.
+   */
+  private async askWhichStays(files: ProjectFiles<FolderSave>, path: string, disk: ReadProject, asked: boolean): Promise<void> {
+    const loaded = this.loaded;
+    if (this.modelPath !== path || this.batch || this.askingWhich || (this.putOff && !asked)) return;
+    this.flushAutosave();
+    this.askingWhich = true;
+    const choice = await this.feedback.choose(
+      t('dlg.changed.title'),
+      dialogLines(path, t('dlg.changed.onDisk', { what: countsText(disk.state) }), t('dlg.changed.here', { what: countsText(this.store.state) })),
+      [
+        { id: 'mine', label: t('dlg.changed.mine') },
+        { id: 'disk', label: t('dlg.changed.disk'), kind: 'primary' },
+      ],
+      { about: 'model' },
+    );
+    this.askingWhich = false;
+    if (this.files !== files || this.loaded !== loaded) return;
+    this.putOff = !choice;
+    if (choice === 'mine') {
+      files.took(path, disk, true);
+      await this.saveToFolder(asked);
+    } else if (choice === 'disk') {
+      // (an unfinished curve is kept with the others)
+      this.tools?.cancel();
+      if (!(await this.backUpScreen(files, path))) return;
+      // as it is by now
+      const later = await files.look(projectPathFor(path)).catch(() => disk);
+      if (this.files !== files || this.loaded !== loaded) return;
+      const taken = later.kind === 'project' && later.sha256 === disk.sha256 ? later : disk;
+      files.drop(path);
+      files.took(path, taken);
+      clearAutosave(loaded!.info.sha256, path, { modifiedAt: this.store.state.modifiedAt });
+      this.baseHash = annotationsHash(taken.state);
+      this.projectIndex?.add(projectPathFor(path), structuredClone(taken.raw));
+      this.applyProject(structuredClone(taken.state));
+      this.sidebar.refresh('workspace');
     }
-    const path = projectPathFor(ws.meshes[this.wsIndex]);
-    const written = this.savedMark(file, savedAt);
-    this.folderWriting = this.folderWriting.then(async () => {
-      try {
-        await ws.write(path, text);
-        // the folder's copy is the project file
-        written();
-        this.projectIndex?.add(path, structuredClone(file));
-        this.sidebar.refresh('workspace');
-        if (asked) this.feedback.toast(t('toast.savedFolder', { path }));
-      } catch (e) {
-        this.feedback.toast(t('workspace.saveFailed', { msg: (e as Error).message }), 'error');
-      }
-    });
-    return this.folderWriting;
+  }
+
+  /** Put the annotations on the screen into the backups, as others are to take their place; false (and why is said): they could not be, so nothing may. */
+  private async backUpScreen(files: ProjectFiles<FolderSave>, path: string): Promise<boolean> {
+    try {
+      this.feedback.toast(t('toast.backedUp', { path: await files.keep(path, JSON.stringify(this.projectFile(), null, 2)) }), 'info', 6000);
+      return true;
+    } catch (e) {
+      this.feedback.toast(t('workspace.saveFailed', { msg: (e as Error).message }), 'error');
+      return false;
+    }
   }
 
   /**
@@ -6801,62 +7191,86 @@ export class App implements AppApi {
     return () => {
       if (file.mesh) clearAutosave(file.mesh.sha256, path, file);
       if (this.loaded !== loaded) return;
+      this.baseHash = annotationsHash(parseProjectFile(structuredClone(file)));
       this.store.history.markSaved(savedAt);
       if (this.store.history.stateId === savedAt) this.unsaved = false;
     };
   }
 
-  /** A read-only folder: the open model's project is kept in memory for the session (not in the browser's small storage). */
-  private keepSessionProject(): void {
-    const ws = this.workspace;
-    const st = this.store.state;
-    if (!ws || ws.writable || this.wsIndex < 0 || !(this.unsaved || this.savedUnfinished) || st.mesh?.fileName !== baseName(ws.meshes[this.wsIndex])) return;
-    const path = ws.meshes[this.wsIndex];
-    const file = this.keptProjectFile();
-    this.sessionProjects.set(path, JSON.stringify(file, null, 2));
-    this.projectIndex?.add(projectPathFor(path), structuredClone(file));
-    // (no more than its results came in since: nothing to download for)
-    if (!this.unsaved) {
-      this.sidebar.refresh('workspace');
-      return;
-    }
-    this.undownloaded.add(path);
-    // (in memory is not in a file: the browser's autosave is written all the same, and stays)
-    this.flushAutosave();
-    this.unsaved = false;
-    this.sidebar.refresh('workspace');
+  /** The same for a read-only folder, where it is written for the session only: that is no file, so the edits are to be downloaded, and the browser's autosave is written all the same and stays. */
+  private keptMark(path: string, savedAt: number): () => void {
+    const loaded = this.loaded, edited = this.unsaved;
+    return () => {
+      // (else no more than its results came in since: nothing to download for)
+      if (edited) this.undownloaded.add(path);
+      if (this.loaded !== loaded || this.store.history.stateId !== savedAt) return;
+      this.flushAutosave();
+      this.unsaved = false;
+    };
   }
 
   /** Models of a read-only folder edited and not downloaded since (the open one included). */
   private undownloadedCount(): number {
     const ws = this.workspace;
     if (!ws || ws.writable) return 0;
-    const open = this.wsIndex >= 0 && this.unsaved ? ws.meshes[this.wsIndex] : null;
-    return this.undownloaded.size + (open && !this.undownloaded.has(open) ? 1 : 0);
+    const open = this.modelPath !== null && this.unsaved ? this.modelPath : null;
+    return this.undownloaded.size + (open !== null && !this.undownloaded.has(open) ? 1 : 0);
   }
 
-  /** Leaving the folder (or the page) would lose edits not downloaded. */
-  private lossOnLeaving(): boolean {
-    return this.undownloadedCount() > 0;
+  /** The changes on the screen are in no file, nor in the browser's autosave. */
+  private screenUnkept(): boolean {
+    const { mesh, modifiedAt } = this.store.state;
+    return !!mesh && this.unsaved && this.store.history.stateId !== this.givenAt && !autosaveHolds(mesh.sha256, this.modelPath, modifiedAt);
   }
 
-  /** Read-only folder: every project edited in this session, as LithicAnalyst/projects/… in one ZIP to unpack into the folder. */
+  /** Leaving the folder (or the page) would lose edits: those not downloaded, or any that neither a file nor the browser's autosave has. */
+  private lossOnLeaving(): 'dlg.closeModel.autosaveFailed' | 'dlg.closeModel.notDownloaded' | null {
+    if (this.undownloadedCount() > 0) return 'dlg.closeModel.notDownloaded';
+    return this.screenUnkept() || (this.batch && this.asideUnkept) || this.files?.allWaiting().some((s) => !autosaveHolds(s.sha256, s.path, s.file.modifiedAt)) ? 'dlg.closeModel.autosaveFailed' : null;
+  }
+
+  /** Before the model or the folder goes: whether the user agrees to what would be lost with it (nothing: not asked). */
+  private async mayLeave(): Promise<boolean> {
+    const loss = this.lossOnLeaving();
+    return !loss || this.feedback.confirm(t('dlg.closeModel.title'), t(loss), t('dlg.closeModel.yes'), t('dlg.cancel'), { about: 'model' });
+  }
+
+  /** The same before another model takes the screen: what could not be written of a folder's model still waits, but one that is not the folder's would be gone. */
+  private async mayDrop(): Promise<boolean> {
+    this.flushAutosave();
+    return this.modelPath !== null || !this.screenUnkept() || this.feedback.confirm(t('dlg.closeModel.title'), t('dlg.closeModel.autosaveFailed'), t('dlg.closeModel.yes'), t('dlg.cancel'), { about: 'model' });
+  }
+
+  /**
+   * Read-only folder: every project written in this session, as LithicAnalyst/projects/… in one ZIP to unpack into the folder. The files of the
+   * folder that are written over then are in it too, among the backups.
+   */
   async downloadProjects(): Promise<void> {
     const ws = this.workspace;
-    if (!ws || ws.writable) return;
-    clearTimeout(this.folderSaveTimer);
-    this.folderSaveTimer = 0;
-    this.keepSessionProject();
-    if (!this.sessionProjects.size) return;
-    const enc = new TextEncoder();
-    const name = `${fileStem(ws.name, 'folder')}_projects.zip`;
-    const files = [...this.sessionProjects].map(([p, text]) => ({ name: projectPathFor(p), data: enc.encode(text) }));
+    if (!ws?.session) return;
+    await this.flushFolderSave();
+    const { written, original } = ws.session;
+    if (!written.size) return;
+    const enc = new TextEncoder(), dec = new TextDecoder();
+    const files = [...written].map(([name, data]) => ({ name, data: typeof data === 'string' ? enc.encode(data) : data }));
+    const backedUp = new Set(files.filter((f) => f.name.startsWith(`${BACKUPS_DIR}/`)).map((f) => dec.decode(f.data)));
+    const saved: Array<{ path: string; sha256: string }> = [];
+    for (const { name, data } of [...files]) {
+      const path = modelPathOf(name), project = path === null ? NO_PROJECT : readProjectText(data);
+      if (path === null) continue;
+      if (project.kind === 'project' && project.sha256) saved.push({ path, sha256: project.sha256 });
+      const was = await original(name);
+      if (!was || backedUp.has(dec.decode(was)) || dec.decode(was) === dec.decode(data)) continue;
+      files.push({ name: await backupPathFor(path, new Date(), async (p) => files.some((f) => f.name === p) || ws.exists(p)), data: was });
+    }
     if (this.folderSampling) files.push({ name: SAMPLING_FILE, data: enc.encode(JSON.stringify(this.folderSampling, null, 2)) });
     if (this.folderGm) files.push({ name: GM_CONFIG_FILE, data: enc.encode(JSON.stringify(this.folderGm, null, 2)) });
     if (this.folderFrame) files.push({ name: DEFAULT_FRAME_FILE, data: enc.encode(JSON.stringify({ source: this.folderFrame }, null, 2)) });
+    const name = `${fileStem(ws.name, 'folder')}_projects.zip`;
     const outcome = await saveFile(name, zipStored(files), 'application/zip');
     if (outcome === 'saved') {
       this.undownloaded.clear();
+      for (const { path, sha256 } of saved) autosaveDownloaded(sha256, path);
       this.feedback.toast(t('toast.saved', { name }));
     } else this.feedback.toast(t(outcome === 'declined' ? 'toast.declined' : outcome === 'busy' ? 'toast.busy' : 'export.zipFailed'), outcome === 'declined' ? 'info' : 'warn');
     this.sidebar.refresh('workspace');
@@ -6941,12 +7355,43 @@ export class App implements AppApi {
     return typeof Worker === 'function' ? () => new BatchWorker() : null;
   }
 
+  /**
+   * The model on the screen with its annotations, saved, before a batch run shows others in its place: the function returned puts it back as
+   * it was (without the undo steps; none was open: none is). Nothing of it is read again, so neither its file nor the user has to be asked.
+   */
+  private async rememberScreen(): Promise<() => void> {
+    // (an unfinished curve is kept with the others)
+    this.tools?.cancel();
+    await this.flushFolderSave();
+    const { loaded, modelPath, projectHandle, unsaved, savedUnfinished, putOff, baseHash, retiring } = this;
+    const { dirty, stateId } = this.store.history;
+    const state = structuredClone(this.store.state) as ProjectState;
+    this.flushAutosave();
+    this.asideUnkept = this.screenUnkept();
+    return () => {
+      this.asideUnkept = false;
+      if (this.loaded === loaded) return;
+      if (!loaded) {
+        this.clearScreen();
+        return;
+      }
+      // (what its view let go of)
+      loaded.geometry.computeBoundsTree();
+      this.installMesh(loaded, undefined, modelPath);
+      this.applyProject(state, null);
+      Object.assign(this, { projectHandle, unsaved, savedUnfinished, putOff, baseHash, retiring });
+      if (dirty) this.store.history.markUnsaved();
+      if (stateId === this.givenAt) this.givenAt = this.store.history.stateId;
+      if (unsaved) this.scheduleAutosave();
+    };
+  }
+
   /** Summary export (whole folder): the tables of every model, merged by kind, in a new export folder. `points`: which files of the points for geometric morphometrics (none: they are not made). */
   private async exportFolder(bom: boolean, points: GmKinds): Promise<void> {
     const ws = this.workspace;
     if (!ws || this.batch) return;
     await this.flushFolderSave();
-    this.keepSessionProject();
+    if (this.batch || this.workspace !== ws) return;
     const batch = this.startBatch('measure', ws.meshes.length);
     let measurer: MeshMeasurer | null = null;
     try {
@@ -7067,7 +7512,8 @@ export class App implements AppApi {
    * One model of a summary export: its checksum finds its projects (the index; `pairing`: each goes with one model of the folder),
    * one set of rows each (its own project first); their stored results are used when they can stand for the model, else the model is
    * read and measured (in the worker). The open model uses what is on screen. Along a project's frames the model is always measured anew; when
-   * only that fails (`fail`: why), the rest stays.
+   * only that fails (`fail`: why), the rest stays. One whose own project file cannot be used fails too: it has no rows but those of other
+   * observers' files, and never those of a model without annotations.
    */
   private async folderSpecimen(i: number, path: string, index: ProjectIndex, measurer: MeshMeasurer, pairing: ModelPairing, fail: (reason: string) => void): Promise<{ specimens: BatchSpecimen[]; entries: Manifest['specimens'] }> {
     const ws = this.workspace!;
@@ -7087,16 +7533,22 @@ export class App implements AppApi {
     };
     const own = projectPathFor(path), old = legacyProjectPathFor(path);
     const asBatch = (p: IndexedProject): BatchProject => ({ path: p.path, state: p.state, derived: p.derived, appVersion: p.appVersion });
+    // (its own as it is now, or as this window could not write it yet)
+    const why = this.unusable(await this.findProject(path, sha));
     let projects = (await index.forModel(path, sha, ws.meshes, hashOf, pairing.given)).map(asBatch);
     // the copy an earlier version kept next to the model gives way to the one in LithicAnalyst/projects
     if (projects.some((p) => p.path === own)) projects = projects.filter((p) => p.path !== old);
+    if (why) {
+      if (!projects.length) throw new Error(why);
+      fail(why);
+    }
     let primary = projects.find((p) => p.path === own) ?? projects.find((p) => p.path === old) ?? projects[0] ?? null;
     const loaded = this.loaded, base = this.measureBase;
     const st = this.store.state;
     const kept = !!primary && (primary.path === own || primary.path === old);
     // the model on screen, by its place in the folder (another file there may be the same model, with annotations of its own); opened
     // and not worked on, it has nothing to put beside what other observers' project files say
-    const open = this.modelPath === path && st.mesh?.sha256 === sha && !!loaded && !!base && (kept || !projects.length || st.modifiedAt !== st.createdAt);
+    const open = !why && this.modelPath === path && st.mesh?.sha256 === sha && !!loaded && !!base && (kept || !projects.length || st.modifiedAt !== st.createdAt);
     let measure: (p: BatchProject, k: number) => ModelMeasures;
     const along = new Map<BatchProject, AlongFrames>();
     if (open) {
@@ -7184,9 +7636,8 @@ export class App implements AppApi {
   private async batchFigures(format: 'png' | 'svg'): Promise<void> {
     const ws = this.workspace;
     if (!ws || this.batch) return;
-    await this.flushFolderSave();
-    this.keepSessionProject();
-    const start = this.wsIndex;
+    const back = await this.rememberScreen();
+    if (this.batch || this.workspace !== ws) return;
     const batch = this.startBatch('figures', ws.meshes.length);
     // keep the screen on (if the browser lets us); taken again after the page was in the background
     type Lock = { release(): Promise<void> };
@@ -7204,24 +7655,25 @@ export class App implements AppApi {
     const toCheck: ReturnType<typeof framesToCheck> = [];
     try {
       const sink = await this.exportSink('figures');
-      for (const [i, path] of ws.meshes.entries()) {
+      await this.projectIndex!.ready();
+      const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
+      const own = modelNames(ws.meshes.map((path) => folderOf(path) + fileStem(this.projectIndex!.get(projectPathFor(path))?.state.specimen.id || this.wsIds.get(path)!)));
+      for (const path of ws.meshes) {
         if (batch.cancelled) break;
         if (document.visibilityState === 'hidden') {
           await this.whileHidden(batch);
           await wake();
         }
         try {
-          await this.openWorkspaceMesh(i, true);
-          if (this.wsIndex !== i) throw new Error(t('batch.notOpened'));
+          const trouble = await this.openFolderModel(path, true);
+          if (trouble) throw new Error(trouble);
           await this.settled();
           await nextFrame();
           const fig = this.makeFigure();
           if (!fig) throw new Error(t('batch.noFigure'));
-          const dir = path.includes('/') ? `${path.slice(0, path.lastIndexOf('/'))}/` : '';
-          const name = fileStem(this.stem().split('/').pop() ?? '', 'specimen');
-          await sink.put(`${dir}${name}_figure.${format}`, format === 'png' ? await fig.png() : await fig.svg());
+          await sink.put(`${own(folderOf(path) + this.stem(), fileStem(baseName(path)))}_figure.${format}`, format === 'png' ? await fig.png() : await fig.svg());
           const st = this.store.state;
-          listed.push({ id: st.specimen.id, file: path, sha256: st.mesh?.sha256 ?? null, project: this.started(path) ? projectPathFor(path) : null, annotator: st.specimen.annotator, size_s: this.specimenSizeS() });
+          listed.push({ id: st.specimen.id, file: path, sha256: st.mesh?.sha256 ?? null, project: this.projectOf(path) ?? (await this.movedProject(path, st.mesh!.sha256))?.path ?? null, annotator: st.specimen.annotator, size_s: this.specimenSizeS() });
           toCheck.push(...framesToCheck([{ file: path, state: st }]));
         } catch (e) {
           const msg = e instanceof FigureError && e.code === 'tooLarge' ? t('figure.tooLarge', { msg: e.message }) : e instanceof Error ? e.message : String(e);
@@ -7240,8 +7692,8 @@ export class App implements AppApi {
       this.feedback.toast((e as Error).message, 'error');
     } finally {
       await (lock as Lock | null)?.release().catch(() => {});
+      back();
       this.endBatch();
-      if (start >= 0) await this.openWorkspaceMesh(start, true);
     }
   }
 
@@ -7285,7 +7737,7 @@ export class App implements AppApi {
               csv('series', t('export.series'), 'series.csv', st.sequences.some((q) => q.scarIds.length), () => seriesCsv(st, opts)),
             ]),
         csv('landmarks-tps', t('export.landmarksTps'), 'landmarks.tps', lm.rows.length > 0, () => landmarksTps(st, lm)),
-        csv('landmarks-fcsv', t('export.landmarksFcsv'), 'landmarks.fcsv', lm.rows.length > 0, () => landmarksFcsv(lm)),
+        csv('landmarks-fcsv', t('export.landmarksFcsv'), 'landmarks.fcsv', lm.rows.length > 0, () => landmarksFcsv(lm, st.specimen.unit)),
         csv('landmarks-csv', t('export.landmarksCsv'), 'landmarks.csv', lm.rows.length > 0, () => landmarksCsv(st, lm, opts)),
         ...this.gmExportables(stem, opts),
       ];
@@ -7333,8 +7785,8 @@ export class App implements AppApi {
       const a = this.agreementBusyFlag || this.agreementStale ? null : this.agreement;
       const id = st.specimen.id || stem;
       return [
-        csv('agreement', t('export.agreement'), 'agreement.csv', !!a, () => agreementCsv(id, a?.rows ?? [], opts)),
-        csv('agreement-summary', t('export.agreementSummary'), 'agreement_summary.csv', !!a, () => agreementSummaryCsv(id, a?.summary ?? [], opts)),
+        csv('agreement', t('export.agreement'), 'agreement.csv', !!a, () => agreementCsv(id, a?.rows ?? [], st.specimen.unit, opts)),
+        csv('agreement-summary', t('export.agreementSummary'), 'agreement_summary.csv', !!a, () => agreementSummaryCsv(id, a?.summary ?? [], st.specimen.unit, opts)),
       ];
     }
     return [];
@@ -7364,7 +7816,7 @@ export class App implements AppApi {
 
   /** What a summary's tables of the points will hold, as far as the project files tell (null: none is asked for). */
   private gmOfFolderExpected(): { points: number; specimens: number } | null {
-    const states = (this.workspace?.meshes ?? []).flatMap((p, i) => this.modelProject(p, i)?.state ?? []);
+    const states = (this.workspace?.meshes ?? []).flatMap((p) => this.modelProject(p)?.state ?? []);
     return gmExpected(states, this.folderGm ?? this.store.state.gm);
   }
 
@@ -7410,14 +7862,14 @@ export class App implements AppApi {
 
   /** The open model's file: its path in the folder, else its file name. */
   private currentFile(): string {
-    const ws = this.workspace;
-    return ws && this.wsIndex >= 0 ? ws.meshes[this.wsIndex] : (this.store.state.mesh?.fileName ?? '');
+    return this.modelPath ?? this.store.state.mesh?.fileName ?? '';
   }
 
   /**
    * Pick the files to export; several go into one ZIP archive. With a folder open, the
    * scope can be the whole folder (the summary export), and either goes into a new
-   * folder LithicAnalyst/exports/<time>/ (a ZIP of that layout for a read-only folder).
+   * folder LithicAnalyst/exports/<time>/ (a ZIP of that layout for a read-only folder);
+   * the files of a model opened from elsewhere are downloaded, as without a folder.
    */
   openExport(): void {
     if (!this.hasMesh()) return;
@@ -7487,7 +7939,7 @@ export class App implements AppApi {
       .choose(t('export.title'), body, [
         { id: 'cancel', label: t('dlg.cancel') },
         { id: 'export', label: t('export.run'), kind: 'primary' },
-      ])
+      ], { about: 'model' })
       .then(async (choice) => {
         if (choice !== 'export') return;
         if (bom.checked !== this.display.excelBom) this.setDisplay((d) => (d.excelBom = bom.checked), 'other');
@@ -7508,14 +7960,15 @@ export class App implements AppApi {
           if (typeof made === 'string') chosen.push({ name: f.name, text: made });
           else chosen.push(...made);
         }
-        if (ws) {
+        const path = this.modelPath;
+        if (ws && path !== null) {
           // into the folder's exports, never over an earlier export
           const sink = await this.exportSink('exports');
           for (const f of chosen) await sink.put(f.name, f.text);
           const st = this.store.state;
           const where = await sink.finish({
             ...this.manifestBase('specimen', 'tables', { excelBom: bom.checked, files: items.map((f) => f.key), ...(this.mode === 'compare' ? { agreement: this.agreementParameters() } : {}) }),
-            specimens: [{ id: st.specimen.id, file: this.currentFile(), sha256: st.mesh?.sha256 ?? null, project: ws.has(projectPathFor(this.currentFile())) ? projectPathFor(this.currentFile()) : null, annotator: st.specimen.annotator, size_s: this.specimenSizeS(), surface_slab_mm: this.edgeAngleCurves()[0]?.slab_mm ?? null }],
+            specimens: [{ id: st.specimen.id, file: path, sha256: st.mesh?.sha256 ?? null, project: ws.has(projectPathFor(path)) ? projectPathFor(path) : null, annotator: st.specimen.annotator, size_s: this.specimenSizeS(), surface_slab_mm: this.edgeAngleCurves()[0]?.slab_mm ?? null }],
             failures: [],
             framesToCheck: framesToCheck([{ file: this.currentFile(), state: st }]),
           });
@@ -7535,7 +7988,9 @@ export class App implements AppApi {
         else if (outcome === 'declined') this.feedback.toast(t('toast.declined'));
         else if (outcome === 'busy') this.feedback.toast(t('toast.busy'), 'warn');
         else this.feedback.toast(t('export.zipFailed'), 'error');
-      });
+      })
+      // (the folder could not be written to, or a file not made)
+      .catch((e: Error) => this.feedback.toast(e.message, 'error'));
   }
 
   // ------------------------------------------------------------ compare mode
@@ -7569,8 +8024,9 @@ export class App implements AppApi {
     if (!ws || !index || !sha) return;
     await this.flushFolderSave();
     await index.ready();
-    const path = this.wsIndex >= 0 ? ws.meshes[this.wsIndex] : null;
-    const own = path ? [projectPathFor(path), legacyProjectPathFor(path)] : [];
+    if (this.store.state.mesh?.sha256 !== sha) return;
+    const path = this.modelPath;
+    const own = path === null ? [] : [projectPathFor(path), legacyProjectPathFor(path)];
     const have = new Set(this.observers.map((o) => o.fileName));
     let added = 0;
     for (const p of index.forMesh(sha)) {
@@ -7915,7 +8371,7 @@ export class App implements AppApi {
       case 'tps':
         return { text: landmarksTps(st, tb), name: `${this.stem()}_landmarks.tps`, mime: 'text/plain' };
       case 'fcsv':
-        return { text: landmarksFcsv(tb), name: `${this.stem()}_landmarks.fcsv`, mime: 'text/plain' };
+        return { text: landmarksFcsv(tb, st.specimen.unit), name: `${this.stem()}_landmarks.fcsv`, mime: 'text/plain' };
       default:
         return { text: landmarksCsv(st, tb, { excelBom: bom }), name: `${this.stem()}_landmarks.csv`, mime: 'text/csv' };
     }
@@ -8489,7 +8945,7 @@ export class App implements AppApi {
       legend.append(
         h('span', { class: 'edge-legend-value', id: 'symmetry-legend-min' }, `0${u ? ` ${u}` : ''}`),
         h('span', { class: 'edge-legend-ramp', style: `background:linear-gradient(to right,${SEQUENTIAL_RAMP.join(',')})` }),
-        h('span', { class: 'edge-legend-value', id: 'symmetry-legend-max' }, `≥ ${fmtQuantity('length', limit.value)}${u ? ` ${u}` : ''}`),
+        h('span', { class: 'edge-legend-value', id: 'symmetry-legend-max' }, `≥ ${fmtQuantity('length', limit.value, u)}${u ? ` ${u}` : ''}`),
       );
       legend.hidden = false;
     }
@@ -8625,68 +9081,63 @@ export class App implements AppApi {
    * first saved to; else (the first time) a file chosen in the browser's save dialog; where the browser has none
    * of that (or in the artifact viewer, or a read-only folder), a download. `as`: ask for a file (in a folder: a copy).
    * The dialog and the permission are asked for before anything is awaited: the browser grants them only to the
-   * click or key press itself.
+   * click or key press itself. Resolves with whether the annotations as they were at that moment are saved.
    */
-  saveProject(as = false): void {
-    if (!this.hasMesh()) return;
+  async saveProject(as = false): Promise<boolean> {
+    if (!this.hasMesh()) return false;
     const st = this.store.state;
     // agreement analysis tells observers apart by their name
     if (!st.specimen.annotator.trim()) this.feedback.toast(t('toast.noAnnotator'), 'info', 5000);
+    // (a model opened from elsewhere is not the open folder's)
+    const folder = this.modelPath === null ? null : this.workspace;
+    if (folder?.writable && !as && !runningInHost()) {
+      await this.saveToFolder(true);
+      return !this.unsaved;
+    }
     const file = this.projectFile();
     const text = JSON.stringify(file, null, 2);
     // (what was saved is the state as it is now: edits made while the file is written stay unsaved)
     const savedAt = this.store.history.stateId;
-    const sha = st.mesh!.sha256;
+    const loaded = this.loaded, sha256 = st.mesh!.sha256;
     const name = `${this.stem()}.lithicanalyst.json`;
-    const ws = this.workspace;
-    const folder = ws && this.wsIndex >= 0 && st.mesh?.fileName === baseName(ws.meshes[this.wsIndex]) ? ws : null;
-    if (runningInHost() || (folder && !folder.writable)) {
-      this.downloadProject(name, text, savedAt, false);
-      return;
-    }
-    if (folder && !as) {
-      this.savedUnfinished = file.derived.unfinished === true;
-      void this.writeFolderProject(file, text, savedAt, true);
-      return;
-    }
-    const written = this.savedMark(file, savedAt);
-    const bound = !as && this.projectHandle?.sha256 === sha ? this.projectHandle : null;
+    if (runningInHost() || (folder && !folder.writable)) return this.downloadProject(name, text, savedAt, false);
+    // in a folder the folder's copy stays the project: this is a copy
+    const written = folder ? () => undefined : this.savedMark(file, savedAt);
+    const bound = !as && this.projectHandle?.sha256 === sha256 ? this.projectHandle : null;
     if (bound) {
-      void this.writeProjectHandle(bound, askToWrite(bound.handle, bound.granted), text, written);
-      return;
+      const permitted = askToWrite(bound.handle, bound.granted);
+      return this.inTurn(() => this.writeProjectHandle(bound, permitted, text, written));
     }
     const pick = saveFilePicker();
-    if (!pick) {
-      this.downloadProject(name, text, savedAt, !folder);
-      return;
-    }
-    const chosen = pick(name);
-    void (async () => {
-      let handle: ProjectFileHandle;
+    if (!pick) return this.downloadProject(name, text, savedAt, !folder);
+    const chosen = pick(name).then((handle) => {
+      const made = { handle, sha256, granted: true };
+      if (!folder && this.loaded === loaded) this.projectHandle = made;
+      return made;
+    });
+    return this.inTurn(async () => {
       try {
-        handle = await chosen;
+        const made = await chosen;
+        if (await this.writeProjectHandle(made, Promise.resolve(true), text, written)) return true;
+        // (another file can be chosen the next time)
+        if (this.projectHandle === made) this.projectHandle = null;
+        return false;
       } catch (e) {
         // closed without choosing: nothing; refused here: a download, as before
-        if (!isAbort(e)) this.downloadProject(name, text, savedAt, !folder);
-        return;
+        return isAbort(e) ? false : this.downloadProject(name, text, savedAt, !folder);
       }
-      try {
-        await writeHandle(handle, text);
-      } catch (e) {
-        this.feedback.toast(t('toast.saveFailed', { name: handle.name, msg: (e as Error).message }), 'error');
-        return;
-      }
-      // in a folder the folder's copy stays the project: this was a copy
-      if (!folder) {
-        if (this.store.state.mesh?.sha256 === sha) this.projectHandle = { handle, sha256: sha, granted: true };
-        written();
-      }
-      this.feedback.toast(t('toast.saved', { name: handle.name }));
-    })();
+    });
+  }
+
+  /** Saves into files chosen by the user go one after the other, in the order they were asked for: on a slow disk too the last one stays. */
+  private inTurn<T>(save: () => Promise<T>): Promise<T> {
+    const done = this.fileWriting.then(save);
+    this.fileWriting = done.catch(() => undefined);
+    return done;
   }
 
   /** Overwrite the file the project came from or was saved to; a failure leaves the changes unsaved (no download instead). */
-  private async writeProjectHandle(bound: NonNullable<App['projectHandle']>, permitted: Promise<boolean>, text: string, written: () => void): Promise<void> {
+  private async writeProjectHandle(bound: NonNullable<App['projectHandle']>, permitted: Promise<boolean>, text: string, written: () => void): Promise<boolean> {
     const name = bound.handle.name;
     try {
       if (!(await permitted)) throw new Error(t('toast.notPermitted'));
@@ -8695,33 +9146,37 @@ export class App implements AppApi {
     } catch (e) {
       bound.granted = false;
       this.feedback.toast(t('toast.saveFailed', { name, msg: (e as Error).message }), 'error');
-      return;
+      return false;
     }
     written();
     this.feedback.toast(t('toast.saved', { name }));
+    return true;
   }
 
   /** Download the project file; `note`: say (once a session) that this browser can only download. */
-  private downloadProject(name: string, text: string, savedAt: number, note: boolean): void {
-    const sha = this.store.state.mesh?.sha256;
+  private async downloadProject(name: string, text: string, savedAt: number, note: boolean): Promise<boolean> {
+    const loaded = this.loaded, path = this.modelPath;
     const first = note && !this.downloadNoted;
-    void this.save(name, text, 'application/json', first ? t('toast.downloadOnly', { name }) : undefined).then((outcome) => {
-      if (outcome !== 'saved') return;
-      if (first) this.downloadNoted = true;
-      if (this.store.state.mesh?.sha256 !== sha) return;
-      this.store.history.markSaved(savedAt);
-      // a read-only folder: this model's edits are downloaded now
-      this.keepSessionProject();
-      this.undownloaded.delete(this.currentFile());
-      // (whether a download went through cannot be known: the browser's autosave stays)
-      this.flushAutosave();
-      if (this.store.history.stateId === savedAt) this.unsaved = false;
-      this.sidebar.refresh('workspace');
-    });
+    const outcome = await this.save(name, text, 'application/json', first ? t('toast.downloadOnly', { name }) : undefined);
+    if (outcome !== 'saved') return false;
+    if (first) this.downloadNoted = true;
+    if (this.loaded !== loaded) return true;
+    this.store.history.markSaved(savedAt);
+    if (path !== null && this.unsaved && this.workspace?.session) await this.saveToFolder(false);
+    if (this.loaded !== loaded || this.store.history.stateId !== savedAt) return true;
+    // a read-only folder: this model's edits are downloaded now
+    if (path !== null) this.undownloaded.delete(path);
+    // (whether a download went through cannot be known: the browser's autosave stays)
+    this.flushAutosave();
+    this.unsaved = false;
+    autosaveDownloaded(loaded!.info.sha256, path);
+    this.sidebar.refresh('workspace');
+    return true;
   }
 
   /** Open a project file: through the browser's open dialog where there is one (so that Save writes it again), else the file input. */
   openProject(): void {
+    if (this.batch) return;
     const pick = openFilePicker();
     if (!pick) {
       this.projectInput.click();
@@ -9034,17 +9489,25 @@ export class App implements AppApi {
     this.syncConfigViews();
   }
 
-  /** `specimenId`: the ID a new project gets (in a folder, see specimenIds); else the file name without its extension. `path`: the model's place in the open folder. */
-  private installMesh(loaded: LoadedMesh, specimenId?: string, path?: string): void {
+  /**
+   * Put a model on the screen, with a new project. `specimenId`: the ID that gets (in a folder, see specimenIds); else the file name without its extension.
+   * `path`: the model's place in the open folder (null: it is from elsewhere); from here on that is where its annotations are written.
+   */
+  private installMesh(loaded: LoadedMesh, specimenId?: string, path: string | null = null): void {
     const v = this.viewer;
     if (!v) return;
     // an unfinished curve is kept with the previous model, then saved
     this.tools?.cancel();
+    if (this.folderSaveTimer) void this.saveToFolder(false);
     this.flushAutosave();
     this.releaseMesh();
-    this.modelPath = path ?? null;
+    // what was still being asked about the previous model is of no interest now
+    this.feedback.dismiss('model');
+    this.modelPath = path;
     // the previous model's project file is not this one's
     this.projectHandle = null;
+    this.putOff = false;
+    this.baseHash = this.retiring = null;
     this.loaded = loaded;
     this.meshView = new MeshView(loaded);
     this.meshView.setRoughness(0.95 - 0.7 * GLOSS);
@@ -9065,7 +9528,7 @@ export class App implements AppApi {
     this.curvBusy = false;
     v.setMesh(this.meshView.mesh, loaded.offset, loaded.diagonal);
 
-    const fresh = this.freshProject(loaded.info, specimenId);
+    const fresh = this.freshProject(loaded.info, specimenId, path !== null);
     this.selection.set(null);
     this.store.reset(fresh);
     this.startMeasuring(loaded);
@@ -9074,8 +9537,8 @@ export class App implements AppApi {
     this.sidebar.refresh('all');
   }
 
-  /** A new project for a model: its ID, the annotator and unit last used, the type chosen; in a folder, the folder's rules. */
-  private freshProject(info: MeshInfo, specimenId?: string): ProjectState {
+  /** A new project for a model: its ID, the annotator and unit last used, the type chosen; for a model of the folder, the folder's rules. */
+  private freshProject(info: MeshInfo, specimenId: string | undefined, inFolder: boolean): ProjectState {
     const prev = this.store.state;
     const fresh = emptyProject();
     fresh.mesh = info;
@@ -9088,17 +9551,21 @@ export class App implements AppApi {
       // the type chosen on the start page, else as the last one (a project file then says what it is)
       type: this.newSpecimenType(prev.specimen.type),
     };
-    if (this.workspace && this.folderSampling) fresh.sampling = structuredClone(this.folderSampling);
-    if (this.workspace && this.folderGm) fresh.gm = structuredClone(this.folderGm);
-    return fresh;
+    return inFolder ? this.withFolderSettings(fresh) : fresh;
+  }
+
+  /** The settings a folder's models have in common, in place of a project's own. */
+  private withFolderSettings(state: ProjectState): ProjectState {
+    if (this.folderSampling) state.sampling = structuredClone(this.folderSampling);
+    if (this.folderGm) state.gm = structuredClone(this.folderGm);
+    return state;
   }
 
   /**
    * Close the model: finish the tool's work and the pending saves, let go of the
    * model and its layers, the undo history, the selection and the observers
    * compared with it, leave the folder, and go back to the start page. Asks first only
-   * when edits would be lost: a read-only folder with edits not downloaded, or edits that
-   * are in no project file when the autosave failed too. With no model, only the last of that.
+   * when edits would be lost (`lossOnLeaving`). With no model, only the last of that.
    */
   async closeModel(): Promise<void> {
     if (this.batch) return;
@@ -9114,11 +9581,31 @@ export class App implements AppApi {
     this.tools?.cancel();
     await this.flushFolderSave();
     this.flushAutosave();
-    const readOnly = !!this.workspace && !this.workspace.writable;
-    const reason = this.autosaveFailed && this.unsaved ? 'dlg.closeModel.autosaveFailed' : readOnly && this.lossOnLeaving() ? 'dlg.closeModel.notDownloaded' : null;
-    if (reason && !(await this.feedback.confirm(t('dlg.closeModel.title'), t(reason), t('dlg.closeModel.yes'), t('dlg.cancel')))) return;
+    if (!(await this.mayLeave())) return;
+    this.stopOpening();
     this.setTool('select');
+    this.clearScreen();
+    this.pendingProject = null;
+    this.workspace = null;
+    this.files = null;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = 0;
+    this.folderTrouble = false;
+    this.projectIndex = null;
+    this.wsIds = new Map();
+    this.wsDuplicates = [];
+    this.undownloaded.clear();
+    this.pendingAlign.clear();
+    this.entered = false;
+    this.updateMeshDependentUi();
+    this.sidebar.refresh('all');
+    this.queueCoords();
+  }
+
+  /** Take the model off the screen, with nothing in its place. */
+  private clearScreen(): void {
     this.releaseMesh();
+    this.feedback.dismiss('model');
     this.viewer?.clearMesh();
     this.measureToken++;
     this.measureBase = null;
@@ -9128,26 +9615,14 @@ export class App implements AppApi {
     this.autoFrameKey = '';
     this.faceAreas = null;
     this.curvBusy = false;
-    this.pendingProject = null;
-    this.pendingHandle = null;
     this.projectHandle = null;
     this.lastHover = null;
-    this.workspace = null;
-    this.wsIndex = -1;
     this.modelPath = null;
-    this.projectIndex = null;
-    this.wsIds = new Map();
-    this.wsDuplicates = [];
-    this.sessionProjects.clear();
-    this.undownloaded.clear();
-    this.pendingAlign.clear();
-    this.autosaveFailed = false;
+    this.baseHash = this.retiring = null;
     this.selection.set(null);
     this.store.reset(emptyProject());
-    this.entered = false;
     this.updateMeshDependentUi();
     this.sidebar.refresh('all');
-    this.queueCoords();
   }
 
   private applyProject(state: ProjectState, toastKey: string | null = 'toast.projectLoaded'): void {
@@ -9156,124 +9631,225 @@ export class App implements AppApi {
     state.mesh = this.store.state.mesh;
     this.tools?.cancel();
     this.selection.set(null);
-    if (this.workspace && this.folderSampling) state.sampling = structuredClone(this.folderSampling);
-    if (this.workspace && this.folderGm) state.gm = structuredClone(this.folderGm);
+    if (this.modelPath !== null) this.withFolderSettings(state);
     this.store.reset(state);
+    // (nothing of what was there before is still to be written)
+    clearTimeout(this.folderSaveTimer);
+    this.folderSaveTimer = 0;
     if (toastKey) this.feedback.toast(t(toastKey, { what: countsText(state) }));
   }
 
-  /** `project`: the project file kept next to the model in a workspace; `quiet`: no questions (batch runs). */
-  /** `project`: project files that may be the model's (a folder's); `quiet`: no questions (batch runs); `specimenId`: for a new project; `path`: its place in the open folder. */
-  private async openMeshFile(file: File, opts: { project?: ProjectState[]; quiet?: boolean; specimenId?: string; path?: string } = {}): Promise<void> {
-    if (!this.viewer) return;
-    const host = this.startShown() ? this.startEl : this.viewportEl;
-    try {
-      const raw = await readMeshFile(file, async (stage) => {
-        this.feedback.busy(t(`load.${stage}`), host);
-        await nextFrame();
-      });
-      this.feedback.busy(t('load.indexing'), host);
-      await nextFrame();
-      const loaded = buildLoadedMesh(raw);
-      this.installMesh(loaded, opts.specimenId, opts.path);
-      this.feedback.busy(null);
-      if (!opts.quiet) this.feedback.toast(t('toast.loaded', { name: file.name }));
-      await this.afterMeshLoaded(loaded, opts);
-    } catch (e) {
-      this.feedback.busy(null);
-      const err = e as Error;
-      if (e instanceof MeshLoadError) {
-        const key = { unsupported: 'error.unsupported', pointcloud: 'error.pointcloud', empty: 'error.empty', parse: 'error.parse' }[e.code];
-        this.feedback.toast(t(key, { msg: err.message }), 'error');
-      } else {
-        this.feedback.toast(t('error.parse', { msg: err?.message ?? String(e) }), 'error');
-      }
-    }
+  /** A model is asked for: what is on the screen is saved first, and an opening still under way is given up. The function returned tells whether this is still the one wanted. */
+  private async beginOpening(path: string | null): Promise<() => boolean> {
+    const files = this.files;
+    this.stopOpening();
+    const token = this.openToken;
+    this.opening = path;
+    await this.flushFolderSave();
+    return () => token === this.openToken && this.files === files;
   }
 
-  private async afterMeshLoaded(loaded: LoadedMesh, opts: { project?: ProjectState[]; quiet?: boolean } = {}): Promise<void> {
-    const pending = this.pendingProject;
-    const pendingHandle = this.pendingHandle;
-    this.pendingProject = null;
-    this.pendingHandle = null;
-    if (pending && pending.mesh?.sha256 === loaded.info.sha256) {
-      this.applyProject(pending);
-      // the project's file goes with it now that its model is open
-      if (pendingHandle) this.projectHandle = { handle: pendingHandle, sha256: loaded.info.sha256, granted: false };
+  /** No opening is under way any more: one that is, is given up, and the screen stays as it is. */
+  private stopOpening(): void {
+    this.openToken++;
+    this.opening = this.notOpened = null;
+    this.feedback.busy(null);
+  }
+
+  /** Read a model file, saying over the view (or the start page) how far it is; only as long as it is the one wanted. */
+  private async readModel(file: File, current: () => boolean): Promise<LoadedMesh> {
+    const host = this.startShown() ? this.startEl : this.viewportEl;
+    const step = async (stage: string) => {
+      if (!current()) throw new Overtaken();
+      this.feedback.busy(t(`load.${stage}`), host);
+      await nextFrame();
+      if (!current()) throw new Overtaken();
+    };
+    const raw = await readMeshFile(file, step);
+    await step('indexing');
+    return buildLoadedMesh(raw);
+  }
+
+  /**
+   * Open a model file that is not the open folder's (the folder stays open, with none of its models on the screen, and nothing of this one is
+   * written into it). `together`: a project file opened with it. One that cannot be read leaves the screen as it is.
+   */
+  private async openMeshFile(file: File, together: OpenedProject | null = null): Promise<void> {
+    if (!this.viewer || this.batch) return;
+    const current = await this.beginOpening(null);
+    let loaded: LoadedMesh;
+    try {
+      if (!current() || !(await this.mayDrop())) throw new Overtaken();
+      loaded = await this.readModel(file, current);
+    } catch (e) {
+      if (!current()) return;
+      this.stopOpening();
+      if (!(e instanceof Overtaken)) this.feedback.toast(openingError(e), 'error');
       return;
     }
-    // the first project file made on this very model (an old one next to it may belong to another)
-    const kept = opts.project?.find((p) => p.mesh?.sha256 === loaded.info.sha256) ?? null;
-    const saved = opts.quiet ? null : await this.autosaveToRestore(loaded, kept);
+    this.installMesh(loaded);
+    this.stopOpening();
+    this.saidLoaded(loaded, file.name);
+    this.sidebar.refresh('workspace');
+    const opened = together ?? this.takePending(loaded);
+    const own = opened?.state.mesh?.sha256 === loaded.info.sha256 ? opened : null;
+    this.baseHash = own && annotationsHash(own.state);
+    const saved = await this.autosaveToRestore(loaded, own?.state ?? null);
+    if (this.loaded !== loaded) return;
     if (saved) {
-      this.applyProject(saved, null);
-      this.feedback.toast(t('toast.restored', { what: countsText(saved) }));
-    } else if (kept) {
-      // whatever became of the autosave: an empty project here would be written over the file with the next edit
-      this.applyProject(kept, null);
-    }
+      this.applyProject(saved.state, null);
+      this.feedback.toast(t('toast.restored', { what: countsText(saved.state) }));
+      this.notInFile();
+    } else if (own) this.applyProject(own.state);
+    // the project's file goes with the model now that that is open
+    if (own?.handle) this.projectHandle = { handle: own.handle, sha256: loaded.info.sha256, granted: false };
+    if (opened && !own) await this.openProjectState(opened);
   }
 
-  /** The model's autosave, if it has later edits than the project file kept with the model (`kept`) and the user wants them back. */
-  private async autosaveToRestore(loaded: LoadedMesh, kept: ProjectState | null): Promise<ProjectState | null> {
-    const entry = readAutosave(loaded.info.sha256, this.modelPath, this.workspace?.meshes ?? []);
-    if (!entry) return null;
-    if (kept && !(((entry.file as { modifiedAt?: string }).modifiedAt ?? '') > kept.modifiedAt)) return null;
-    let saved: ProjectState;
+  /** The model is open; and if it lies so far from the origin that its shape is not precise, that. */
+  private saidLoaded(loaded: LoadedMesh, name: string): void {
+    this.feedback.toast(t('toast.loaded', { name }));
+    if (loaded.coarse) this.feedback.toast(t('error.coarse'), 'warn', 10000);
+  }
+
+  /** The project opened before its model, if this is that model; whatever it is, it waits no longer. */
+  private takePending(loaded: LoadedMesh): OpenedProject | null {
+    const pending = this.pendingProject;
+    this.pendingProject = null;
+    return pending?.state.mesh?.sha256 === loaded.info.sha256 ? pending : null;
+  }
+
+  /**
+   * Annotations of the model just opened that the browser holds and no file does, as far as can be told, if the user wants them back: they are
+   * not those of a new specimen, nor those of the project file (`kept`), and later than these, or changes this place in the folder has not seen
+   * since (made on the file as it was before another window or computer wrote it). `goesOn`: they were made on the project file as it is now.
+   */
+  private async autosaveToRestore(loaded: LoadedMesh, kept: ProjectState | null): Promise<{ state: ProjectState; goesOn: boolean } | null> {
+    const path = this.modelPath;
+    const fresh = this.textHere(this.store.state), file = kept && this.textHere(kept), hash = kept && annotationsHash(kept);
+    for (const entry of autosavesOf(loaded.info.sha256, path, this.workspace?.meshes ?? [])) {
+      let state: ProjectState;
+      try {
+        state = parseProjectFile(entry.file);
+      } catch (e) {
+        this.feedback.toast(t('error.project', { msg: (e as Error).message }), 'error');
+        continue;
+      }
+      const its = this.textHere(state);
+      const unwritten = entry.path === path && entry.base !== undefined && !entry.downloaded && annotationsHash(state) !== entry.base;
+      const wanted =
+        its !== fresh &&
+        (!kept || (its !== file && (state.modifiedAt > kept.modifiedAt || unwritten))) &&
+        (await this.feedback.confirm(
+          t('dlg.restore.title'),
+          t('dlg.restore.body', { what: countsText(state), time: new Date(entry.savedAt).toLocaleString(dateLocale()) }),
+          t('dlg.restore.yes'),
+          t(kept ? 'dlg.restore.kept' : 'dlg.restore.no'),
+          { about: 'model' },
+        ));
+      if (this.loaded !== loaded) return null;
+      // taken back up or not, it may be written over from now on
+      passAutosave(entry);
+      if (wanted) return { state, goesOn: entry.base === hash };
+    }
+    return null;
+  }
+
+  /** Files dropped on the page: a model, a project file, or both together (the first of each). `handle`: the project file's. */
+  private async openDropped(files: readonly File[], handle: Promise<ProjectFileHandle | null> | null): Promise<void> {
+    if (!files.length) return;
+    const isMesh = (f: File) => (SUPPORTED_EXTENSIONS as readonly string[]).includes(extensionOf(f.name));
+    const mesh = files.find(isMesh), project = files.find((f) => extensionOf(f.name) === 'json');
+    if (mesh) await this.openMeshFile(mesh, project && (await this.readProjectFile(project, handle && (await handle))));
+    else if (project) await this.openProjectFile(project, handle && (await handle));
+    else this.feedback.toast(t('error.unsupported'), 'error');
+  }
+
+  /** A project file as it is read (null: it cannot be, and that is said). `handle`: the file's (File System Access API), where there is one: Save then writes it again. */
+  private async readProjectFile(file: File, handle: ProjectFileHandle | null): Promise<OpenedProject | null> {
     try {
-      saved = parseProjectFile(entry.file);
+      return { state: parseProjectFile(JSON.parse(await file.text())), handle };
     } catch (e) {
       this.feedback.toast(t('error.project', { msg: (e as Error).message }), 'error');
       return null;
     }
-    if (!saved.scars.length && !saved.curves.length && !saved.measurements.length && !saved.flake.axis) return null;
-    const ok = await this.feedback.confirm(
-      t('dlg.restore.title'),
-      t('dlg.restore.body', { what: countsText(saved), time: new Date(entry.savedAt).toLocaleString(dateLocale()) }),
-      t('dlg.restore.yes'),
-      t(kept ? 'dlg.restore.kept' : 'dlg.restore.no'),
-    );
-    return ok ? saved : null;
   }
 
-  /** `handle`: the file's (File System Access API), where it came from the open dialog or a drop; Save then writes it again. */
+  /** Open a project file for the model on the screen (`handle`: see `readProjectFile`). */
   private async openProjectFile(file: File, handle: ProjectFileHandle | null = null): Promise<void> {
-    let state: ProjectState;
-    try {
-      state = parseProjectFile(JSON.parse(await file.text()));
-    } catch (e) {
-      this.feedback.toast(t('error.project', { msg: (e as Error).message }), 'error');
-      return;
-    }
-    const cur = this.store.state.mesh;
-    if (state.mesh && (!cur || state.mesh.sha256 !== cur.sha256)) {
+    const opened = this.batch ? null : await this.readProjectFile(file, handle);
+    if (opened) await this.openProjectState(opened);
+  }
+
+  /** The same, once it is read: one of another model only on the user's word. */
+  private async openProjectState({ state, handle }: OpenedProject): Promise<void> {
+    const loaded = this.loaded;
+    if (state.mesh && state.mesh.sha256 !== loaded?.info.sha256) {
       const buttons = [
         { id: 'cancel', label: t('dlg.cancel') },
-        ...(cur ? [{ id: 'load', label: t('dlg.mismatch.yes') }] : []),
+        ...(loaded ? [{ id: 'load', label: t('dlg.mismatch.yes') }] : []),
         { id: 'open', label: t('dlg.mismatch.openModel'), kind: 'primary' as const },
       ];
-      const choice = await this.feedback.choose(t('dlg.mismatch.title'), t('dlg.mismatch.body', { file: state.mesh.fileName }), buttons);
+      const choice = await this.feedback.choose(t('dlg.mismatch.title'), t('dlg.mismatch.body', { file: state.mesh.fileName }), buttons, { about: 'model' });
       if (choice === 'open') {
-        this.pendingProject = state;
-        this.pendingHandle = handle;
+        this.pendingProject = { state, handle };
         this.meshInput.click();
         return;
       }
-      if (choice !== 'load') return;
+      if (choice !== 'load' || this.loaded !== loaded) return;
       // the file is another model's project: this model's is not saved over it
       handle = null;
     }
-    if (!cur) return;
-    this.applyProject(state);
-    this.projectHandle = handle ? { handle, sha256: cur.sha256, granted: false } : null;
+    if (loaded) await this.replaceWith(state, handle);
   }
 
-  /** `handle`: a dropped project file's, asked for during the drop. */
-  private handleFile(file: File, handle: Promise<ProjectFileHandle | null> | null = null): void {
-    const ext = extensionOf(file.name);
-    if (ext === 'json') void (async () => this.openProjectFile(file, handle ? await handle : null))();
-    else if (['ply', 'stl', 'obj'].includes(ext)) void this.openMeshFile(file);
-    else this.feedback.toast(t('error.unsupported'), 'error');
+  /**
+   * Put an opened project in the place of the annotations there are. Where these are in no file, or they are what the folder keeps for the
+   * model, the user is asked first, told what is on either side. In a folder the project file replaced goes into the backups, and what was
+   * opened is written in its place; without one, the annotations can be saved first.
+   */
+  private async replaceWith(state: ProjectState, handle: ProjectFileHandle | null): Promise<void> {
+    const loaded = this.loaded, files = this.files, path = this.modelPath;
+    if (!loaded || this.batch) return;
+    const there = () => this.loaded === loaded && !this.batch;
+    // (an unfinished curve is among what there is)
+    this.tools?.cancel();
+    let disk = NO_PROJECT;
+    if (files && path !== null) {
+      await this.flushFolderSave();
+      try {
+        disk = await files.look(projectPathFor(path));
+      } catch (e) {
+        this.feedback.toast(t('error.project', { msg: (e as Error).message }), 'error');
+        return;
+      }
+      if (!there()) return;
+    }
+    const next = this.textHere(state);
+    const lost = (st: Readonly<ProjectState>) => !nothingAnnotated(st) && this.textHere(st) !== next;
+    const now = (path !== null || this.unsaved) && lost(this.store.state) ? this.store.state : disk.kind === 'project' && lost(disk.state) ? disk.state : null;
+    if (now) {
+      const replace: ChoiceButton = { id: 'replace', label: t('dlg.replace.yes') };
+      const choice = await this.feedback.choose(
+        t('dlg.replace.title'),
+        dialogLines(path, t('dlg.replace.now', { what: countsText(now) }), t('dlg.replace.next', { what: countsText(state) })),
+        [{ id: 'cancel', label: t('dlg.cancel') }, ...(path === null ? [replace, { id: 'save', label: t('dlg.replace.save'), kind: 'primary' as const }] : [{ ...replace, kind: 'primary' as const }])],
+        { about: 'model' },
+      );
+      if ((choice !== 'replace' && !(choice === 'save' && (await this.saveProject()))) || !there()) return;
+    }
+    /** The folder has these very annotations of the model already. */
+    const same = disk.kind === 'project' && disk.sha256 === loaded.info.sha256 && this.textHere(disk.state) === next;
+    if (files && path !== null) {
+      // what is on the screen and could not be written, or not without asking
+      if (files.waiting(path) && (!(await this.backUpScreen(files, path)) || !there())) return;
+      files.drop(path);
+      files.took(path, disk, !same);
+      this.baseHash = disk.kind === 'project' ? annotationsHash(disk.state) : null;
+    }
+    this.applyProject(state);
+    this.projectHandle = handle ? { handle, sha256: loaded.info.sha256, granted: false } : null;
+    if (path !== null && !same) this.notInFile();
   }
 
   // ------------------------------------------------------------ autosave
@@ -9301,10 +9877,9 @@ export class App implements AppApi {
   private writeAutosaveNow(): void {
     this.autosaveTimer = 0;
     const st = this.store.state;
-    // what its project file has needs no copy here
-    if (!st.mesh || !this.unsaved) return;
-    const ok = writeAutosave(st.mesh.sha256, this.keptProjectFile(), this.modelPath);
-    this.autosaveFailed = !ok;
+    // what its project file has needs no copy here, nor has a folder's default frame as it was given
+    if (!st.mesh || !this.unsaved || this.store.history.stateId === this.givenAt) return;
+    const ok = writeAutosave(st.mesh.sha256, this.keptProjectFile(), this.modelPath, this.baseHash);
     // the browser's storage is small; say so once instead of failing silently (a writable folder has the project file instead)
     if (!ok && !this.autosaveWarned && !(this.workspace?.writable && this.modelPath !== null)) {
       this.autosaveWarned = true;
@@ -9319,10 +9894,7 @@ export class App implements AppApi {
       const f = this.meshInput.files?.[0];
       this.meshInput.value = '';
       if (f) void this.openMeshFile(f);
-      else {
-        this.pendingProject = null;
-        this.pendingHandle = null;
-      }
+      else this.pendingProject = null;
     });
     this.projectInput.addEventListener('change', () => {
       const f = this.projectInput.files?.[0];
@@ -9349,10 +9921,11 @@ export class App implements AppApi {
       e.preventDefault();
       depth = 0;
       this.dropEl.hidden = true;
-      const f = e.dataTransfer?.files?.[0];
+      const files = Array.from(e.dataTransfer?.files ?? []);
       // a project file's handle is asked for now: the dropped items are gone after this event
-      const handle = f && extensionOf(f.name) === 'json' ? droppedHandle(e.dataTransfer?.items?.[0]) : null;
-      if (f) this.handleFile(f, handle);
+      const items = Array.from(e.dataTransfer?.items ?? []).filter((x) => x.kind === 'file');
+      const project = files.findIndex((f) => extensionOf(f.name) === 'json');
+      void this.openDropped(files, project >= 0 ? droppedHandle(items[project]) : null);
     });
   }
 
@@ -9884,6 +10457,8 @@ export class App implements AppApi {
       setEdgeStation: (curveId: string, k: number) => this.setEdgeStation(curveId, k),
       /** Where the end of an arrow being dragged is shown. */
       endpointPreview: () => this.arrows?.endpointOverride?.point ?? null,
+      // how strongly the selected arrow's two handles are drawn (null: it has none)
+      arrowHandles: () => this.arrows?.handleOpacity() ?? null,
       gm: () => this.gm,
       exportGmText: (kind: 'tps' | 'csv' | 'curves' | 'surfaces' | 'pairs') => {
         const g = this.gm;
@@ -10077,7 +10652,7 @@ export class App implements AppApi {
        * Nothing is computed in the background or waits to be: no result is still to come for what was done so far (the mesh's and
        * a flake's measures, the regions and planes, symmetry, edge and retouch angles and indices, the GM points, curvature and
        * height colours, the comparison, a folder's batch). Saving and the figure's preview are not computations: see
-       * `folderSavePending`, `figurePreview`.
+       * `folderSavePending`, `folderWriting`, `figurePreview`.
        */
       idle: () => !this.waiting.size && ![...this.due.values()].some((d) => !d.failed) && !slicedRunning() && !this.symmetry.busy && !this.curvBusy && !this.agreementBusyFlag && !this.batch,
       /** Whether anything in the view is still coming in. */
@@ -10085,6 +10660,8 @@ export class App implements AppApi {
       unsaved: () => this.store.history.dirty,
       /** The folder's copy of the project is about to be written (the debounced save after a change). */
       folderSavePending: () => this.folderSaveTimer !== 0,
+      /** The folder's project files are being read or written, or a file saved to is. */
+      folderWriting: () => this.files?.busy ?? false,
       /** The busy overlay over the view, as loading shows it (null: gone). */
       busy: (text: string | null) => this.feedback.busy(text, this.viewportEl),
       /** Points of the measurement being taken (null when no measuring tool is active). */

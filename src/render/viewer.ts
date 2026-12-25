@@ -21,6 +21,9 @@ const TRANSITION_MS = 280;
 const DRAWN_POLL_MS = 4;
 const DRAWN_MAX_MS = 2000;
 
+/** The model covers a point of its surface when it lies in front of it by more than this share of its diagonal. */
+const COVERED_BEYOND = 0.003;
+
 const easeInOutCubic = (k: number): number => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
 
 const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -100,6 +103,8 @@ export class Viewer {
     this.applyMouseButtons();
 
     this.renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+    // the graphics card was reset: the renderer has made everything again (its own listener comes first), and the canvas is empty
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => this.requestRender());
     container.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     // a press on the view takes the camera over from a transition, and what was coming in is there at once
     container.addEventListener(
@@ -418,6 +423,11 @@ export class Viewer {
     this.raycaster.near = 0;
     this.raycaster.far = Infinity;
     return hits.length > 0 && hits[0].distance < dist - tolerance;
+  }
+
+  /** Whether the model covers a point of its surface from here: such a point cannot be taken hold of. */
+  covers(p: Vec3): boolean {
+    return this.isOccluded(new THREE.Vector3(p[0], p[1], p[2]), this.diagonal * COVERED_BEYOND);
   }
 
   /** World-space size of one screen pixel at the depth of `p`. */

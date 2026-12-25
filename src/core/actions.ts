@@ -60,9 +60,15 @@ export interface NewArrowInput {
   label?: string;
 }
 
+/** The first number from `n` on whose label no scar has: one may have been given it by hand. */
+function freeLabelNumber(store: ProjectStore, n = store.state.nextLabelNumber): number {
+  while (store.state.scars.some((s) => s.label === labelForNumber(n))) n++;
+  return n;
+}
+
 /** A new scar with a direction arrow. */
 export function addScarVector(store: ProjectStore, input: NewArrowInput): ScarWithVector {
-  const n = store.state.nextLabelNumber;
+  const n = freeLabelNumber(store);
   const t = nowIso();
   const scar: ScarWithVector = {
     id: uuid(),
@@ -96,17 +102,17 @@ export interface ImportedArrow {
  * the import (`imports`). One undo step, which takes the record away too.
  */
 export function importScars(store: ProjectStore, arrows: readonly ImportedArrow[], record: Omit<ImportRecord, 'arrows' | 'review' | 'date' | 'parameters'>, date = nowIso()): ImportRecord {
-  let n = store.state.nextLabelNumber;
+  let n = store.state.nextLabelNumber - 1;
   const scars: ScarWithVector[] = arrows.map((a) => ({
     id: uuid(),
-    label: labelForNumber(n++),
+    label: labelForNumber((n = freeLabelNumber(store, n + 1))),
     vector: { start: copy(a.start), end: copy(a.end), startNormal: copy(a.normal), endNormal: copy(a.normal) },
     attributes: defaultAttributes(),
     createdAt: date,
     modifiedAt: date,
   }));
   const full: ImportRecord = { ...structuredClone(record), date, arrows: scars.map((s) => s.id), review: scars.filter((_, i) => arrows[i].review).map((s) => s.id), parameters: JSON.parse(JSON.stringify(IGES_IMPORT)) };
-  store.history.execute(new ImportScarsCommand(scars, full, n));
+  store.history.execute(new ImportScarsCommand(scars, full, n + 1));
   return full;
 }
 
@@ -672,7 +678,7 @@ export function updateSection(store: ProjectStore, id: string, patch: Partial<Pi
 
 /** A scar without a direction, for a scar region with no arrow origin in it. */
 function newAreaScar(store: ProjectStore): { scar: Scar; command: AddScarCommand } {
-  const n = store.state.nextLabelNumber;
+  const n = freeLabelNumber(store);
   const t = nowIso();
   const scar: Scar = { id: uuid(), label: labelForNumber(n), vector: null, attributes: defaultAttributes(), createdAt: t, modifiedAt: t };
   return { scar, command: new AddScarCommand(scar, n) };

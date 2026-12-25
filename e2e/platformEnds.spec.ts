@@ -240,6 +240,8 @@ test('a project file from before they followed the curves: its own ends stay; wi
     l.point = [l.point[0] * 0.8, l.point[1], l.point[2]];
   }
   await open(byHand);
+  // (what was drawn stands in no file yet; what was opened does)
+  await page.locator('.modal [data-choice="replace"]').click();
   await expect.poll(async () => (await endsOf(page)).map((l) => l.auto ?? null)).toEqual([null, null]);
   expect((await endsOf(page)).map((l) => Math.round(l.point[0])).sort((a, b) => a - b)).toEqual([-12, 12]);
 

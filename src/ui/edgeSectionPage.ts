@@ -1,6 +1,6 @@
 import { sectionBallAt, sectionChordsAt, sectionPointsAt, wayWithin, type EdgeAngleMethod, type EdgeSection } from '../compute/edgeAngle';
 import { distanceAt } from '../compute/sampling';
-import { fmtNum, fmtPct, fmtQuantity, quantityUnit } from '../core/format';
+import { fmtPct, fmtQuantity, fmtScale, quantityUnit } from '../core/format';
 import type { Vec3 } from '../core/types';
 import type { CoverageRole } from '../render/coverageLayer';
 import { scaleBarLength } from '../render/figure';
@@ -76,7 +76,7 @@ export class EdgeSectionPage {
     if (!c) return;
     const u = quantityUnit('length', c.unit);
     this.station.textContent = `${c.curve} · ${t('edge.station')} ${c.station + 1} / ${c.count}`;
-    this.position.textContent = `${fmtQuantity('length', c.position)}${u ? ` ${u}` : ''}`;
+    this.position.textContent = `${fmtQuantity('length', c.position, c.unit)}${u ? ` ${u}` : ''}`;
     this.slider.max = String(c.count - 1);
     if (Number(this.slider.value) !== c.station) this.slider.value = String(c.station);
     this.plot.setAttribute('data-station', String(c.station));
@@ -150,7 +150,7 @@ export class EdgeSectionPage {
     if (len > 0) {
       s.append(svg('line', { x1: 8, x2: 8 + len * scale, y1: HEIGHT - 6, y2: HEIGHT - 6, class: 'profile-scale' }));
       const text = svg('text', { x: 8, y: HEIGHT - 11, class: 'profile-label' });
-      text.textContent = `${fmtNum(len, len < 1 ? 2 : 0)}${c.unit ? ` ${c.unit}` : ''}`;
+      text.textContent = `${fmtScale(len)}${c.unit ? ` ${c.unit}` : ''}`;
       s.append(text);
     }
   }

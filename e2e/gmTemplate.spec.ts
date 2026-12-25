@@ -5,7 +5,7 @@ import { frameMatrix } from '../src/core/frame';
 import { bicone, flakeT1, mapped, rigid, T1 } from '../tests/meshes';
 import type { Vec3 } from './fixtures/meshes';
 import { inFolder } from './projectFiles';
-import { curveClick, exportHere, expect, folderPaths, folderText, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, state, test, toScreen, unfold } from './helpers';
+import { curveClick, exportFolder, exportHere, expect, folderPaths, folderText, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, state, test, toScreen, unfold } from './helpers';
 
 const SHOTS = 'test-results/24';
 const gm = (page: Page) => page.evaluate(() => window.lithicanalyst.gm());
@@ -27,13 +27,13 @@ const cone = (r: number, up: number, down: number) => {
   return { m, f, round, rim: round(r, 0) };
 };
 
-/** A generic specimen: two landmarks and a closed curve on the rim, the regions on either side of it. `small`: the upper one kept to a little cap round the apex. */
-function generic(name: string, r: number, up: number, down: number, opts: { small?: boolean; extra?: string } = {}): Record<string, Buffer> {
+/** A generic specimen: two landmarks and a closed curve on the rim, the regions on either side of it. `small`: the upper one kept to a little cap round the apex. `away`: the second landmark well off the rim. */
+function generic(name: string, r: number, up: number, down: number, opts: { small?: boolean; extra?: string; away?: boolean } = {}): Record<string, Buffer> {
   const { m, f, round, rim } = cone(r, up, down);
   return inFolder(name, m, (s) => {
     setSpecimenType(s, 'generic');
     addLandmark(s, rim[0], 'east');
-    addLandmark(s, rim[SEGMENTS / 4], 'north');
+    addLandmark(s, opts.away ? f([0, 0.2 * r, 0.8 * up]) : rim[SEGMENTS / 4], 'north');
     if (opts.extra) addLandmark(s, rim[SEGMENTS / 2], opts.extra);
     setCurveAttribute(s, addCurve(s, shape(rim, true)).id, 'type', 'rim');
     if (opts.small) setCurveAttribute(s, addCurve(s, shape(round((2 * r) / 8, (up * 6) / 8), true)).id, 'type', 'ring');
@@ -241,6 +241,31 @@ test('a folder of generic specimens: the lists, a template, its points on the ot
   // the pill leads to the panel
   await page.locator('#status-gm').click();
   await expect(page.locator('#gm-flagged')).toBeInViewport();
+});
+
+test('a landmark too far from the curve that goes by it: no points on the curve, and it says which landmark and which curve', async ({ page }) => {
+  await mockFolder(page, 'dig', { ...generic('a.ply', 30, 8, 5), ...generic('b.ply', 33, 7, 6, { away: true }) });
+  await openApp(page, 'generic');
+  await openMockFolder(page);
+  await expect.poll(() => meshName(page)).toBe('a.ply');
+  await fillLists(page);
+  await page.locator('#gm-template-set').click();
+  await expect.poll(async () => (await gm(page))?.complete ?? false).toBe(true);
+  await page.locator('#workspace-next').click();
+  await expect.poll(() => meshName(page)).toBe('b.ply');
+  await expect.poll(async () => (await missingCodes(page))[0]).toBe('landmark_far');
+  await expect(page.locator('#gm-missing li').first()).toHaveText('Landmark north is too far from curve rim');
+  const { rows, complete } = (await gm(page))!;
+  expect(complete).toBe(false);
+  // the landmark itself stays a point; of the curve there is none
+  expect(rows.filter((r) => r.kind === 'fixed').map((r) => !!r.missing)).toEqual([false, false]);
+  expect(rows.filter((r) => r.kind === 'curve').map((r) => !!r.missing)).toEqual(Array(18).fill(true));
+  // the summary: the same, by its code
+  const text = await exportFolder(page);
+  const of = parseCsv(await text('gm/gm_landmarks.csv')).filter((r) => r.specimen_id === 'b');
+  expect(of.filter((r) => r.kind === 'curve').map((r) => r.x)).toEqual(Array(18).fill('NA'));
+  expect(of.filter((r) => r.kind === 'fixed').every((r) => r.x !== 'NA')).toBe(true);
+  expect(JSON.stringify(JSON.parse(await text('manifest.json')).gmIncomplete)).toContain('landmark_far');
 });
 
 test('a flake by a template: the same rows as ever by the grid, and back; the files say which', async ({ page }) => {

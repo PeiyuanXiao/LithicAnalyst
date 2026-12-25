@@ -7,7 +7,7 @@
 /** Shown for a value that is missing (null, NaN, ±∞). */
 export const MISSING = '—';
 
-/** Decimals per kind of quantity. */
+/** Decimals per kind of quantity (of lengths, areas and volumes: in millimetres). */
 export const DIGITS = {
   length: 3,
   coord: 3,
@@ -35,13 +35,25 @@ export const fmtPct = (v: number): string => `${Math.round(v * 100) / 100} %`;
 /** A share of a whole, in whole percent: "87%". */
 export const fmtShare = (v: number | null | undefined): string => (missing(v) ? MISSING : `${fmtNum(v, 0)}%`);
 
+/** How many decimals more than in millimetres a length in this unit takes to be as fine; an area (`power` 2), a volume (3). None without a stated unit. */
+const finer = (unit: string, power = 1): number => Math.max(0, Math.round(power * Math.log10(mmPerUnit(unit) ?? 1)));
+
 /** A length as a share of the specimen's size comes to, or that size itself: two decimals (or `digits`) in millimetres, as many more as the unit is larger. */
-export function fmtSampling(v: number | null | undefined, unit: string, digits = 2): string {
-  return fmtNum(v, digits + Math.max(0, Math.round(Math.log10(mmPerUnit(unit as never) ?? 1))));
+export const fmtSampling = (v: number | null | undefined, unit: string, digits = 2): string => fmtNum(v, digits + finer(unit));
+
+/** What a length, an area and a volume are of the unit: its first, second and third power. */
+const POWERS: Partial<Record<Quantity, number>> = { length: 1, coord: 1, area: 2, volume: 3 };
+
+/** A quantity with the decimals of its kind, a length, area or volume with as many more as its unit is larger than the millimetre. */
+export function fmtQuantity(kind: 'angle' | 'ratio' | 'percent', v: number | null | undefined): string;
+export function fmtQuantity(kind: Quantity, v: number | null | undefined, unit: string): string;
+export function fmtQuantity(kind: Quantity, v: number | null | undefined, unit = ''): string {
+  const power = POWERS[kind];
+  return fmtNum(v, DIGITS[kind] + (power ? finer(unit, power) : 0));
 }
 
-/** A quantity with the decimals of its kind. */
-export const fmtQuantity = (kind: Quantity, v: number | null | undefined): string => fmtNum(v, DIGITS[kind]);
+/** The length of a scale bar (1, 2 or 5 times a power of ten): whole numbers, two decimals under 1, more where it needs them. */
+export const fmtScale = (length: number): string => fmtNum(length, length < 1 ? Math.max(2, Math.ceil(-Math.log10(length) - 1e-9)) : 0);
 
 /** A whole count with thousands separators: "1,234,567". */
 export function fmtCount(v: number | null | undefined): string {

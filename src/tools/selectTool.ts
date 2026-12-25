@@ -7,15 +7,16 @@ import type { SurfaceHit } from '../render/viewer';
 import { pointVertex } from './drawArrowTool';
 import { landmarkTarget } from './landmarkTool';
 import { SNAP_PX } from './drawCurveTool';
+import { CLICK_PX, Grab } from './grab';
 import { SectionDrag } from './sectionDrag';
 import type { EdgeEnd, HitProvider, Tool, ToolContext } from './tool';
 
-const CLICK_PX = 4;
 const DRAG_BUDGET = 400_000;
 
 interface CurveDrag {
   id: string;
   k: number;
+  grab: Grab;
   closed: boolean;
   anchors: Vec3[];
   segments: Vec3[][];
@@ -34,20 +35,22 @@ interface CurveDrag {
  * Select arrows, curves, landmarks, measurements and sections, drag arrow endpoints, curve
  * points (the neighbouring stretches are traced again), landmarks and the selected section (by its
  * handles, in SectionDrag), double-click to set the rotation centre. What a click would select is
- * shown under the cursor (hover).
+ * shown under the cursor (hover). A point the model covers is not taken hold of, and a click on one
+ * that can be dragged only selects (`Grab`).
  */
 export class SelectTool implements Tool {
   readonly id = 'select';
   private down: { x: number; y: number } | null = null;
-  private drag: { id: string; which: 'start' | 'end'; point: Vec3; normal: Vec3; last?: SurfaceHit; exact?: boolean } | null = null;
+  /** `to`: where the end goes (null: it has not been moved). */
+  private drag: { id: string; which: 'start' | 'end'; grab: Grab; to: { point: Vec3; normal: Vec3 } | null; last?: SurfaceHit; exact?: boolean } | null = null;
   private curveDrag: CurveDrag | null = null;
   private overHandle: 'start' | 'end' | null = null;
   private overAnchor: number | null = null;
   /** The cursor is over an end of the technological axis that is not selected. */
   private overAxisEnd = false;
-  private edgeDrag: EdgeEnd | null = null;
+  private edgeDrag: { end: EdgeEnd; grab: Grab } | null = null;
   /** A landmark being moved (a platform end along the outline). */
-  private landmarkMove: { id: string; point: Vec3 | null } | null = null;
+  private landmarkMove: { id: string; grab: Grab; point: Vec3 | null } | null = null;
   private overEdgeEnd: EdgeEnd | null = null;
   /** The item a click would select now, and the pick waiting for the next frame. */
   private hovered: string | null = null;
@@ -95,7 +98,7 @@ export class SelectTool implements Tool {
     if (curve) {
       const k = this.ctx.curves.anchorAt(e.clientX, e.clientY);
       if (k !== null && k < curve.anchors.length) {
-        this.startCurveDrag(curve.id, k, e.shiftKey);
+        this.startCurveDrag(curve.id, k, e);
         return true;
       }
     }
@@ -113,12 +116,7 @@ export class SelectTool implements Tool {
     if (which && grabbed) {
       const a = this.ctx.store.scar(grabbed)?.vector ?? (axis?.id === grabbed ? axis : null);
       if (a) {
-        this.drag = {
-          id: grabbed,
-          which,
-          point: which === 'start' ? a.start : a.end,
-          normal: which === 'start' ? a.startNormal : a.endNormal,
-        };
+        this.drag = { id: grabbed, which, grab: this.grab(e, a[which]), to: null };
         // the point of percussion goes where it goes when the axis is drawn
         if (which === 'start' && axis?.id === grabbed) {
           const mode = this.ctx.snapMode();
@@ -130,10 +128,10 @@ export class SelectTool implements Tool {
       }
     }
     if (this.startEdgeDrag(e)) return true;
-    const near = this.ctx.landmarks.pickNearest(e.clientX, e.clientY);
+    const near = this.ctx.store.landmark(this.ctx.landmarks.handleAt(e.clientX, e.clientY) ?? '');
     // (the point of percussion goes with the technological axis)
-    if (near && this.ctx.store.landmark(near.id)?.code !== 'pop') {
-      this.landmarkMove = { id: near.id, point: null };
+    if (near && near.code !== 'pop') {
+      this.landmarkMove = { id: near.id, grab: this.grab(e, near.point), point: null };
       this.ctx.selection.set(near.id);
       const mode = this.ctx.snapMode();
       if (mode !== 'off') void this.ctx.snap()?.prepare(mode);
@@ -144,17 +142,22 @@ export class SelectTool implements Tool {
     return false;
   }
 
-  pointerMove(e: PointerEvent, hit: HitProvider): void {
+  private grab(e: PointerEvent, point: Vec3): Grab {
+    return new Grab(this.ctx.viewer, e.clientX, e.clientY, point);
+  }
+
+  pointerMove(e: PointerEvent): void {
     if (this.section.dragging) {
       this.section.move(e.clientX, e.clientY, e.shiftKey);
       return;
     }
     if (this.edgeDrag) {
-      this.ctx.edgeEnds.drag(this.edgeDrag, e.clientX, e.clientY);
+      const at = this.edgeDrag.grab.to(e.clientX, e.clientY);
+      if (at) this.ctx.edgeEnds.drag(this.edgeDrag.end, at.x, at.y);
       return;
     }
     if (this.landmarkMove) {
-      const h = hit();
+      const h = this.landmarkMove.grab.hit(e.clientX, e.clientY);
       const l = this.ctx.store.landmark(this.landmarkMove.id);
       if (h && l) {
         const end = l.code === 'platform_end';
@@ -168,25 +171,21 @@ export class SelectTool implements Tool {
       return;
     }
     if (this.curveDrag) {
-      this.moveCurveDrag(hit);
+      this.moveCurveDrag(this.curveDrag.grab.hit(e.clientX, e.clientY));
       return;
     }
     if (this.drag) {
-      const h = hit();
+      const h = this.drag.grab.hit(e.clientX, e.clientY);
       if (h) {
         if (this.isAxisStart(this.drag)) {
           const at = pointVertex(this.ctx, h, e.shiftKey);
-          this.drag.point = at.p;
-          this.drag.normal = at.n;
+          this.drag.to = { point: at.p, normal: at.n };
           this.drag.last = h;
           this.drag.exact = e.shiftKey;
           // how far it lies from the platform, beside the cursor
           this.ctx.axisStartAt(at.p, e.clientX, e.clientY);
-        } else {
-          this.drag.point = [h.point.x, h.point.y, h.point.z];
-          this.drag.normal = [h.normal.x, h.normal.y, h.normal.z];
-        }
-        this.ctx.arrows.setEndpointOverride({ id: this.drag.id, which: this.drag.which, point: this.drag.point, normal: this.drag.normal });
+        } else this.drag.to = { point: [h.point.x, h.point.y, h.point.z], normal: [h.normal.x, h.normal.y, h.normal.z] };
+        this.ctx.arrows.setEndpointOverride({ id: this.drag.id, which: this.drag.which, ...this.drag.to });
       }
       return;
     }
@@ -315,7 +314,7 @@ export class SelectTool implements Tool {
   private startEdgeDrag(e: PointerEvent): boolean {
     const end = this.ctx.edgeEnds.at(e.clientX, e.clientY);
     if (!end) return false;
-    this.edgeDrag = end;
+    this.edgeDrag = { end: { id: end.id, which: end.which }, grab: this.grab(e, end.point) };
     this.ctx.selection.set(end.id);
     this.ctx.edgeEnds.highlight(end);
     this.ctx.changed();
@@ -342,7 +341,7 @@ export class SelectTool implements Tool {
     this.drag = null;
     this.ctx.arrows.setEndpointOverride(null);
     if (this.isAxisStart(d)) this.ctx.axisStartAt(null, 0, 0);
-    if (commit) {
+    if (commit && d.to) {
       const snap = this.ctx.snap();
       const mode = this.ctx.snapMode();
       if (this.isAxisStart(d) && d.last && !d.exact && snap && mode !== 'off' && !snap.ready(mode)) {
@@ -352,8 +351,8 @@ export class SelectTool implements Tool {
           const at = pointVertex(this.ctx, last, false);
           this.ctx.moveAxisEnd('start', at.p, at.n);
         });
-      } else if (this.ctx.store.state.flake.axis?.id === d.id) this.ctx.moveAxisEnd(d.which, d.point, d.normal);
-      else moveEndpoint(this.ctx.store, d.id, d.which, d.point, d.normal);
+      } else if (this.ctx.store.state.flake.axis?.id === d.id) this.ctx.moveAxisEnd(d.which, d.to.point, d.to.normal);
+      else moveEndpoint(this.ctx.store, d.id, d.which, d.to.point, d.to.normal);
     }
     this.ctx.arrows.highlightHandle(null);
     this.ctx.changed();
@@ -361,14 +360,15 @@ export class SelectTool implements Tool {
 
   // ---- curve points
 
-  private startCurveDrag(id: string, k: number, shift: boolean): void {
+  private startCurveDrag(id: string, k: number, e: PointerEvent): void {
     const c = this.ctx.store.curve(id);
     if (!c) return;
     const A = c.anchors.length;
-    const mode: SnapMode = shift ? 'off' : this.ctx.snapMode();
+    const mode: SnapMode = e.shiftKey ? 'off' : this.ctx.snapMode();
     this.curveDrag = {
       id,
       k,
+      grab: this.grab(e, c.anchors[k]),
       closed: c.closed,
       anchors: c.anchors.map(copy),
       segments: curveSegments(c),
@@ -386,10 +386,9 @@ export class SelectTool implements Tool {
     this.ctx.changed();
   }
 
-  private moveCurveDrag(hit: HitProvider): void {
+  private moveCurveDrag(h: SurfaceHit | null): void {
     const d = this.curveDrag!;
     const snap = this.ctx.snap();
-    const h = hit();
     if (!snap || !h || !snap.ready(d.mode)) return;
     if (!d.seeded) {
       const cost = snap.cost(d.mode);

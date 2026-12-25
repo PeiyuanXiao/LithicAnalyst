@@ -115,6 +115,12 @@ export class CommandHistory {
     this.emit();
   }
 
+  /** What is there now is in no file, though nothing was changed yet (a copy taken back up, annotations taken over from another file). */
+  markUnsaved(): void {
+    this.savedId = -1;
+    this.emit();
+  }
+
   /** Changes since the last save (or since the model or project was opened). */
   get dirty(): boolean {
     return this.stateId !== this.savedId;

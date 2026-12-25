@@ -5,6 +5,7 @@ import type { SamplingKind } from '../core/types';
 import type { AppApi, SamplingInfo } from './appApi';
 import { clear, h, icon, ICONS } from './dom';
 import { t } from './i18n';
+import { reasonText } from './reasons';
 import { tip } from './tooltip';
 
 /** The mark of a setting that the folder's models share, beside its box. */
@@ -187,7 +188,7 @@ export class SamplingBlock {
       const x = api.samplingInfo(kind, about);
       if (x.distance !== null) this.info.append(h('span', { id: `sampling-${kind}-length` }, this.length(about, x)), ...this.warnings(x).map(warn));
     }
-    if (api.meshOpen()) this.info.append(warn(t('sampling.open')));
+    if (api.meshOpen()) this.info.append(warn(reasonText(api, 'sampling.open')));
     this.info.hidden = !this.info.childElementCount;
 
     this.sweepOn.checked = sweep.on;

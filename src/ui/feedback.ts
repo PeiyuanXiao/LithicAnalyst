@@ -2,6 +2,9 @@ import { clear, h, icon, ICONS } from './dom';
 import { t } from './i18n';
 import { growFrom, reducedMotion } from './motion';
 
+/** What a dialog is about, for `Feedback.dismiss`: the model on the screen. */
+export type DialogAbout = 'model';
+
 export interface ChoiceButton {
   id: string;
   label: string;
@@ -26,6 +29,8 @@ export class Feedback {
   private busyTimer = 0;
   /** What toasts stand in the lower right corner of (the view); null or out of sight: the window's. */
   anchor: (() => HTMLElement | null) | null = null;
+  /** The dialogs open that say what they are about, each with how to close it unanswered. */
+  private readonly open = new Set<{ about: DialogAbout; close: () => void }>();
 
   /** `logo`: the drawing that turns while loading takes a while. */
   constructor(private readonly root: HTMLElement, logo?: Element) {
@@ -81,11 +86,19 @@ export class Feedback {
     }
   }
 
-  /** Modal dialog; resolves with the chosen button id, or null when dismissed. `wide`: room for two columns. */
-  choose(title: string, body: Node | string, buttons: ChoiceButton[], opts: { wide?: boolean } = {}): Promise<string | null> {
+  /** Close the dialogs about something that is no longer there: they end as if dismissed. */
+  dismiss(about: DialogAbout): void {
+    for (const d of [...this.open]) if (d.about === about) d.close();
+  }
+
+  /** Modal dialog; resolves with the chosen button id, or null when dismissed. `wide`: room for two columns; `about`: closed by `dismiss`. */
+  choose(title: string, body: Node | string, buttons: ChoiceButton[], opts: { wide?: boolean; about?: DialogAbout } = {}): Promise<string | null> {
     return new Promise((resolve) => {
       const prevFocus = document.activeElement as HTMLElement | null;
+      const mine = opts.about && { about: opts.about, close: () => close(null) };
+      if (mine) this.open.add(mine);
       const close = (value: string | null) => {
+        if (mine) this.open.delete(mine);
         document.removeEventListener('keydown', onKey, true);
         // the answer is in at once; the dialog only fades out, taking no more presses
         if (reducedMotion()) backdrop.remove();
@@ -127,11 +140,11 @@ export class Feedback {
     });
   }
 
-  async confirm(title: string, body: string, yes: string, no = t('dlg.cancel')): Promise<boolean> {
+  async confirm(title: string, body: Node | string, yes: string, no = t('dlg.cancel'), opts: { about?: DialogAbout } = {}): Promise<boolean> {
     return (await this.choose(title, body, [
       { id: 'no', label: no },
       { id: 'yes', label: yes, kind: 'primary' },
-    ])) === 'yes';
+    ], opts)) === 'yes';
   }
 
   /** When a download is impossible, show the text with a copy button. */

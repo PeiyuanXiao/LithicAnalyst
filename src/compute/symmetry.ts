@@ -39,8 +39,11 @@ export const SYMMETRY_PARAMETERS = {
   ],
 } as const;
 
-/** Why a value is empty: no plane from the source; the mesh is open (volume and shape); the plane leaves one side empty; the curve crosses itself, so that it has more sides than two; open curves make no ring. */
-export type SymmetryReason = 'no_source' | 'not_closed' | 'no_cut' | 'curve_crosses' | RingFailure;
+/**
+ * Why a value is empty: no plane from the source; the mesh is open (volume and shape); the plane leaves one side empty; the curve crosses itself, so that
+ * it has more sides than two; one side is hollow, so that closed along the curve it lies outside the specimen (volume); open curves make no ring.
+ */
+export type SymmetryReason = 'no_source' | 'not_closed' | 'no_cut' | 'curve_crosses' | 'negative_volume' | RingFailure;
 
 export interface SymmetryPlane {
   point: Vec3;
@@ -314,12 +317,13 @@ export interface SymmetryInput {
   closed: boolean;
 }
 
-/** ① The two sides: their volumes and areas, A first (null: see the reasons), and what parts them (for drawing; never stored). */
+/** ① The two sides: their volumes and areas, A first (null: see the reasons), why there is no shape symmetry either, and what parts them (for drawing; never stored). */
 export interface SymmetrySides {
   volumes: [number, number] | null;
   areas: [number, number] | null;
   volumeReason: SymmetryReason | null;
   areaReason: SymmetryReason | null;
+  shapeReason: SymmetryReason | null;
   parts: SplitParts | null;
 }
 
@@ -329,6 +333,9 @@ export interface DeviationStats {
   rms: number;
   p95: number;
 }
+
+/** Whether one of two sides' volumes is negative (by more than rounding): the surface within a curve round a hollow, a scar's outline say, closed by a fan over it. */
+export const hollowSide = (a: number, b: number): boolean => Math.min(a, b) < -SYMMETRY_PARAMETERS.EMPTY_SIDE_SHARE * Math.abs(a + b);
 
 /** ① The sides: along the edge, or by the plane. */
 export function* symmetrySidesSteps(m: SymmetryMesh, input: SymmetryInput, progress?: Progress): Steps<SymmetrySides> {
@@ -344,11 +351,15 @@ export function* symmetrySidesSteps(m: SymmetryMesh, input: SymmetryInput, progr
   }
   const totalArea = split ? split.areas.upper + split.areas.lower : 0;
   const cut = !!split && Math.min(split.areas.upper, split.areas.lower) > SYMMETRY_PARAMETERS.EMPTY_SIDE_SHARE * totalArea;
+  const shapeReason = !cut ? without : input.closed ? null : 'not_closed';
+  const volumeReason = shapeReason ?? (hollowSide(split!.upper, split!.lower) ? 'negative_volume' : null);
   return {
-    volumes: cut && input.closed ? [split!.upper, split!.lower] : null,
+    // (nothing but rounding on a side as flat as the fan over it)
+    volumes: volumeReason ? null : [Math.max(0, split!.upper), Math.max(0, split!.lower)],
     areas: cut ? [split!.areas.upper, split!.areas.lower] : null,
-    volumeReason: !cut ? without : input.closed ? null : 'not_closed',
+    volumeReason,
     areaReason: cut ? null : without,
+    shapeReason,
     parts: split?.parts ?? null,
   };
 }
@@ -411,12 +422,12 @@ export interface SymmetryComputed {
   plane: SymmetryPlane;
   sides?: SymmetrySides;
   deviation?: DeviationStats;
-  /** null: no shape symmetry (see the sides' volume reason). */
+  /** null: no shape symmetry (see the sides' reason). */
   shape?: number | null;
 }
 
 /** Whether a shape symmetry is to be computed after these sides: the plane cuts a closed mesh. */
-export const wantsShape = (sides: SymmetrySides): boolean => sides.volumes !== null;
+export const wantsShape = (sides: SymmetrySides): boolean => sides.shapeReason === null;
 
 /** ①, ② and ③ at once (tests, the bench). */
 export function* symmetrySteps(m: SymmetryMesh, input: SymmetryInput): Steps<Required<SymmetryComputed>> {
@@ -477,8 +488,7 @@ export function symmetryValues(ref: Pick<SymmetryRef, 'id' | 'swap'>, c: Symmetr
     deviationMean: finite(c.deviation?.mean),
     deviationRms: finite(c.deviation?.rms),
     deviationP95: finite(c.deviation?.p95),
-    // (the shape needs what the volume needs: a cut, a closed mesh)
-    reasons: { volume: sd?.volumeReason ?? null, area: sd?.areaReason ?? null, shape: sd?.volumeReason ?? null, deviation: null },
+    reasons: { volume: sd?.volumeReason ?? null, area: sd?.areaReason ?? null, shape: sd?.shapeReason ?? null, deviation: null },
   };
 }
 

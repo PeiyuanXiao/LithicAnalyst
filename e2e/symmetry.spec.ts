@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
+import { useBiconeCurve } from '../src/core/actions';
 import { frameMatrix } from '../src/core/frame';
+import { curveOf } from '../tests/drawing';
+import { gridCube } from '../tests/gridCube';
 import { symmetryS1, symmetryS2 } from '../tests/meshes';
-import { S_CENTRE, s1Ply, s1Point, s2Ply, t1Ply } from './fixtures/meshes';
+import { S_CENTRE, s1Ply, s1Point, s2Ply, t1Ply, type Vec3 } from './fixtures/meshes';
 import { annotate } from './flakeSetup';
-import { addPlane, displayPanel, expect, fileMenu, loadMesh, nextFrames, openApp, parseCsv, state, test } from './helpers';
+import { addPlane, displayPanel, expect, exportHere, fileMenu, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, parseCsv, state, test, waitForMesh } from './helpers';
+import { inFolder, projectPath } from './projectFiles';
 
 /** Stages 34 and 34a: symmetry about a plane the user chooses, on S1 and S2 (tests/meshes.ts): three symmetries, computed in the background. */
 
@@ -226,6 +230,52 @@ test('S2: computing shows, the values before fade; back to a source used before,
   await expect.poll(async () => (await state(page)).symmetry.length).toBe(0);
   await page.keyboard.press('Control+z');
   await expect.poll(async () => (await values(page))[0]?.shapeSymmetry ?? null).toBe(c.shapeSymmetry);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a curve round a hollow: the volumes are empty and the reason is said, on the card, for the bicone and in the file; the areas are there', async ({ page, pageErrors }) => {
+  // a cube of 20 with a pit 2 deep in its face +x, outlined
+  const { mesh, block } = gridCube(20);
+  const positions = mesh.positions.map((v) => 10 * v);
+  for (let i = 0; i < positions.length; i += 3) {
+    const [x, y, z] = [positions[i], positions[i + 1] / 10, positions[i + 2] / 10];
+    if (x > 9.999 && Math.abs(y) < 0.5 && Math.abs(z) < 0.5) positions[i] -= 2 * Math.cos(Math.PI * y) * Math.cos(Math.PI * z);
+  }
+  const chain = block(5, 15, 5, 15).filter((_, i) => i % 2 === 0);
+  await mockFolder(page, 'cores', inFolder('pit.ply', { positions, index: mesh.index }, (s) => {
+    const outline = curveOf(s, chain.map((v): Vec3 => [positions[3 * v], positions[3 * v + 1], positions[3 * v + 2]]), 'scar_boundary');
+    useBiconeCurve(s, outline.id, [1, 0, 0]);
+  }));
+  await openApp(page, 'core');
+  await openMockFolder(page);
+  await waitForMesh(page, 'pit.ply');
+  await page.locator('#app-mode-measure').click();
+  const [v] = await settled(page, 1);
+  expect([v.volumeSymmetry, v.volumeA, v.volumeB]).toEqual([null, null, null]);
+  expect(v.reasons).toEqual({ volume: 'negative_volume', area: null, shape: null, deviation: null });
+  expect(v.areaA! + v.areaB!).toBeCloseTo((await page.evaluate(() => window.lithicanalyst.autoMeasurements()))!.surfaceArea, 6);
+  await openSection(page, 'symmetry');
+  await page.locator('#symmetry-list li').click();
+  for (const id of ['symmetry-volume', 'symmetry-volume-a', 'symmetry-volume-b']) await expect(page.locator(`#${id}`)).toHaveText('—');
+  for (const id of ['symmetry-area', 'symmetry-area-a', 'symmetry-shape', 'symmetry-dev-mean']) await expect(page.locator(`#${id}`)).not.toHaveText('—');
+  const WHY = 'One side is hollow: its volume would be negative';
+  // scrolled to first: the scroll, which comes a frame later, takes a tooltip away
+  await page.locator('#symmetry-volume-cell').scrollIntoViewIfNeeded();
+  await nextFrames(page);
+  await page.locator('#symmetry-volume-cell').hover();
+  await expect(page.locator('.tip')).toHaveText(WHY);
+  // no bicone stands on such a curve
+  expect(await page.evaluate(() => window.lithicanalyst.configStatus())).toBe('negative_volume');
+  await page.locator('#app-mode-annotate').click();
+  await displayPanel(page);
+  await page.locator('#config-show').setChecked(true);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#config-status')).toHaveText(WHY);
+  await page.locator('#app-mode-measure').click();
+  const row = parseCsv((await exportHere(page, 'symmetry'))['pit_symmetry.csv'])[0];
+  expect([row.volume_symmetry, row.volume_a, row.volume_b]).toEqual(['', '', '']);
+  expect(Number(row.area_a)).toBeCloseTo(v.areaA!, 5);
+  expect(JSON.parse((await folderText(page, projectPath('pit.ply')))!).derived.symmetry.refs[0]).toMatchObject({ volumeA: null, volumeB: null, reasons: { volume: 'negative_volume' } });
   expect(pageErrors).toEqual([]);
 });
 

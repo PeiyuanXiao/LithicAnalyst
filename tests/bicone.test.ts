@@ -137,6 +137,18 @@ describe('bicone', () => {
     expect(from(crossed)).toBeNull();
   });
 
+  it('a curve round a hollow has no two volumes: no bicone on it', () => {
+    const { store } = setup();
+    scarAt(store, 0, true);
+    // the upper cone pushed in, 5 deep within the rim
+    const { index, rim: first } = mesh;
+    const positions = mesh.positions.slice();
+    for (let v = 0; 3 * v < positions.length; v++) if (positions[3 * v + 2] > 1e-6) positions[3 * v + 2] *= -5 / UP;
+    const c = rimSymmetry({ ...mesh, positions, index, rim: first });
+    expect(c.sides).toMatchObject({ volumes: null, volumeReason: 'negative_volume', areaReason: null, shapeReason: null });
+    expect(biconeVolumes(store.state, [symmetryValues(biconeRefOf(store.state)!, c, [0, 0, 0])])).toBeNull();
+  });
+
   it('takes the base from the reference’s curve and the heights from its volumes; swapped, they change places', () => {
     const { store, result } = setup();
     scarAt(store, 0, true);

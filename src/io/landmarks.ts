@@ -2,19 +2,19 @@ import { gmLandPairs, type GmResult } from '../compute/gm';
 import type { StoredGmConfig } from '../compute/gmTemplate';
 import { shownLandmarks, type LandmarkRow, type LandmarkTable } from '../compute/landmarks';
 import type { ProjectState } from '../core/types';
-import { csvCell, fmt, type CsvOptions } from './csv';
+import { csvCell, numbersIn, type CsvOptions } from './csv';
 
 /**
  * The exports of the landmarks, and of the points for geometric morphometrics. The files of one kind list the same points in the
  * same order: row k of one is point k of the others, and the sliding definitions refer to these numbers.
  */
 
-/** A point's coordinates as text: NA where a specimen has no such point (for `geomorph::estimate.missing`). */
-const coordinates = (r: LandmarkRow): string[] => (r.missing ? ['NA', 'NA', 'NA'] : r.point.map(fmt));
+/** A point's coordinates as text, in a specimen's unit: NA where it has no such point (for `geomorph::estimate.missing`). */
+const coordinates = (r: LandmarkRow, unit: string): string[] => (r.missing ? ['NA', 'NA', 'NA'] : r.point.map(numbersIn(unit).fmt));
 
 /** TPS with 3D coordinates (LM3), for geomorph::readland.tps and Morpho. */
 export function landmarksTps(state: Readonly<ProjectState>, table: Pick<LandmarkTable, 'rows'>): string {
-  const lines = [`LM3=${table.rows.length}`, ...table.rows.map((r) => coordinates(r).join(' ')), `ID=${state.specimen.id.replace(/[\r\n]/g, ' ')}`];
+  const lines = [`LM3=${table.rows.length}`, ...table.rows.map((r) => coordinates(r, state.specimen.unit).join(' ')), `ID=${state.specimen.id.replace(/[\r\n]/g, ' ')}`];
   return lines.join('\n') + '\n';
 }
 
@@ -22,9 +22,9 @@ export function landmarksTps(state: Readonly<ProjectState>, table: Pick<Landmark
  * 3D Slicer markups (.fcsv). The coordinates are the mesh file's own; Slicer
  * reads model files as LPS by default, so the points land on the model.
  */
-export function landmarksFcsv(table: Pick<LandmarkTable, 'rows'>): string {
+export function landmarksFcsv(table: Pick<LandmarkTable, 'rows'>, unit: string): string {
   const head = ['# Markups fiducial file version = 4.11', '# CoordinateSystem = LPS', '# columns = id,x,y,z,ow,ox,oy,oz,vis,sel,lock,label,desc,associatedNodeID'];
-  const rows = table.rows.map((r) => [String(r.index), ...coordinates(r), '0', '0', '0', '1', '1', '1', '0', csvCell(r.name), csvCell(r.setId), ''].join(','));
+  const rows = table.rows.map((r) => [String(r.index), ...coordinates(r, unit), '0', '0', '0', '1', '1', '1', '0', csvCell(r.name), csvCell(r.setId), ''].join(','));
   return [...head, ...rows].join('\n') + '\n';
 }
 
@@ -32,7 +32,7 @@ export function landmarksFcsv(table: Pick<LandmarkTable, 'rows'>): string {
 export function landmarksCsv(state: Readonly<ProjectState>, table: Pick<LandmarkTable, 'rows'>, opts: CsvOptions): string {
   const landmarks = shownLandmarks(state);
   const header = 'specimen_id,index,name,x,y,z,note';
-  const rows = table.rows.map((r) => [csvCell(state.specimen.id), String(r.index), csvCell(r.name), ...r.point.map(fmt), csvCell(landmarks[r.index - 1]?.note ?? '')].join(','));
+  const rows = table.rows.map((r) => [csvCell(state.specimen.id), String(r.index), csvCell(r.name), ...coordinates(r, state.specimen.unit), csvCell(landmarks[r.index - 1]?.note ?? '')].join(','));
   return (opts.excelBom ? '﻿' : '') + [header, ...rows].join('\n') + '\n';
 }
 
@@ -60,7 +60,7 @@ export function gmLandmarksCsv(state: Readonly<ProjectState>, gm: Pick<GmResult,
   const template = gm.method === 'template';
   const whole = (n: number | undefined) => (n === undefined ? '' : String(n));
   const header = `specimen_id,index,name,kind,set_id,x,y,z${template ? ',set_index,flagged' : ''},row,col`;
-  const rows = gm.rows.map((r) => [csvCell(state.specimen.id), String(r.index), csvCell(r.name), r.kind, csvCell(r.setId), ...coordinates(r), ...(template ? [whole(r.setIndex), r.flagged ? '1' : '0'] : []), whole(r.row), whole(r.col)].join(','));
+  const rows = gm.rows.map((r) => [csvCell(state.specimen.id), String(r.index), csvCell(r.name), r.kind, csvCell(r.setId), ...coordinates(r, state.specimen.unit), ...(template ? [whole(r.setIndex), r.flagged ? '1' : '0'] : []), whole(r.row), whole(r.col)].join(','));
   return (opts.excelBom ? '﻿' : '') + [header, ...rows].join('\n') + '\n';
 }
 
@@ -89,7 +89,7 @@ export function gmFiles(state: Readonly<ProjectState>, gm: GmResult, model: stri
     out.push({ suffix: 'gm_landmarks.csv', text: gmLandmarksCsv(state, gm, opts) }, ...gmDefinitions(gm, state.gm));
     if (gm.method === 'template') out.push({ suffix: 'gm_models.csv', text: gmModelsCsv([{ id: state.specimen.id, file: model }]) });
   }
-  if (kinds.other) out.push({ suffix: 'gm_landmarks.tps', text: landmarksTps(state, gm) }, { suffix: 'gm_landmarks.fcsv', text: landmarksFcsv(gm) });
+  if (kinds.other) out.push({ suffix: 'gm_landmarks.tps', text: landmarksTps(state, gm) }, { suffix: 'gm_landmarks.fcsv', text: landmarksFcsv(gm, state.specimen.unit) });
   return out;
 }
 

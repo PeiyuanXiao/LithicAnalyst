@@ -214,6 +214,8 @@ test('a curve not reaching the edge has no region; a project file from before ke
   await page.locator('#btn-file').click();
   await page.locator('#btn-open-project').click();
   await (await chooser).setFiles({ name: 't1.lithicanalyst.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(old)) });
+  // (what was drawn stands in no file yet)
+  await page.locator('.modal [data-choice="replace"]').click();
   await expect.poll(async () => (await state(page)).regions.find((r) => r.id === made.id)?.auto ?? null).toBeNull();
   await expect.poll(() => areas(page)).toEqual([150]);
   expect((await state(page)).regions.filter((r) => r.curveId)).toEqual([]);

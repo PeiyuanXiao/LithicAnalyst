@@ -158,6 +158,8 @@ export class ConfigSketch {
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
       this.renderer.setClearColor(0x000000, 0);
+      // (after a reset of the graphics card the canvas is empty)
+      this.canvas.addEventListener('webglcontextrestored', () => this.render());
     } catch {
       this.renderer = null;
     }

@@ -2,7 +2,7 @@ import type { FlakeAngleKind, FlakeGeometry } from '../compute/flake';
 import type { CrossSection, SectionLine } from '../compute/meshSection';
 import { inFrame } from '../compute/meshSection';
 import type { FrameAxes } from '../core/frame';
-import { fmtNum, fmtPct, fmtQuantity, quantityUnit } from '../core/format';
+import { fmtPct, fmtQuantity, fmtScale, quantityUnit } from '../core/format';
 import type { Vec3 } from '../core/types';
 import type { CoverageRole } from '../render/coverageLayer';
 import { scaleBarLength } from '../render/figure';
@@ -255,14 +255,14 @@ export class ProfilePanel {
       const bar = len * this.scale;
       s.append(svg('line', { x1: MARGIN, x2: MARGIN + bar, y1: HEIGHT - MARGIN, y2: HEIGHT - MARGIN, class: 'profile-scale', id: 'profile-scale' }));
       const text = svg('text', { x: MARGIN, y: HEIGHT - MARGIN - 4, class: 'profile-label', id: 'profile-scale-text' });
-      text.textContent = `${fmtNum(len, len < 1 ? 2 : 0)}${c.unit ? ` ${c.unit}` : ''}`;
+      text.textContent = `${fmtScale(len)}${c.unit ? ` ${c.unit}` : ''}`;
       s.append(text);
     }
     const u = quantityUnit('length', c.unit);
     this.readings.append(
-      numRow(t('profile.position'), fmtQuantity('length', this.fraction * c.techLength), u, 'profile-y'),
-      numRow(t('profile.width'), fmtQuantity('length', cx?.width), u, 'profile-width'),
-      numRow(t('profile.thickness'), fmtQuantity('length', cx?.thickness), u, 'profile-thickness'),
+      numRow(t('profile.position'), fmtQuantity('length', this.fraction * c.techLength, c.unit), u, 'profile-y'),
+      numRow(t('profile.width'), fmtQuantity('length', cx?.width, c.unit), u, 'profile-width'),
+      numRow(t('profile.thickness'), fmtQuantity('length', cx?.thickness, c.unit), u, 'profile-thickness'),
     );
   }
 }

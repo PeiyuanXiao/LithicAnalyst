@@ -1,7 +1,7 @@
 import { BSA_LEVEL_RANGE_MM, BSA_LEVEL_STEP_MM, bulbWindow, onPlane, VI_WIDTHS_MM, type BulbPlane } from '../compute/bulb';
 import { divergingColor } from '../compute/colormap';
 import type { BulbConstruction } from '../compute/flake';
-import { fmtNum, fmtQuantity, quantityUnit } from '../core/format';
+import { fmtNum, fmtQuantity, fmtScale, quantityUnit } from '../core/format';
 import type { Vec3 } from '../core/types';
 import { scaleBarLength } from '../render/figure';
 import { numRow } from './controls';
@@ -127,7 +127,7 @@ export class BulbPage {
     const u = quantityUnit('length', c.unit);
     this.readings.append(
       numRow(t('flake.bsa'), fmtQuantity('angle', c.bsa), '°', 'bulb-bsa'),
-      ...VI_WIDTHS_MM.map((w, i) => numRow(`VI ${fmtNum(w, 1)} mm`, fmtQuantity('length', c.vi[i]), u, `bulb-vi-${i}`)),
+      ...VI_WIDTHS_MM.map((w, i) => numRow(`VI ${fmtNum(w, 1)} mm`, fmtQuantity('length', c.vi[i], c.unit), u, `bulb-vi-${i}`)),
     );
     if (!shown) return;
     const b = c.bulb!;
@@ -190,7 +190,7 @@ export class BulbPage {
       const bar = len * this.view.s;
       s.append(svg('line', { x1: MARGIN, x2: MARGIN + bar, y1: SIZE - MARGIN, y2: SIZE - MARGIN, class: 'profile-scale', id: 'bulb-scale' }));
       const text = svg('text', { x: MARGIN, y: SIZE - MARGIN - 4, class: 'profile-label', id: 'bulb-scale-text' });
-      text.textContent = `${fmtNum(len, len < 1 ? 2 : 0)}${c.unit ? ` ${c.unit}` : ''}`;
+      text.textContent = `${fmtScale(len)}${c.unit ? ` ${c.unit}` : ''}`;
       s.append(text);
     }
   }

@@ -10,7 +10,7 @@ import { clampBsaLevel } from '../compute/bulb';
 import { FRAME_GRID_PARAMETERS } from '../compute/frameGrid';
 import { GM_TEMPLATE_PARAMETERS } from '../compute/gmTemplate';
 import { DEFAULT_FRAMES, defaultGmConfig, defaultSampling, SAMPLING_KINDS, GM_CONFIG_VERSION, RETOUCH_AXES, retouchSettingsOf, type BsaSettings, type GmConfig, type ImportRecord, type GmCurveListItem, type GmTemplate, type GmTemplatePoint, type AttributeValue, type ConfigCorrections, type Curve, type CurveCompletion, type DefaultFrame, type FlakeData, type Landmark, type Measurement, type MeasureType, type MeshInfo, type Plane, type PlaneMethod, type PlaneReference, type ProjectState, type Region, type RegionType, type Relation, type RetouchSettings, type Scar, type ScarVector, type Section, type Sequence, type SpecimenFrame, type SpecimenInfo, type SymmetryRef, type SymmetrySource, type Vec3, type Sampling, type WorkingEdge } from './types';
-import { isFiniteVec, normalize } from './vec';
+import { copy, isFiniteVec, length, normalize } from './vec';
 
 export const PROJECT_FORMAT = 'lithicanalyst-project';
 export const PROJECT_FORMAT_VERSION = 3;
@@ -130,12 +130,18 @@ function readAttributes(raw: unknown, defaults: Record<string, AttributeValue>):
   return attrs;
 }
 
+/**
+ * A direction out of a file. One of length 1 but for rounding is kept as it stands: divided by its length again, its last digit
+ * would change with each reading, and the same annotations would no longer compare as the same.
+ */
+const unitVector = (v: Vec3): Vec3 => (Math.abs(length(v) - 1) < 1e-12 ? copy(v) : normalize(v));
+
 function parseVector(raw: unknown, i: number): ScarVector | null {
   if (raw === null || raw === undefined) return null;
   const r = raw as Record<string, unknown>;
   if (typeof raw !== 'object' || !isFiniteVec(r.start) || !isFiniteVec(r.end))
     throw new ProjectFileError(`Scar ${i + 1}: "vector" needs numeric "start" and "end" [x, y, z].`);
-  const normalOr = (v: unknown): Vec3 => (isFiniteVec(v) ? normalize(v) : [0, 0, 1]);
+  const normalOr = (v: unknown): Vec3 => (isFiniteVec(v) ? unitVector(v) : [0, 0, 1]);
   return {
     start: [...(r.start as Vec3)] as Vec3,
     end: [...(r.end as Vec3)] as Vec3,
@@ -324,8 +330,8 @@ function parseSection(raw: unknown, i: number): Section {
     id: str(r.id) || uuid(),
     label: str(r.label, `X${i + 1}`),
     point: [r.point[0], r.point[1], r.point[2]],
-    normal: normalize(r.normal as Vec3),
-    across: normalize(r.across as Vec3),
+    normal: unitVector(r.normal),
+    across: unitVector(r.across),
     keep: r.keep === 'front' || r.keep === 'back' ? r.keep : 'both',
     fill: r.fill === 'solid' ? 'solid' : 'hatch',
     inFigure: r.inFigure !== false,
@@ -576,7 +582,7 @@ function parseFlake(raw: unknown): FlakeData {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const a = (r.axis && typeof r.axis === 'object' ? r.axis : null) as Record<string, unknown> | null;
   const t = nowIso();
-  const normal = (v: unknown): Vec3 => (isFiniteVec(v) ? normalize(v) : [0, 0, 1]);
+  const normal = (v: unknown): Vec3 => (isFiniteVec(v) ? unitVector(v) : [0, 0, 1]);
   const m = a?.matrix;
   const retouch = parseRetouchSettings(r.retouch);
   const bsa = parseBsaSettings(r.bsa);

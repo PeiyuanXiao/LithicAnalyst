@@ -1,7 +1,10 @@
 import type { Page } from '@playwright/test';
+import { addScarVector, updateSpecimen } from '../src/core/actions';
 import { pngDpi } from '../src/io/png';
-import { boxPly, boxPoint, t3Ply } from './fixtures/meshes';
-import { download, dragArrow, expect, loadMesh, nextFrames, openApp, setUnit, test } from './helpers';
+import { gridCube } from '../tests/gridCube';
+import { boxPly, boxPoint, t3Ply, type Vec3 } from './fixtures/meshes';
+import { download, dragArrow, expect, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, setUnit, test, waitForMesh } from './helpers';
+import { inFolder } from './projectFiles';
 
 /** Decode a PNG in the page: size, and the alpha and darkness along one row. */
 async function scanRow(page: Page, b64: string, y: number) {
@@ -153,6 +156,29 @@ test('exports an SVG in millimetres with the shading as images and the rest as v
   const file = await download(page, () => page.locator('#fig-svg').click());
   expect(file.name).toBe('box_figure.svg');
   expect(file.text.startsWith('<?xml')).toBe(true);
+});
+
+test('an arrow both of whose ends are seen is drawn whole, though the surface rises through it between them', async ({ page }) => {
+  // a plate with a ridge 3 high across its middle, an arrow over it
+  const { positions, index } = gridCube(40).mesh;
+  const ridge = positions.map((v, i) => (i % 3 === 2 ? (v > 0.999 ? 3 * Math.max(0, 1 - Math.abs(positions[i - 2]) * 4) : 2 * v - 2) : 20 * v));
+  await mockFolder(page, 'plates', inFolder('ridge.ply', { positions: ridge, index }, (s) => {
+    updateSpecimen(s, { unit: 'mm', frame: { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], source: 'view', checked: true } });
+    const up: Vec3 = [0, 0, 1];
+    addScarVector(s, { start: [-12, 0, 0], end: [12, 0, 0], startNormal: up, endNormal: up });
+  }));
+  await openApp(page, 'core');
+  await openMockFolder(page);
+  await waitForMesh(page, 'ridge.ply');
+  await page.locator('#app-mode-present').click();
+  await openSection(page, 'figure');
+  const drawn = async () => {
+    const fig = (await page.evaluate(() => window.lithicanalyst.figure('svg')))!;
+    const group = /<g id="view-front"[\s\S]*?<g class="arrows"[^>]*>([\s\S]*?)<\/g>/.exec(fig.data)![1];
+    const lines = [...group.matchAll(/<polyline[^>]* points="([^"]*)"/g)].map((m) => m[1].split(' ').map((p) => Number(p.split(',')[0]) / fig.layout.pxPerUnit));
+    return { lengths: lines.map((x) => Math.max(...x) - Math.min(...x)), heads: group.match(/<polygon/g)?.length ?? 0 };
+  };
+  expect(await drawn()).toEqual({ lengths: [expect.closeTo(24, 1)], heads: 1 });
 });
 
 test('the outline in an SVG is one closed line in every view, with nothing drawn across the model', async ({ page }) => {

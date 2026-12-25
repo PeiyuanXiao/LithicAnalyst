@@ -98,6 +98,12 @@ off the interaction path (after loading, in idle time or a worker), never per po
   (`distanceToFaces` on the faces the flake's measures last took, `platformReach`), in the warning colour past
   the reach, with a platform region only. It drags landmarks as well: a platform end along the outline (`ToolContext.onPlatformOutline`),
   the others to what `landmarkTarget` in `tools/landmarkTool.ts` finds; not `pop`, which goes with the technological axis.
+* **Taking hold of a point** (`tools/grab.ts`) is the same for all that can be dragged, with the select and the landmark tool: the ends of an
+  arrow, of the technological axis and of a working edge, landmarks, a curve's points. A press that moves no further than `CLICK_PX` (4) is a
+  click: it selects, and no coordinate changes. Beyond that the point goes along as far from the cursor as it was when it was pressed (`Grab`),
+  not to the cursor. A point the model covers (`Viewer.covers`: it lies in front of it by more than 0.3 % of its diagonal) cannot be taken hold
+  of, and a press there turns the view; that is looked at with the press itself. The covered end of the selected arrow is drawn at 35 %. A
+  landmark's ball shows through a thin part of the model: there a click selects it, and a drag turns the view.
 * `render/curveLayer.ts` draws curves as screen-space lines (`Line2`) with a dark halo; the
   stretch a loop was completed with (`autoEdges` in `core/curveGeometry.ts`) is a second, dashed
   set of segments (`LineSegments2`) for the core line.
@@ -268,9 +274,12 @@ Nothing else needs to know the type: flake-only code already stops at `isFlake`.
   (`setHoverItem`) and the app (`ToolContext.hovered`, which shows "label · kind" after a pause).
 * **Numbers** (`core/format.ts`, no DOM): one number of decimals per kind of quantity
   (`DIGITS`), counts with thousands separators, "—" for missing values, and the unit of each
-  kind (`quantityUnit`). Lists and tables put the unit in a column of its own (`.num-list` rows
-  share their columns through CSS subgrid; `numRow` / `coordRow` in `ui/controls.ts` build
-  `.num-grid` / `.coord-grid` rows). Exports keep their own formats.
+  kind (`quantityUnit`). The decimals are those in millimetres; in a larger unit a length has as many more
+  as it takes to be as fine (three in metres, one in centimetres or inches), an area twice and a volume three
+  times as many (`fmtQuantity`, `fmtSampling`; `fmtScale` for a scale bar). Lists and tables put the unit in a
+  column of its own (`.num-list` rows share their columns through CSS subgrid; `numRow` / `coordRow` in
+  `ui/controls.ts` build `.num-grid` / `.coord-grid` rows). Exports keep their own formats (`numbersIn` in
+  `io/csv.ts`; see `docs/project-format.md`).
 * **Motion**: see "Look and motion" below; `prefers-reduced-motion` turns every animation and
   transition off (also the camera transitions and the view's tweens below).
 
@@ -360,6 +369,9 @@ orientation panel (not the fine-turn slider, which follows the hand) and focusin
 does not animate loading a model, stepping through a folder or rendering figures. Only the
 camera moves: no coordinates change.
 
+After a reset of the graphics card (`webglcontextrestored`) three.js makes what it had on it again, and the view and the configuration's sketch are
+drawn once: nothing else would ask for a frame.
+
 ## Measurements
 
 * `compute/measure.ts` measures a mesh once after loading (`surfaceMeasuresSteps`: area, volume,
@@ -371,6 +383,9 @@ camera moves: no coordinates change.
   stores them under `derived.measurements`.
 * Long computations are generators (`compute/steps.ts`): `runSync` runs them at once (tests),
   `runSliced` in slices of ~12 ms between frames, so a large scan never freezes the interface.
+* Why the area or the volume is empty (`wholeReasons`): a vertex with an invalid coordinate, or else a mesh that is not closed. With the former nothing that
+  is measured from them is a number either, so it is the reason said for the specimen's size, the retouch indices and the symmetry too (`reasonText` in `ui/reasons.ts`; on the
+  screen only, files keep their codes).
 * Manual measurements are annotations (`ProjectState.measurements`, commands like the others).
   `tools/measureTool.ts` takes the points (three registered tools: distance, geodesic, angle);
   a geodesic is a `PathSearch` over mesh edges, pulled taut with `relaxPath` and kept on the
@@ -435,7 +450,7 @@ camera on the frame (looking along −Z, +Y up); nothing transforms the model or
   cuts (corners at a height count as above it, as in `sectionByPlane`; under 0.1 s for two million triangles). A flake's goes by its technological frame. It is worked out for an export alone, in a folder's summary
   by the worker (`along` of `io/meshJobs.ts`) for every model with a frame.
 * **A folder's default frame** (`App.defaultFrame`, `LithicAnalyst/default-frame.json`; `DEFAULT_FRAMES`: none, `normals`, `vertices` or `model`; none
-  at first): shared in the folder like the settings of the measurements. At the end of `openWorkspaceMesh`, `giveDefaultFrame` sets
+  at first): shared in the folder like the settings of the measurements. At the end of `openFolderModel`, `giveDefaultFrame` sets
   it (`applyDefaultFrame`, one undo step) on a core or a generic specimen that has no frame and never was given one
   (`wantsDefaultFrame`), and notes `specimen.defaultFrameApplied`. The note is in the step's *before* state too, so that
   neither undoing it nor clearing the frame lets it come back. Left alone: a specimen with a frame, whatever the setting
@@ -462,7 +477,8 @@ camera on the frame (looking along −Z, +Y up); nothing transforms the model or
 (the main scene with the annotation overlay hidden, the key light set to the upper left of the
 page), into transparent render targets at the exact pixel scale. Annotations are projected into
 each view as 2D polylines; a point counts as hidden when a ray from it toward the camera hits the
-mesh. Arrows are drawn only in views their surface faces. The outline comes from the coverage of
+mesh. Arrows are drawn only in views their surface faces: whole where both
+ends are seen, though the surface may rise through them in between, else as far as they are seen. The outline comes from the coverage of
 the rendered image (`compute/contour.ts`, marching squares + simplification), traced at 127.5, between two whole
 numbers. At a pixel's own value the pieces of line beside that pixel all start at its centre and one takes the place
 of another: the outline breaks there and is joined up across the model. With four samples a pixel, one covered by half is
@@ -1012,7 +1028,7 @@ Nothing is cut or fitted again for them: `workingEdgeDetails` shares out what th
 
 ## Geometric morphometrics
 
-`compute/gm.ts` is pure: `gmSteps` takes the annotations (`state.gm`, the frame, the landmarks, the curves) and the mesh, in slices. `GmMesh.candidates` hands over the triangles a line may cross (`bvhRayCandidates`; without it, all of them). `gmMissingInputs` tells what is lacking without a mesh. The app holds the result in `App.gm`, keyed by what it was made from (`gmKey`), and draws the points with `render/gmLayer.ts` when asked. The curves' ends are single points (`anchorAt`). Three ways: a flake's own grids (its three landmarks, edge and platform outline, then the grids on its faces), a template, or for a core and a generic specimen a grid in the specimen frame. The two lists `gm.landmarks` and `gm.curves` are every type's: on a flake what they name comes after its own landmarks and after its own curves (34m.3); points along a curve are asked for nowhere else.
+`compute/gm.ts` is pure: `gmSteps` takes the annotations (`state.gm`, the frame, the landmarks, the curves) and the mesh, in slices. `GmMesh.candidates` hands over the triangles a line may cross (`bvhRayCandidates`; without it, all of them). `gmMissingInputs` tells what is lacking without a mesh. The app holds the result in `App.gm`, keyed by what it was made from (`gmKey`), and draws the points with `render/gmLayer.ts` when asked. The curves' ends are single points (`anchorAt`). A landmark that a curve begins, ends or goes by has to stand on it: one further off than 10 % of the curve's length (`GM_LIST_PARAMETERS.NEAR_SHARE`, the limit where the lists are made from a specimen) counts as lacking (`offCurve`, code `landmark_far`), a flake's own three at its edge and its platform outline as well (`flakeCurves`; not the point of percussion at an open edge, which stops at the platform). Three ways: a flake's own grids (its three landmarks, edge and platform outline, then the grids on its faces), a template, or for a core and a generic specimen a grid in the specimen frame. The two lists `gm.landmarks` and `gm.curves` are every type's: on a flake what they name comes after its own landmarks and after its own curves (34m.3); points along a curve are asked for nowhere else.
 
 `state.gm` is a Command; in a folder `App.keepFolderGm` copies it to `LithicAnalyst/gm-config.json`, and each project opened takes the folder's. Points depend on the mesh, so a summary cannot make them from the annotations alone: `App.gmOfFolder` takes those stored with this configuration, has the batch worker make the others' (by a template, or by the grid in the frame), and opens the models of flakes by their own grids in turn (as the figures of a folder do); `gmOutputs` writes them and lists what is left out.
 
@@ -1103,20 +1119,28 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   files in `LithicAnalyst/projects/` and, from earlier versions, any `.json` next to the models.
   `specimenIds` names the models (file name; path where names are shared), `timeStamp` /
   `freshFolder` name export folders that never overwrite one.
+* **Subfolders.** One that cannot be read is left out and named in a toast (`Workspace.unread`); the rest opens, and
+  the folder can be written to. Project files that a subfolder has of its own, from when it was opened by itself
+  (`site1/LithicAnalyst/projects/…`), are listed apart (`Workspace.nested`): opening the folder asks once whether to
+  copy those that it keeps none itself for (`App.offerNested`). The files copied stay as they are.
 * The folder's card starts with "New models" (`#workspace-new-type`): the type a model without a
   project starts as, the `specimenType` preference that the start page's cards and the specimen panel
   also write (`App.setNewSpecimenType`); the list's type filter (`#workspace-type`) stays apart below it.
 * The app's files go into `LithicAnalyst/`: the open model's project is written to
-  `projects/<model path>.lithicanalyst.json` (debounced like the autosave, and at once on Save: see
-  "Saving the project"); when a model opens,
-  its project is the first of: this session's copy (read-only folder), the new place, the old
-  place next to the model — the first made on this very model (checksum). The browser's autosave
-  still wins when it holds later edits; it is kept by the model's place in the folder (`App.modelPath`), so that one of
-  another model there with the same bytes is not offered (see "The browser's autosave"). In a read-only folder the edited projects are kept in
-  memory (`App.sessionProjects`) and downloaded as one ZIP of `LithicAnalyst/projects/…`; until
-  then, leaving the page or the folder asks first (`beforeunload`, `App.lossOnLeaving`).
+  `projects/<model path>.lithicanalyst.json` (800 ms after an edit, and at once on Save: see "A folder's
+  project files") and looked for there when the model opens (see "Opening and closing a model"). In a
+  read-only folder what would be written is kept in memory (`Workspace.session`) and downloaded as one ZIP
+  of `LithicAnalyst/projects/…`; until then, leaving the page or the folder asks first (`beforeunload`,
+  `App.lossOnLeaving`).
 * `io/projectIndex.ts`: the folder's project files by checksum, each file read once, the first
-  time a summary export or a comparison needs them; files the app writes are put in as written.
+  time a summary export or a comparison needs them; files the app writes are put in as written, and
+  those of a model being opened as they are then.
+* **A batch run asks nothing and writes no project file.** A model whose project file cannot be read, or was made
+  on another model, counts as failed (`App.unusable`): it is in `failures.csv` with the reason, and in the toast's
+  number. The models are opened `quiet` (`App.openFolderModel`), without the browser's autosaves; the folder's default frame is lent
+  to them for the figure alone (`giveDefaultFrame`, `borrowing`). What was on the screen is put aside and back
+  as it was, without reading it again (`App.rememberScreen`). The import of a folder's IGES files does write, through
+  the same entry as every other write.
 * **Summary export** (`App.exportFolder`, the export dialog's "whole folder"): for each model,
   one at a time and in a try/catch of its own (failures are listed, the rest goes on), the
   checksum finds its projects in the index (`ProjectIndex.forModel`: each project file goes with one model, also when two
@@ -1145,7 +1169,8 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   the planes fitted to them, where planes and sections cut the model) and render the figure with the
   current settings. They need the page in front: a wake lock keeps the
   screen on where allowed, and the run pauses while the page is hidden (`App.whileHidden`); the
-  remaining time leaves the pauses out.
+  remaining time leaves the pauses out. A file is named after its specimen, and where specimens of the same
+  subfolder share an ID, after the model's file too (`modelNames` in `io/batch.ts`).
 * Every export with a folder open goes into a new `LithicAnalyst/exports/<time>/` or
   `figures/<time>/` (`App.exportSink`) with a `manifest.json` (and `failures.csv` when something
   failed); a read-only folder gets one ZIP of that layout instead.
@@ -1205,6 +1230,9 @@ over the list and its counter (labels and notes merge while typed). The results 
   the quantile by selection, `robust.weightedQuantile`); ③ `shapeSymmetrySteps` mirrors the interior samples and counts those still
   inside. `vertexDeviationSteps` gives the deviation at every vertex, only for the shading. `symmetryValues` turns the parts there are
   into values (swapping A and B, the plane to original coordinates; the three symmetries do not change with a swap).
+* A curve round a hollow, such as a scar's outline, has a side that lies outside the specimen once it is closed over the hollow, and its volume is negative (`hollowSide`): both volumes and
+  their symmetry are then empty (`negative_volume`), and the bicone on it says the same; the areas, the deviation and the shape symmetry stay. The sides have a reason for each of the three
+  (`volumeReason`, `areaReason`, `shapeReason`).
 * Inside or not (`insideMesh`): `TriangleBvh.crossings` counts the triangles a ray crosses (slab test down the tree, Möller–Trumbore at
   the leaves, a fixed stack, no allocation); along each of the three `SYM_RAY_DIRECTIONS` (none along an axis, so a grid's rows and
   axis-aligned faces do not meet a ray edge-on) odd is inside, and the majority of the three decides (the third ray only when the first
@@ -1325,7 +1353,8 @@ views, and mark the sections on the views (see "Figures"). The label ("X1", …)
 
 * **Scars are objects of their own** (`ProjectState.scars`). The direction arrow is optional
   (`scar.vector`, `null` for a scar known only by its area); the arrow layer, the arrow CSV and
-  the endpoint handles only see scars that have one (`hasVector`).
+  the endpoint handles only see scars that have one (`hasVector`). A new scar is given the next label that none has
+  (`freeLabelNumber` in `core/actions.ts`): `S4` may have been given by hand.
 * **Derived results** (`core/derived.ts`) are computed from the annotations and recomputed when
   their inputs change. `serializeProject` writes the latest values under `derived` for external
   readers; `parseProjectFile` ignores them. Later features add their results there.
@@ -1353,12 +1382,47 @@ pointer event ─▶ ToolController ─▶ active Tool ─▶ core/actions ─�
   first colour kept), since some writers give every face vertices of its own; triangles that
   become degenerate are dropped. A mesh without repeated vertices comes back unchanged. The
   checksum is taken over the file's bytes before any of this.
+* `io/readMesh.ts` reads the files, on the page and in the batch worker, with three.js's loaders, and what these leave
+  out: the faces of a PLY file with more than four corners (`io/plyPolygons.ts`: a fan of triangles from the first
+  corner, as the OBJ loader makes), and the bytes after the last triangle of a binary STL file, for which one that begins with "solid"
+  would be taken for text (`stlWithoutTail`).
+* **A model far from the origin.** Coordinates are kept in 32 bits, which is all an STL file has: the larger they are, the
+  larger the step from one to the next. `centredMesh` calls a model `coarse` where that step is more than `COARSE_COORDINATES`
+  (0.08) of the mean edge, and a toast says so when it opens. On a sphere far out along all three axes the area comes out 0.1 % too large
+  there, growing with the square of the step (`tests/readMesh.test.ts`). One that has no triangle left is refused with the same words.
+* **Which model is on the screen** is told by `App.modelPath`, its path in the open folder (null: it is not the folder's). `installMesh`
+  alone sets it, together with the model, so it never runs ahead of a file still being read. What is chosen in the list, where
+  the annotations are written and what the tables and manifests name go by it, never by a place in the list or a file name. "Open model"
+  leaves the folder open with none of its models chosen, and nothing of the model opened is written into it.
+* **Of several openings only the last asked for counts** (`App.beginOpening`): it writes what is on the screen, gives up one
+  still under way (`openToken`; that one stops with `Overtaken` where it next looks) and can tell at every step whether it is still wanted. Until the next
+  model is read the one on the screen stays and can be worked on; one that cannot be read leaves the screen and the list as they are,
+  with the reason in a toast, and the keys go on from it (`notOpened`). A question about a model (`about: 'model'`) goes with that
+  model (`Feedback.dismiss`) and counts as not answered.
+* **The annotations of a folder's model** (`App.findProject`, `App.takeUp`) are looked for on the disk at that moment, since another
+  window or computer may have written them after the folder was opened. The first of: what this window could not write yet; the browser's
+  autosave, if the user wants it back; its project file, or the one an earlier version kept next to the model, made on this very model (checksum). Without
+  them the user is asked about
+  * a project file at its place that was made on another model: this one was **exported anew**. The question gives the number of annotations and
+    whether the size, the place and the number of triangles are the same (`modelFit`: within 0.5 % of the diagonal). To keep them is the main choice
+    while the box is the same, to start anew where it is not;
+  * a project file made on this very model at the place of one that is gone: it was **renamed or moved** (`App.movedProject`). Whatever the answer, that
+    file goes into the backups with the first write (`retiring`), or the model would have two sets of rows in a summary. While that other model
+    is there the two are copies with annotations of their own, and nothing is asked.
+
+  With Esc nothing is loaded and nothing written; the first edit writes, with a backup of what was there. The same holds where the project file cannot be read,
+  with the reason in a toast.
+* **A project opened for the model on the screen** (`App.replaceWith`; also one of another model after "Load anyway", or dropped together with the model,
+  `openDropped`) asks before it takes the place of others: those on the screen that are in no file, or any the folder keeps for the model. In a folder it is written at once and the old
+  file goes into the backups; without one the question offers to save first.
 * `App.releaseMesh` lets go of the model and of everything drawn or computed for it (snapping,
   curvature, layers, partition, regions, borders, cuts, observers); `installMesh` calls it before
   a new model, `App.closeModel` (File ▸ Close) to end with none: it cancels the tool, finishes the
-  pending saves, asks only when edits would be lost (`unsaved` in a read-only folder — edits since
-  the project file was last downloaded —, or `autosaveFailed` with edits in no file), then releases the model, clears the
+  pending saves, asks only when edits would be lost, then releases the model, clears the
   view (`Viewer.clearMesh`), leaves the folder and resets the store (which clears the history); the start page shows again.
+* **What would be lost** (`App.lossOnLeaving`, for closing the model, opening another folder and closing the tab): edits of a read-only folder not downloaded, or any that
+  are in no file and that the browser's autosave does not hold either (`screenUnkept`; `autosaveHolds`), those of a folder's models still waiting to be written and what a batch run has put aside included.
+  Before a model that is not the folder's gives way to another, `mayDrop` asks the same of it.
 
 ## Saving the project
 
@@ -1368,7 +1432,7 @@ Harris matrix) are downloads as before (`io/saveFile.ts`).
 
 | Where | Save | Save as |
 |---|---|---|
-| a writable folder, the open model one of its own | its `LithicAnalyst/projects/…` file, now (`writeFolderProject`; the pending folder save is cancelled), changed or not | the save dialog: a copy; the folder's file stays the project |
+| a writable folder, the open model one of its own | its `LithicAnalyst/projects/…` file, now (`saveToFolder`; the pending folder save is cancelled), changed or not | the save dialog: a copy; the folder's file stays the project |
 | a model or project on its own, `showSaveFilePicker` there, not in a frame | the first time the save dialog; then the file chosen, without asking | the save dialog; the new file from then on |
 | a project opened through `showOpenFilePicker`, or dropped with a handle (`getAsFileSystemHandle`) | that file, after `requestPermission({ mode: 'readwrite' })` the first time | as above |
 | a read-only folder; the artifact viewer | a download, as before | a download |
@@ -1376,7 +1440,7 @@ Harris matrix) are downloads as before (`io/saveFile.ts`).
 
 * The handle (`App.projectHandle`, `io/fileHandle.ts`) belongs to the open model by its checksum:
   opening a model (`installMesh`), closing it and opening a folder drop it; a project opened for
-  another model waits with `pendingProject` (`pendingHandle`) and is the model's once that model
+  another model waits with that in `pendingProject` and is the model's once that model
   opens; a project of another model loaded onto the open one keeps no handle (its file is that
   model's). A handle whose checksum is not the open model's is not used.
 * The dialog and the permission are asked for in the click or key press itself, before anything is
@@ -1386,8 +1450,31 @@ Harris matrix) are downloads as before (`io/saveFile.ts`).
 * What is written is the state when Save was pressed (`history.stateId`); `App.savedMark` runs when the
   write has gone through: it drops the model's autosave, and unless another model is open by then
   clears the dot on the button (`markSaved`) and, with no edit made since, `unsaved`.
-* Writes into the folder follow each other (`folderWriting`), so an earlier state never lands after a
-  later one, and `flushFolderSave` waits for one under way before a model is closed or another opened.
+* Saves into a file chosen by the user follow each other (`App.inTurn`), and so do the writes into a folder, so an earlier state never lands after a
+  later one; `flushFolderSave` waits for one under way before a model is closed or another opened.
+
+### A folder's project files
+
+`io/projectFiles.ts` (no DOM) is the one way into them: `ProjectFiles.write`, for the open model (`App.saveToFolder`) as for the import of a folder's IGES
+files. No annotations are written over that are not kept somewhere.
+
+* **The file on the disk is looked at before each write** (`judge`):
+
+  | The file there | |
+  |---|---|
+  | none; or its annotations are those this window last read or wrote there (`took`), or those about to be written | is written over |
+  | cannot be read (broken, or by a newer version), or was made on another model (checksum) | is copied into `LithicAnalyst/backups/` first; a toast says where |
+  | was made on this model and has changed (another window, another computer) | stays, and the user is asked which of the two does (`App.askWhichStays`); the other goes into the backups |
+
+  It goes by the contents, never by the date, which a synchronised folder changes. Compared are the annotations (`annotationsText`: all of the project but
+  its model, its times, its counters and the ids' own values, so that a kind added later is in it too), not the results, nor what the folder gives every specimen: its settings, of
+  which a project has a copy, and a default frame nobody touched (`sameAnnotations`).
+* **The backups** (`backupPathFor`) are outside `projects/`, where a summary and the comparison would take them for another observer's. Where a backup cannot be made, nothing is
+  written. A copy that is there already is not made again (`aside`).
+* **A write that fails** waits (`waiting`) and is tried again every 5 s (`RETRY_FOLDER_MS`) and whenever another model is opened, the folder left or the page closed.
+  It is said once, until one has gone through.
+* **Put off with Esc**, the question comes again with the next Save or when the model is opened again. Until it is answered nothing is written, and the browser's autosave holds the edits.
+* **In a read-only folder** the files are written for the session. The ZIP has, among its backups, the files of the folder that unpacking it writes over (`App.downloadProjects`).
 
 ### Results that are not out yet
 
@@ -1400,7 +1487,7 @@ A save, and going to another model, never wait for a computation, so a project f
 * **Written** by every place that writes a project file from `projectFile` (Save, a download) or `keptProjectFile` (the folder's copy, a
   read-only folder's session copy, the autosave), so there is one judgement of it (`resultsDue`). `computeDerived` puts the mark in, also when it is given no results at all.
 * **Written again** (`resultsIn`) once the last one is out, when the app's own copy had the mark (`savedUnfinished`), and after a folder's model with such a file
-  has been opened (`openWorkspaceMesh`). A file saved elsewhere is only written when the user saves.
+  has been opened (`openFolderModel`). A file saved elsewhere is only written when the user saves.
 * **Read** by nobody: `upgradeDerived` leaves nothing of such results but the mark. A folder's summary measures them again ("Settings of the measurements"); one model's own
   export waits for them (`resultsOut`, with the busy cover); the export dialog estimates its rows meanwhile, and the folder's list does not take the points for geometric morphometrics as complete.
 
@@ -1411,22 +1498,24 @@ small (about 5 MB in all) and only a convenience: the project file is the durabl
 
 * **Keys** (`localStorage`): `lithicanalyst:autosave:<sha256>` for a model opened on its own,
   `lithicanalyst:autosave:<sha256>:<path in the folder>` for a folder's, so models with the same bytes
-  each keep theirs. Earlier versions wrote the first for a folder's models too: it is still read when
-  there is none by path and it can be this model's (`autosaveFits`).
+  each keep theirs. Earlier versions wrote the first for a folder's models too: it is still read, after those
+  by path, where it can be this model's (`autosaveFits`). Where another window has written one meanwhile, this
+  window's goes beside it (`…#<window>`): neither writes over the other's before it has been looked at (`passAutosave`).
 * **Written** 600 ms after the last change, and at once on leaving the page or the model
-  (`flushAutosave`), while there are edits in no project file (`unsaved`). Derived results that come in
-  later are written too (`resultsIn`: "Results that are not out yet").
-* **Offered** when the model opens, if it has later changes than the project file kept with the model
-  (`autosaveToRestore`). Declined, empty or unreadable, that project file opens instead
-  (`afterMeshLoaded`): an empty project in its place would be written over it with the next edit.
+  (`flushAutosave`), while there are edits in no project file (`unsaved`); a folder's default frame as it was given is
+  none (`givenAt`). Derived results that come in
+  later are written too (`resultsIn`: "Results that are not out yet"). With it goes which annotations its changes were made on (`base`, a hash of the project file's).
+* **Offered** when the model opens (`autosaveToRestore`), if its annotations are neither those of a new specimen nor those of the project file, and it is later than that file or
+  was made on it as it was before something else wrote it. The projects are compared whole (`textHere`): what is annotated need not be listed anywhere for that. Taken back up, it counts as unsaved
+  and is written into the folder at once. Declined, empty or unreadable, the project file opens instead: an empty project in its place would be written over it with the next edit.
 * **Removed** (`clearAutosave`) once the project is written: to a writable folder, or to the file chosen
-  or opened. One with changes later than what was written (`modifiedAt`) stays. It also stays after a
-  download, since the browser does not say whether the file was kept, and in a read-only folder.
+  or opened. One with changes later than what was written (`modifiedAt`) stays, and one of another window. It also stays after a
+  download, noting that (`downloaded`), since the browser does not say whether the file was kept, and in a read-only folder.
 * **Full** (`QuotaExceededError`): other models' autosaves make room, the oldest `savedAt` first, one at a
   time until it fits. Only `lithicanalyst:autosave:` keys are removed, never preferences or the theme.
-* **Warnings**, only when there is still no room (`autosaveFailed`): while working, one toast a session,
-  not in a writable folder, where the project file has the edits 800 ms after the last one; on closing a model, the question that its
-  edits will be lost, only while `unsaved`.
+* **Warnings**, only when there is still no room (or no storage at all): while working, one toast a session,
+  not in a writable folder, where the project file has the edits 800 ms after the last one; on closing the model or the tab, the question that the
+  edits will be lost ("Opening and closing a model"), while they are in no file.
 
 ## Performance notes
 
@@ -1521,3 +1610,7 @@ by hand). Pushes to `main` only run the tests (`ci.yml`).
   pixels, and the 11 px of a table's heads are 6 % wider than on Windows.
   `e2e/webApp.spec.ts` packs `dist/index.html` as `npm run pages` does and serves it over http
   (`serveDir`), the one test that does not open the file.
+* **That no annotations are lost** is tested on the files, not on what the screen says: `mockFolder` (`e2e/helpers.ts`) puts a folder in memory behind the File System Access
+  API (a `SharedFolder` where two windows have it open), and `folderText` reads what is in it. `folderTrouble` makes it unwritable or a file unreadable,
+  `holdRead` / `letRead` keep a file from being read for a while. `e2e/keepRandom.spec.ts` does such things at random (opening another model, drawing, opening a project, renaming a model, a folder
+  that cannot be written to …) and looks after each step whether every arrow drawn so far is still in `projects/`, in `backups/` or in an autosave; the seeds are fixed, and `KEEP_SEEDS` and `KEEP_STEPS` try others.

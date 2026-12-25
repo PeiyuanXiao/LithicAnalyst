@@ -90,6 +90,7 @@ export interface LithicApi {
   edgeStation(): { curveId: string; station: number; count: number; position: number } | null;
   setEdgeStation(curveId: string, k: number): void;
   endpointPreview(): Vec3 | null;
+  arrowHandles(): [number, number] | null;
   gm(): import('../src/compute/gm').GmResult | null;
   exportGmText(kind: 'tps' | 'csv' | 'curves' | 'surfaces' | 'pairs'): string;
   gmTemplate(): import('../src/core/types').GmTemplate | null;
@@ -131,6 +132,9 @@ export interface LithicApi {
   tweening(): boolean;
   unsaved(): boolean;
   folderSavePending(): boolean;
+  folderWriting(): boolean;
+  /** How far a run over the whole folder is; null: none is under way. */
+  batch(): { kind: 'measure' | 'figures'; done: number; total: number; failed: number } | null;
   busy(text: string | null): void;
   selectForTest(id: string | null): void;
   exportCurvesCsvText(): string;
@@ -343,7 +347,7 @@ export async function toScreen(page: Page, p: Vec3): Promise<{ x: number; y: num
 
 /** Everything computed, and the folder's copy written since (without a folder there is none to write). */
 export const settled = (page: Page) =>
-  expect.poll(() => page.evaluate(() => window.lithicanalyst.idle() && !window.lithicanalyst.folderSavePending()), { timeout: 60_000 }).toBe(true);
+  expect.poll(() => page.evaluate(() => window.lithicanalyst.idle() && !window.lithicanalyst.folderSavePending() && !window.lithicanalyst.folderWriting()), { timeout: 60_000 }).toBe(true);
 
 export const state = (page: Page): Promise<ProjectState> => page.evaluate(() => window.lithicanalyst.state());
 
@@ -365,6 +369,15 @@ export async function dragArrow(page: Page, a: Vec3, b: Vec3): Promise<void> {
   await page.mouse.move(e.x, e.y, { steps: 8 });
   await page.mouse.up();
   await expect.poll(async () => (await counts(page)).arrows).toBe(before + 1);
+}
+
+/** Press at one place of the screen, drag to another, let go. */
+export async function pressAndDrag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }): Promise<void> {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 6 });
+  await page.mouse.up();
+  await nextFrames(page);
 }
 
 /** Click at `a`, then click at `b` (arrow tool active). */
@@ -439,6 +452,9 @@ export function parseCsv(text: string): Array<Record<string, string>> {
 }
 
 export const dist = (a: Vec3, b: Vec3): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+/** Two directions or places that are the same, but for rounding. */
+export const closeAt = (a: Vec3, b: Vec3): boolean => dist(a, b) < 1e-6;
 
 /** Points of the measurement being taken. */
 export const measureDraftLength = (page: Page): Promise<number> => page.evaluate(() => window.lithicanalyst.measureDraft()?.length ?? 0);
@@ -535,31 +551,92 @@ export async function exportAvailable(page: Page, key: string): Promise<boolean>
   return enabled;
 }
 
+/** A folder on a disk that several windows or computers have open at once: the test keeps its files, and each page is given it (`mockFolder`). */
+export class SharedFolder {
+  readonly files: Map<string, Buffer>;
+  constructor(files: Record<string, Buffer>) {
+    this.files = new Map(Object.entries(files));
+  }
+  text(path: string): string | null {
+    return this.files.get(path)?.toString('utf8') ?? null;
+  }
+}
+
+/** What the mocked folder's handles go by, in the page. */
+interface MockFolderWindow {
+  __folder: Map<string, Uint8Array>;
+  __folderRoot: unknown;
+  __folderWrites: Record<string, number>;
+  /** Files and subfolders that cannot be read, a folder that cannot be written to, and files whose reading waits (with those waiting). */
+  __folderTrouble: { unreadable: string[]; unwritable: boolean; held: Map<string, Array<() => void>> };
+  __sharedFolder?: (op: 'list' | 'read' | 'write' | 'remove', path?: string, data?: string) => Promise<string[] | string | null>;
+}
+
 /**
  * A writable folder in memory behind the File System Access API's handles (files by path,
  * subfolders made as they are written), set up before the page loads. Open it with openMockFolder.
  */
-export async function mockFolder(page: Page, name: string, files: Record<string, Buffer>): Promise<void> {
-  const initial = Object.fromEntries(Object.entries(files).map(([p, b]) => [p, b.toString('base64')]));
+export async function mockFolder(page: Page, name: string, files: Record<string, Buffer> | SharedFolder): Promise<void> {
+  const shared = files instanceof SharedFolder ? files : null;
+  if (shared)
+    await page.exposeFunction('__sharedFolder', (op: string, path = '', data = '') => {
+      if (op === 'list') return [...shared.files.keys()];
+      if (op === 'read') return shared.files.get(path)?.toString('base64') ?? null;
+      if (op === 'write') shared.files.set(path, Buffer.from(data, 'base64'));
+      else shared.files.delete(path);
+      return null;
+    });
+  const initial = shared ? null : Object.fromEntries(Object.entries(files as Record<string, Buffer>).map(([p, b]) => [p, b.toString('base64')]));
   await page.addInitScript(
-    ([folderName, init]: [string, Record<string, string>]) => {
-      const files = new Map<string, Uint8Array>(Object.entries(init).map(([p, b]) => [p, Uint8Array.from(atob(b), (c) => c.charCodeAt(0))]));
-      const w = window as unknown as { __folder: Map<string, Uint8Array>; __folderRoot: unknown; __folderWrites: Record<string, number> };
+    ([folderName, init]: [string, Record<string, string> | null]) => {
+      const bytes = (b: string) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+      const files = new Map<string, Uint8Array>(Object.entries(init ?? {}).map(([p, b]) => [p, bytes(b)]));
+      const w = window as unknown as MockFolderWindow;
       w.__folder = files;
       w.__folderWrites = {};
+      const trouble = (w.__folderTrouble = { unreadable: [], unwritable: false, held: new Map() } as MockFolderWindow['__folderTrouble']);
+      const disk = init
+        ? {
+            list: async () => [...files.keys()],
+            read: async (p: string) => files.get(p) ?? null,
+            write: async (p: string, d: Uint8Array) => void files.set(p, d),
+            remove: async (p: string) => void files.delete(p),
+          }
+        : {
+            list: async () => (await w.__sharedFolder!('list')) as string[],
+            read: async (p: string) => {
+              const b = (await w.__sharedFolder!('read', p)) as string | null;
+              return b === null ? null : bytes(b);
+            },
+            write: async (p: string, d: Uint8Array) => void (await w.__sharedFolder!('write', p, btoa(d.reduce((s, c) => s + String.fromCharCode(c), '')))),
+            remove: async (p: string) => void (await w.__sharedFolder!('remove', p)),
+          };
+      const missing = () => new DOMException('A requested file or directory could not be found.', 'NotFoundError');
+      const mayWrite = () => {
+        if (trouble.unwritable) throw new DOMException('The folder cannot be written to.', 'NoModificationAllowedError');
+      };
       const fileHandle = (path: string) => ({
         kind: 'file' as const,
         name: path.split('/').pop()!,
-        getFile: async () => new File([files.get(path)! as BlobPart], path.split('/').pop()!),
+        getFile: async () => {
+          const held = trouble.held.get(path);
+          if (held) await new Promise<void>((go) => held.push(go));
+          if (trouble.unreadable.includes(path)) throw new DOMException('The file could not be read.', 'NotReadableError');
+          const data = await disk.read(path);
+          if (!data) throw missing();
+          return new File([data as BlobPart], path.split('/').pop()!);
+        },
         createWritable: async () => {
+          mayWrite();
           const parts: Uint8Array[] = [];
           return {
             write: async (d: string | Uint8Array) => void parts.push(typeof d === 'string' ? new TextEncoder().encode(d) : d),
             close: async () => {
+              mayWrite();
               const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
               let o = 0;
               for (const p of parts) out.set(p, (o += p.length) - p.length);
-              files.set(path, out);
+              await disk.write(path, out);
               w.__folderWrites[path] = (w.__folderWrites[path] ?? 0) + 1;
             },
           };
@@ -569,8 +646,9 @@ export async function mockFolder(page: Page, name: string, files: Record<string,
         kind: 'directory',
         name: dirName,
         values: async function* () {
+          if (trouble.unreadable.includes(prefix.slice(0, -1))) throw new DOMException('The folder could not be read.', 'NotAllowedError');
           const dirs = new Set<string>();
-          for (const p of [...files.keys()]) {
+          for (const p of await disk.list()) {
             if (!p.startsWith(prefix)) continue;
             const rest = p.slice(prefix.length).split('/');
             if (rest.length > 1) dirs.add(rest[0]);
@@ -580,22 +658,54 @@ export async function mockFolder(page: Page, name: string, files: Record<string,
         },
         getFileHandle: async (n: string, opts?: { create?: boolean }) => {
           const path = `${prefix}${n}`;
-          if (!files.has(path)) {
-            if (!opts?.create) throw new DOMException('missing', 'NotFoundError');
-            files.set(path, new Uint8Array());
+          if (!(await disk.list()).includes(path)) {
+            if (!opts?.create) throw missing();
+            mayWrite();
+            await disk.write(path, new Uint8Array());
           }
           return fileHandle(path);
         },
         getDirectoryHandle: async (n: string, opts?: { create?: boolean }) => {
-          if (![...files.keys()].some((p) => p.startsWith(`${prefix}${n}/`)) && !opts?.create) throw new DOMException('missing', 'NotFoundError');
+          if (!opts?.create && !(await disk.list()).some((p) => p.startsWith(`${prefix}${n}/`))) throw missing();
           return dir(n, `${prefix}${n}/`);
+        },
+        removeEntry: async (n: string) => {
+          mayWrite();
+          await disk.remove(`${prefix}${n}`);
         },
       });
       w.__folderRoot = dir(folderName, '');
     },
-    [name, initial] as [string, Record<string, string>],
+    [name, initial] as [string, Record<string, string> | null],
   );
 }
+
+/** What goes wrong with the mocked folder from now on: files and subfolders that cannot be read, and whether it cannot be written to. */
+export const folderTrouble = (page: Page, trouble: { unreadable?: string[]; unwritable?: boolean }): Promise<void> =>
+  page.evaluate((o) => void Object.assign((window as unknown as MockFolderWindow).__folderTrouble, o), trouble);
+
+/** Reading this file of the mocked folder takes until `letRead`. */
+export const holdRead = (page: Page, path: string): Promise<void> => page.evaluate((p) => void (window as unknown as MockFolderWindow).__folderTrouble.held.set(p, []), path);
+export const letRead = (page: Page, path: string): Promise<void> =>
+  page.evaluate((p) => {
+    const { held } = (window as unknown as MockFolderWindow).__folderTrouble;
+    const waiting = held.get(p) ?? [];
+    held.delete(p);
+    for (const go of waiting) go();
+  }, path);
+/** How many readings of the file wait for that. */
+export const readsHeld = (page: Page, path: string): Promise<number> => page.evaluate((p) => (window as unknown as MockFolderWindow).__folderTrouble.held.get(p)?.length ?? 0, path);
+
+/** Another program puts a file into the mocked folder, or (null) takes it away. */
+export const putInFolder = (page: Page, path: string, data: Buffer | string | null): Promise<void> =>
+  page.evaluate(
+    ([p, b]) => {
+      const { __folder } = window as unknown as MockFolderWindow;
+      if (b === null) __folder.delete(p);
+      else __folder.set(p, Uint8Array.from(atob(b), (c) => c.charCodeAt(0)));
+    },
+    [path, data === null ? null : Buffer.from(data as string).toString('base64')] as [string, string | null],
+  );
 
 /** What the dialogs of mockFilePickers saw: dialogs shown, permissions asked, files written, and the files by name. */
 export interface PickerLog {
@@ -615,7 +725,7 @@ export interface PickerLog {
 export async function mockFilePickers(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const files = new Map<string, string>();
-    const log = { save: 0, open: 0, permission: 0, writes: 0, saveName: null as string | null, openName: '', cancel: false, files };
+    const log = { save: 0, open: 0, permission: 0, writes: 0, saveName: null as string | null, openName: '', cancel: false, files, held: null as Array<() => void> | null };
     (window as unknown as { __pickers: typeof log }).__pickers = log;
     const handle = (name: string, writable: boolean) => ({
       kind: 'file' as const,
@@ -627,6 +737,7 @@ export async function mockFilePickers(page: Page): Promise<void> {
         return {
           write: async (d: string) => void (text += d),
           close: async () => {
+            if (log.held) await new Promise<void>((go) => log.held!.push(go));
             files.set(name, text);
             log.writes++;
           },
@@ -659,10 +770,14 @@ export async function mockFilePickers(page: Page): Promise<void> {
   });
 }
 
-/** Change what the dialogs of mockFilePickers do next; `files`: put files in. */
-export const setPickers = (page: Page, o: { saveName?: string | null; openName?: string; cancel?: boolean; files?: Record<string, string> }): Promise<void> =>
+/** Change what the dialogs of mockFilePickers do next; `files`: put files in; `slow`: files written from now on are not done before the first `slow: false`, those written later first. */
+export const setPickers = (page: Page, o: { saveName?: string | null; openName?: string; cancel?: boolean; files?: Record<string, string>; slow?: boolean }): Promise<void> =>
   page.evaluate((opts) => {
-    const log = (window as unknown as { __pickers: { saveName: string | null; openName: string; cancel: boolean; files: Map<string, string> } }).__pickers;
+    const log = (window as unknown as { __pickers: { saveName: string | null; openName: string; cancel: boolean; files: Map<string, string>; held: Array<() => void> | null } }).__pickers;
+    if (opts.slow !== undefined) {
+      for (const go of (log.held ?? []).reverse()) go();
+      log.held = opts.slow ? [] : null;
+    }
     if (opts.saveName !== undefined) log.saveName = opts.saveName;
     if (opts.openName !== undefined) log.openName = opts.openName;
     if (opts.cancel !== undefined) log.cancel = opts.cancel;
@@ -680,8 +795,23 @@ export async function openMockFolder(page: Page): Promise<void> {
   await page.evaluate(() => window.lithicanalyst.openFolderHandle((window as unknown as { __folderRoot: never }).__folderRoot));
 }
 
+/** The same without waiting until its first model is open: a question may stand in between. */
+export const beginMockFolder = (page: Page): Promise<void> =>
+  page.evaluate(() => void window.lithicanalyst.openFolderHandle((window as unknown as { __folderRoot: never }).__folderRoot));
+
 /** How often the app has written a file of the mock folder. */
 export const folderWrites = (page: Page, path: string): Promise<number> => page.evaluate((p) => (window as unknown as { __folderWrites: Record<string, number> }).__folderWrites[p] ?? 0, path);
+
+/** Files dropped on the page, all at once. */
+export const dropFiles = (page: Page, ...files: Array<{ name: string; buffer: Buffer }>): Promise<void> =>
+  page.evaluate(
+    (list) => {
+      const dataTransfer = new DataTransfer();
+      for (const f of list) dataTransfer.items.add(new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name));
+      window.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+    },
+    files.map((f) => ({ name: f.name, data: f.buffer.toString('base64') })),
+  );
 
 /** The paths of the mock folder, sorted, and one file's text (null when missing). */
 export const folderPaths = (page: Page): Promise<string[]> => page.evaluate(() => [...(window as unknown as { __folder: Map<string, Uint8Array> }).__folder.keys()].sort());

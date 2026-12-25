@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { IGES_IMPORT } from '../src/compute/igesAlign';
-import { addScarVector, importScars, moveEndpoint, setScarAttribute } from '../src/core/actions';
+import { addScarVector, importScars, moveEndpoint, setScarAttribute, setScarLabel } from '../src/core/actions';
 import { parseProjectFile, PROJECT_FORMAT_VERSION, serializeProject } from '../src/core/schema';
 import { ProjectStore } from '../src/core/store';
 import { scarsToCheck, scarSources, type ImportRecord } from '../src/core/types';
@@ -43,6 +43,17 @@ describe('importing scar vectors', () => {
     s.history.redo();
     expect(s.state.scars).toHaveLength(3);
     expect(s.state.imports).toHaveLength(1);
+  });
+
+  it('numbers them past the names in use', () => {
+    const s = new ProjectStore();
+    addScarVector(s, { start: [5, 5, 5], end: [6, 5, 5], startNormal: [0, 0, 1], endNormal: [0, 0, 1] });
+    setScarLabel(s, s.state.scars[0].id, 'S3');
+    importScars(s, arrows, record);
+    expect(s.state.scars.map((x) => x.label)).toEqual(['S3', 'S2', 'S4']);
+    expect(s.state.nextLabelNumber).toBe(5);
+    s.history.undo();
+    expect(s.state.nextLabelNumber).toBe(2);
   });
 
   it('an arrow to check is no longer once it is edited', () => {

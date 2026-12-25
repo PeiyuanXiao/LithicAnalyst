@@ -346,7 +346,7 @@ export class IgesAlign {
           { class: 'arrow-row align-pair', 'data-end': String(e) },
           h('span', { class: 'arrow-id mono' }, String((e >> 1) + 1)),
           h('span', { class: 'arrow-meta' }, t(arrowEnd)),
-          h('span', { class: 'arrow-len mono' }, fmtQuantity('length', Math.hypot(...([0, 1, 2].map((k) => applyPlacement(this.placement, p.from)[k] - p.to[k]) as [number, number, number])))),
+          h('span', { class: 'arrow-len mono' }, fmtQuantity('length', Math.hypot(...([0, 1, 2].map((k) => applyPlacement(this.placement, p.from)[k] - p.to[k]) as [number, number, number])), this.host.unit)),
           iconButton(ICONS.close, t('align.pair.remove'), () => this.removePair(e), { id: `align-pair-del-${e}` }),
         ),
       );
@@ -357,7 +357,7 @@ export class IgesAlign {
     const res = this.residual();
     const unit = quantityUnit('length', this.host.unit);
     clear(r.residual);
-    r.residual.append(numRow(t('align.median'), fmtQuantity('length', res.median), unit, 'align-median'), numRow(t('align.p90'), fmtQuantity('length', res.p90), unit, 'align-p90'), numRow(t('align.max'), fmtQuantity('length', res.max), unit, 'align-max'));
+    r.residual.append(numRow(t('align.median'), fmtQuantity('length', res.median, this.host.unit), unit, 'align-median'), numRow(t('align.p90'), fmtQuantity('length', res.p90, this.host.unit), unit, 'align-p90'), numRow(t('align.max'), fmtQuantity('length', res.max, this.host.unit), unit, 'align-max'));
     r.ok.hidden = !isAligned(res, this.tol());
     r.fit.disabled = this.fitting;
     r.unfit.disabled = this.fitting || !this.beforeFit;
