@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { updateSpecimen } from '../src/core/actions';
 import type { ProjectStore } from '../src/core/store';
 import { boxOfHeight, boxPly, boxPoint, toBinaryPly } from './fixtures/meshes';
-import { dragArrow, expect, folderPaths, folderText, folderTrouble, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, state, test, viewFromTop, waitForMesh } from './helpers';
+import { dragArrow, expect, folderPaths, folderText, folderTrouble, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, openSection, settled, state, test, viewFromTop, waitForMesh } from './helpers';
 import { annotated, held, projectOn, projectPath } from './projectFiles';
 
 /** What goes wrong in a folder, on the disk or in the names given: said, and nothing else is lost by it. */
@@ -16,14 +16,17 @@ test('the export of the current specimen cannot be written: said as for the whol
   await openApp(page, 'core');
   await openMockFolder(page);
   await waitForMesh(page, 'a.ply');
+  // (a write of the model just opened may still be to come, which would have a notice of its own)
+  await settled(page);
   const before = await folderPaths(page);
   await folderTrouble(page, { unwritable: true });
+  const said = page.locator('.toast', { hasText: /^The folder cannot be written to\.$/ });
   const run = async (scope: 'specimen' | 'folder') => {
-    const said = await page.locator('.toast-error').count();
+    await expect(said).toHaveCount(0);
     await page.locator('#btn-export').click();
     await page.locator(`#export-scope-${scope}`).click();
     await page.locator('.modal [data-choice="export"]').click();
-    await expect(page.locator('.toast-error').nth(said)).toHaveText('The folder cannot be written to.');
+    await expect(said).toHaveCount(1);
   };
   await run('specimen');
   await run('folder');

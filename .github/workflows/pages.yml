@@ -1,28 +1,36 @@
 name: Release
-# A published release: the single file is attached to it for download, and the site on GitHub Pages
-# (the installable app, npm run pages) becomes that version. Pushes to main do not change the site.
+# A published release: the single file is attached to it for download, and the site on GitHub Pages becomes that
+# version, with the newest commit of main beside it in dev/ (site.yml). Run by hand, only the site is put up again.
 on:
   release:
     types: [published]
   workflow_dispatch:
-concurrency:
-  group: pages
-  cancel-in-progress: true
 jobs:
-  build:
+  attach:
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # the tags too: the version goes by them (scripts/buildVersion.ts)
       - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run pages # builds dist/index.html, then the site in dist/pages
+      - run: npm run build
+      - name: Check that the file has the release's version and nothing added to it
+        run: |
+          version=$(sed -n 's/^<!-- LithicAnalyst \([^ ]*\) .*/\1/p' dist/index.html)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::The file says it is version $version, but the release is $TAG. The tag has to be v<version>, with the version that package.json has at that commit."
+            exit 1
+          fi
+        env:
+          TAG: ${{ github.event.release.tag_name }}
       - name: Attach the single file to the release
-        if: github.event_name == 'release'
         run: |
           file="LithicAnalyst-${TAG#v}.html"
           cp dist/index.html "$file"
@@ -31,18 +39,14 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist/pages
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
+  site:
+    needs: attach
+    if: ${{ !failure() && !cancelled() }}
+    uses: ./.github/workflows/site.yml
     permissions:
+      contents: read
       pages: write
       id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+    concurrency:
+      group: pages
+      queue: max

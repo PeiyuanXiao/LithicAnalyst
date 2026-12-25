@@ -1,5 +1,7 @@
 import { test as base, expect, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { pageVersion } from '../scripts/webApp';
 import type { ProjectFile } from '../src/core/schema';
 import type { ProjectState, SamplingKind } from '../src/core/types';
 import type { MeshFile, Vec3 } from './fixtures/meshes';
@@ -259,6 +261,8 @@ declare global {
 }
 
 export const APP_URL = new URL('../dist/index.html', import.meta.url).href;
+/** The version of the build being tested: package.json's, and what a build between releases adds to it. */
+export const appVersion = (): string => pageVersion(readFileSync(new URL(APP_URL), 'utf8'));
 
 /** Fails a test on any uncaught exception in the page. */
 export const test = base.extend<{ pageErrors: string[] }>({
@@ -275,14 +279,14 @@ export const test = base.extend<{ pageErrors: string[] }>({
 
 export { expect };
 
-/** Open the built app and wait until it has started with a working WebGL view: it is on its start page. */
-export async function openStart(page: Page): Promise<void> {
+/** Open the built app (`url`: a site it is on) and wait until it has started with a working WebGL view: it is on its start page. */
+export async function openStart(page: Page, url = APP_URL): Promise<void> {
   // the save and open dialogs of the File System Access API stay away, so that saving downloads (unless the test has mockFilePickers)
   await page.addInitScript(() => {
     if ((window as unknown as { __pickers?: unknown }).__pickers) return;
     for (const name of ['showSaveFilePicker', 'showOpenFilePicker']) Object.defineProperty(window, name, { value: undefined, configurable: true });
   });
-  await page.goto(APP_URL);
+  await page.goto(url);
   await page.waitForFunction(() => !!window.lithicanalyst);
   await expect(page.locator('.vp-error')).toHaveCount(0);
   await expect(page.locator('canvas.viewport-canvas')).toBeVisible();

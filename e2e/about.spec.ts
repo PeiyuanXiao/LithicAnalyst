@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { apaCitation, cffAuthors, cffCitationAuthors, cffCitationDoi } from '../src/core/citation';
-import { APP_URL, expect, openApp, openStart, test } from './helpers';
+import { APP_URL, appVersion, expect, openApp, openStart, test } from './helpers';
 
 // Who made it, where to ask, how to cite, the licence: the start page, the "?" dialog, the file itself.
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
@@ -13,7 +13,8 @@ const COPYRIGHT = /Copyright \(c\) (.+)/.exec(readFileSync(new URL('../LICENSE',
 const REPOSITORY = pkg.repository.url.replace(/^git\+/, '').replace(/\.git$/, '');
 const CFF = readFileSync(new URL('../CITATION.cff', import.meta.url), 'utf8');
 const AUTHORS = cffAuthors(CFF).join(', ');
-const CITATION = apaCitation({ authors: cffCitationAuthors(CFF), year: new Date().getFullYear(), version: pkg.version, url: REPOSITORY, doi: cffCitationDoi(CFF) });
+const VERSION = appVersion();
+const CITATION = apaCitation({ authors: cffCitationAuthors(CFF), year: new Date().getFullYear(), version: VERSION, url: REPOSITORY, doi: cffCitationDoi(CFF) });
 
 test('the start page names the author and the licence under the version', async ({ page }) => {
   await openStart(page);
@@ -45,7 +46,7 @@ test('the ? button opens on the shortcuts the first time; the about page: author
   await expect(page.locator('#help-tab-about')).toHaveAttribute('aria-checked', 'true');
 
   await expect(dialog).toContainText(AUTHORS);
-  await expect(page.locator('#about-version')).toHaveText(`v${await page.evaluate(() => window.lithicanalyst.version)}`);
+  await expect(page.locator('#about-version')).toHaveText(`v${VERSION}`);
   await expect(page.locator('#about-credit')).toHaveText(`© ${COPYRIGHT} · ${pkg.license} License`);
   await expect(page.locator('#about-repo')).toHaveAttribute('href', REPOSITORY);
   await expect(page.locator('#about-issues')).toHaveAttribute('href', `${REPOSITORY}/issues`);
@@ -92,10 +93,34 @@ test('the dialog keeps the page last looked at; the ? key opens the shortcuts', 
   await expect(page.locator('#help-tab-about')).toHaveText('关于');
 });
 
+test('the longest version a build can have fits in a narrow window, on the start page and in the dialog', async ({ page }) => {
+  const long = `v${pkg.version}+20261223.562f265.modified`;
+  const within = async (inner: string, outer: string) => {
+    const [i, o] = [(await page.locator(inner).boundingBox())!, (await page.locator(outer).boundingBox())!];
+    expect(i.x, inner).toBeGreaterThanOrEqual(o.x);
+    expect(i.x + i.width, inner).toBeLessThanOrEqual(o.x + o.width);
+  };
+  await page.setViewportSize({ width: 320, height: 740 });
+  await openStart(page);
+  await page.locator('#start-version').evaluate((e, v) => void (e.textContent = v), long);
+  await within('#start-version', '.start-title');
+  await within('.start-title', '#start-page');
+  await page.locator('#start-type-core').click();
+  await page.keyboard.press('Shift+Slash');
+  await page.locator('#help-tab-about').click();
+  await page.locator('#about-version').evaluate((e, v) => void (e.textContent = v), long);
+  await page.locator('#about-cite').evaluate((e, v) => void (e.textContent = `(Version ${v.slice(1)})`), long);
+  for (const id of ['#about-version', '#about-cite', '#about-repo']) await within(id, '.modal');
+  await within('.modal', '#app');
+});
+
 test('the built file carries the author, the licence and the address at its top', () => {
   const html = readFileSync(new URL(APP_URL), 'utf8');
   const [, second] = html.split(/\r?\n/);
-  expect(second).toBe(`<!-- LithicAnalyst ${pkg.version} · © ${COPYRIGHT} · ${pkg.license} License · ${REPOSITORY} -->`);
+  // (the version with the date and the commit, unless it is a release)
+  expect(VERSION.slice(0, pkg.version.length)).toBe(pkg.version);
+  expect(VERSION.slice(pkg.version.length)).toMatch(/^(\+\d{8}\.[0-9a-f]{7}(\.modified)?)?$/);
+  expect(second).toBe(`<!-- LithicAnalyst ${VERSION} · © ${COPYRIGHT} · ${pkg.license} License · ${REPOSITORY} -->`);
   expect(html).toMatch(new RegExp(`<meta name="author" content="${AUTHORS}"\\s*/?>`));
   // the third-party notices: three-mesh-bvh's licence in full, right after, in the artifact page too
   const bvh = readFileSync(new URL('../node_modules/three-mesh-bvh/LICENSE', import.meta.url), 'utf8').replace(/\r\n?/g, '\n').trim();

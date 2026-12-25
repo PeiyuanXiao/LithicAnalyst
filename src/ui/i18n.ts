@@ -1,4 +1,5 @@
 import type { LocalizedText } from '../core/types';
+import { STORAGE } from '../io/storage';
 import { STRINGS } from './strings';
 
 /**
@@ -22,7 +23,7 @@ export const LANGS = [
 
 export type Lang = (typeof LANGS)[number]['code'];
 
-const KEY = 'lithicanalyst:lang';
+const KEY = `${STORAGE}lang`;
 
 let lang: Lang = detect();
 const listeners = new Set<() => void>();

@@ -47,6 +47,10 @@ Nothing needs to be installed. Chrome or Edge is recommended; in Firefox and Saf
 
 Open <https://peiyuanxiao.github.io/LithicAnalyst/>. In Chrome or Edge it can also be installed as an app (the install button in the address bar): it then opens in a window of its own and works offline. A new version arrives the next time it starts.
 
+The development version is at <https://peiyuanxiao.github.io/LithicAnalyst/dev/>. It has everything added since the last release, is updated a few minutes after every change to the code, and may contain errors that are not fixed yet. For research, use the release. If you do collect data with the development version, record its version as well, for example `1.0.0+20261223.562f265`; it is on the start page. If you have opened the release in the same browser before, the first visit may still show it: wait a few seconds and reload the page.
+
+**Do not open a folder annotated in the development version with version 1.0.0 again.** The format of the project files has changed since, and 1.0.0 cannot read them: it reports an error, and then writes over the project file with the next thing you draw.
+
 #### Option B — Download the single file
 
 Download `LithicAnalyst-<version>.html` from the [latest release](https://github.com/PeiyuanXiao/LithicAnalyst/releases/latest) and open it in the browser. Keep the file to stay on one version, for example for the whole of a project.

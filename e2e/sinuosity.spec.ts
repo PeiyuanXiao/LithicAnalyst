@@ -1,5 +1,4 @@
 import type { Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
 import { autoMeasurements, surfaceMeasures } from '../src/compute/measure';
 import { addCurve, addRegion, addSymmetry, setCurveAttribute, setCurveEdgeAngle } from '../src/core/actions';
 import { curveLength } from '../src/core/curveGeometry';
@@ -8,7 +7,7 @@ import type { ProjectStore } from '../src/core/store';
 import { bicone, mapped, type Mesh } from '../tests/meshes';
 import { bluntEdge, bluntLine, bluntMesh } from '../tests/sinuosity/files';
 import { T4, toBinaryPly, type MeshFile, type Vec3 } from './fixtures/meshes';
-import { addDistances, closeDraftToward, curveClick, displayPanel, expect, exportAvailable, exported, exportFile, exportFolder, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, parseCsv, setUnit, settled, state, test, toScreen } from './helpers';
+import { addDistances, appVersion, closeDraftToward, curveClick, displayPanel, expect, exportAvailable, exported, exportFile, exportFolder, folderText, loadMesh, mockFolder, nextFrames, openApp, openMockFolder, parseCsv, setUnit, settled, state, test, toScreen } from './helpers';
 import { inFolder } from './projectFiles';
 
 /** Stage 34p: how an edge winds, its waviness and its roughness; and an edge drawn open, its blunt part left out, which its symmetry goes by too. */
@@ -266,13 +265,12 @@ test('the exports: a file of its own, more columns for the curves, the stations 
   expect(pageErrors).toEqual([]);
 });
 
-/** The files of a model whose project was saved by a version of before the open edges: with its results (its surface: 123), and of its open curves none. */
+/** The files of a model whose project was saved by this version, but as before the open edges: with its results (its surface: 123), and of its open curves none. */
 function ofBefore(files: Record<string, Buffer>, name: string, mesh: Mesh): Record<string, Buffer> {
   const path = `LithicAnalyst/projects/${name}.lithicanalyst.json`;
   const st = parseProjectFile(JSON.parse(files[path].toString()));
   const base = surfaceMeasures(mesh.positions, mesh.index), { auto } = autoMeasurements(mesh.positions, base);
-  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
-  const file = JSON.parse(JSON.stringify(serializeProject(st, version, { measurements: { ...auto, surfaceArea: 123 }, vertices: base.vertices })));
+  const file = JSON.parse(JSON.stringify(serializeProject(st, appVersion(), { measurements: { ...auto, surfaceArea: 123 }, vertices: base.vertices })));
   file.derived.edgeSinuosity = { parameters: { SINUOSITY_POINTS: 1000 }, curves: st.curves.map((c) => ({ curveId: c.id, extent: null, waviness: null, roughness: null, sharp: null, empty: 'not_closed', stretches: [] })) };
   const none = { volume: 'no_source', area: 'no_source', shape: 'no_source', deviation: 'no_source' };
   file.derived.symmetry = { parameters: {}, refs: st.symmetry.map((r) => ({ id: r.id, plane: null, reasons: none })) };

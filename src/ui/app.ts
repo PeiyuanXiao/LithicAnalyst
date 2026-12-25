@@ -7131,7 +7131,7 @@ export class App implements AppApi {
   /**
    * Another window or computer has changed the project file of the open model (`disk`) since this window read or wrote it: which annotations stay, those
    * or the ones on the screen. The others go into the backups. Until the user has said, nothing is written and the browser's autosave holds
-   * what is on the screen; put off, it is asked again at the next Save, or when the model is opened again.
+   * what is on the screen; put off with Esc, which is said, it is asked again at the next Save, or when the model is opened again.
    */
   private async askWhichStays(files: ProjectFiles<FolderSave>, path: string, disk: ReadProject, asked: boolean): Promise<void> {
     const loaded = this.loaded;
@@ -7145,11 +7145,12 @@ export class App implements AppApi {
         { id: 'mine', label: t('dlg.changed.mine') },
         { id: 'disk', label: t('dlg.changed.disk'), kind: 'primary' },
       ],
-      { about: 'model' },
+      { about: 'model', firm: true },
     );
     this.askingWhich = false;
     if (this.files !== files || this.loaded !== loaded) return;
     this.putOff = !choice;
+    if (!choice) this.feedback.toast(t('toast.notInFolder'), 'warn', 6000);
     if (choice === 'mine') {
       files.took(path, disk, true);
       await this.saveToFolder(asked);

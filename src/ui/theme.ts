@@ -4,9 +4,11 @@
  * before the first frame with the same rule (an inline script); `initTheme` covers hosts
  * that drop that script.
  */
+import { STORAGE } from '../io/storage';
+
 export type Theme = 'light' | 'dark';
 
-const KEY = 'lithicanalyst:theme';
+const KEY = `${STORAGE}theme`;
 const listeners = new Set<(t: Theme) => void>();
 
 function saved(): Theme | null {

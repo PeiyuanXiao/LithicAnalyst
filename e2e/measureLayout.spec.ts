@@ -8,6 +8,8 @@ import { openT8 } from './t8Setup';
 
 const hint = (page: Page) => page.evaluate(() => window.lithicanalyst.measureHint());
 const style = (l: Locator, prop: string) => l.evaluate((e, p) => getComputedStyle(e).getPropertyValue(p), prop);
+/** For a style of a row that is drawn anew as its values come in: read at that moment it is empty. */
+const styled = (l: Locator, prop: string) => expect.poll(() => style(l, prop));
 const box = async (l: Locator) => (await l.boundingBox())!;
 
 /** The columns of the exports: more than the cards show. */
@@ -81,19 +83,21 @@ test('pointed at, a row gets a neutral ground, fixed one pale amber in a ring; a
   await page.locator('#app-mode-measure').click();
   const row = page.locator('#flake-group-size .num-row[data-hint="flake:morph_tech_angle_deg"]');
   const term = row.locator('dt');
-  const colour = await style(term, 'color');
+  await settled(page);
+  let colour = '';
+  await expect.poll(async () => (colour = await style(term, 'color'))).not.toBe('');
   // the transition: 140 ms; none with reduced motion
-  expect(await style(row, 'transition-duration')).toMatch(/^0s/);
+  await styled(row, 'transition-duration').toMatch(/^0s/);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  expect(await style(row, 'transition-duration')).toBe('0.14s, 0.14s, 0.14s');
-  expect(await style(row, 'transition-property')).toBe('background-color, box-shadow, color');
+  await styled(row, 'transition-duration').toBe('0.14s, 0.14s, 0.14s');
+  await styled(row, 'transition-property').toBe('background-color, box-shadow, color');
   await page.emulateMedia({ reducedMotion: 'reduce' });
 
   await row.hover();
   await expect(row).toHaveClass(/is-hinted/);
-  expect(await style(row, 'background-color')).not.toBe('rgba(0, 0, 0, 0)');
-  expect(await style(row, 'box-shadow')).toBe('none');
-  expect(await style(row, 'border-top-left-radius')).toBe('4px');
+  await styled(row, 'background-color').toMatch(/^(?!rgba\(0, 0, 0, 0\)$)./);
+  await styled(row, 'box-shadow').toBe('none');
+  await styled(row, 'border-top-left-radius').toBe('4px');
   // one piece from the name to the unit, 6 px past the text either side
   const r = await box(row), t = await box(term), u = await box(page.locator('#flake-morph_tech_angle_deg-unit'));
   expect(Math.abs(t.x - r.x - 6)).toBeLessThan(1);
@@ -102,9 +106,9 @@ test('pointed at, a row gets a neutral ground, fixed one pale amber in a ring; a
   await row.click();
   await expect(row).toHaveClass(/is-pinned/);
   await page.mouse.move(5, 400);
-  expect(await style(row, 'box-shadow')).toContain('inset');
-  expect(await style(term, 'color')).toBe(colour);
-  expect(await style(page.locator('#flake-morph_tech_angle_deg'), 'font-weight')).toBe('500');
+  await styled(row, 'box-shadow').toContain('inset');
+  await styled(term, 'color').toBe(colour);
+  await styled(page.locator('#flake-morph_tech_angle_deg'), 'font-weight').toBe('500');
   // the text did not move
   expect((await box(term)).x).toBeCloseTo(t.x, 1);
 

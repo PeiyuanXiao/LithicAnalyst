@@ -17,6 +17,19 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+  # Pushed to main, and through the tests above: it is the development version on the site a few minutes later.
+  # (Not after the end-to-end tests, which take half an hour. One queue with the releases of pages.yml.)
+  site:
+    needs: test
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/site.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      queue: max
   # In two halves at the same time (40 minutes and more one after the other), each to its end whatever the other finds.
   e2e:
     runs-on: ubuntu-24.04

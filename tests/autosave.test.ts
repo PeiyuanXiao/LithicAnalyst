@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectFile } from '../src/core/schema';
-import { autosaveAvailable, clearAutosave, readAutosave, readPref, writeAutosave, writePref } from '../src/io/autosave';
+import { autosaveAvailable, autosaveDownloaded, clearAutosave, readAutosave, readPref, writeAutosave, writePref } from '../src/io/autosave';
 
 /** A localStorage holding `limit` characters (keys and values); writing more throws, as a browser does. */
 class SmallStorage {
@@ -117,35 +117,53 @@ describe('clearing an autosave once the project file is written', () => {
 });
 
 describe('a full storage', () => {
-  it('makes room from the oldest of the other models’ autosaves, one at a time, and touches nothing else', () => {
+  const autosaves = () => [...storage.items.keys()].filter((k) => k.includes('autosave'));
+
+  it('makes room from the other models’ autosaves that were downloaded since, the oldest first and one at a time, and touches nothing else', () => {
     writePref('display', { axes: true, pad: 'p'.repeat(200) });
     storage.setItem('lithicanalyst:theme', 'dark');
     storage.setItem('another:app', 'x'.repeat(200));
     // written out of order: the age is what counts, not the place in the storage
-    const put = (sha: string, savedAt: string) => storage.setItem(key(sha), JSON.stringify({ savedAt, path: null, file: file(sha[0], undefined, 1000) }));
+    const put = (sha: string, savedAt: string) => storage.setItem(key(sha), JSON.stringify({ savedAt, path: null, downloaded: true, file: file(sha[0], undefined, 1000) }));
     put(B, '2026-12-03T00:00:00.000Z');
     put(C, '2026-12-01T00:00:00.000Z');
     put(D, '2026-12-02T00:00:00.000Z');
     expect(writeAutosave(A, file('new', undefined, 1000), 'one.ply')).toBe(true);
-    expect([...storage.items.keys()].filter((k) => k.includes('autosave'))).toEqual([key(B), key(D), key(A, 'one.ply')]);
+    expect(autosaves()).toEqual([key(B), key(D), key(A, 'one.ply')]);
     // a larger one takes both
     later();
     expect(writeAutosave(A, file('larger', undefined, 3600), 'one.ply')).toBe(true);
-    expect([...storage.items.keys()].filter((k) => k.includes('autosave'))).toEqual([key(A, 'one.ply')]);
+    expect(autosaves()).toEqual([key(A, 'one.ply')]);
     expect(readPref('display', null)).toEqual({ axes: true, pad: 'p'.repeat(200) });
     expect(storage.getItem('lithicanalyst:theme')).toBe('dark');
     expect(storage.getItem('another:app')).toHaveLength(200);
   });
 
-  it('the same model at another place of the folder is another model; one that cannot be read is the first to go', () => {
-    writeAutosave(A, file('two', undefined, 1500), 's/two.ply');
-    storage.setItem(key(C), `broken ${'x'.repeat(1500)}`);
+  it('one that is in no file stays, however old, and so does one that cannot be read: without room the new one is not written', () => {
+    // (the same bytes at another place of the folder are another model)
+    writeAutosave(A, file('two', undefined, 1000), 's/two.ply');
+    storage.setItem(key(C), `broken ${'x'.repeat(500)}`);
     later();
-    expect(writeAutosave(A, file('one', undefined, 1500), 'one.ply')).toBe(true);
-    expect([...storage.items.keys()]).toEqual([key(A, 's/two.ply'), key(A, 'one.ply')]);
+    writeAutosave(B, file('downloaded', undefined, 1000), 'three.ply');
+    writeAutosave(D, file('not downloaded', undefined, 1000), 'four.ply');
+    autosaveDownloaded(B, 'three.ply');
+    const unsaved = [key(A, 's/two.ply'), key(C), key(D, 'four.ply')];
+    const before = unsaved.map((k) => storage.getItem(k));
     later();
-    expect(writeAutosave(A, file('one', undefined, 4000), 'one.ply')).toBe(true);
-    expect([...storage.items.keys()]).toEqual([key(A, 'one.ply')]);
+    // the one that is in a file goes, though it is not the oldest
+    expect(writeAutosave(A, file('one', undefined, 1000), 'one.ply')).toBe(true);
+    expect(autosaves()).toEqual([...unsaved, key(A, 'one.ply')]);
+    // no more room to be had: what this model had there stays as well
+    later();
+    expect(writeAutosave(A, file('one, larger', undefined, 3000), 'one.ply')).toBe(false);
+    expect(autosaves()).toEqual([...unsaved, key(A, 'one.ply')]);
+    expect(note(readAutosave(A, 'one.ply', []))).toBe('one');
+    expect(unsaved.map((k) => storage.getItem(k))).toEqual(before);
+    // once they are in files, there is
+    autosaveDownloaded(A, 's/two.ply');
+    autosaveDownloaded(D, 'four.ply');
+    expect(writeAutosave(A, file('one, larger', undefined, 3000), 'one.ply')).toBe(true);
+    expect(autosaves()).toEqual([key(C), key(A, 'one.ply')]);
   });
 
   it('an autosave larger than the storage fails, and what the model had stays', () => {

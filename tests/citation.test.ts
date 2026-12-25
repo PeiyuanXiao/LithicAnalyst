@@ -114,8 +114,8 @@ describe('what the program says of itself', () => {
 
   it('is what the exports\' manifest carries, with this version\'s reference', () => {
     const cff = readFileSync(new URL('../CITATION.cff', import.meta.url), 'utf8');
-    expect(appInfo()).toEqual({ name: 'LithicAnalyst', version: pkg.version, author: cffAuthors(cff).join(', '), license: pkg.license, repository, citation: citation() });
-    expect(citation()).toBe(apaCitation({ authors: cffCitationAuthors(cff), year: new Date().getFullYear(), version: pkg.version, url: repository, doi: cffCitationDoi(cff) }));
+    expect(appInfo()).toEqual({ name: 'LithicAnalyst', version: __APP_VERSION__, author: cffAuthors(cff).join(', '), license: pkg.license, repository, citation: citation() });
+    expect(citation()).toBe(apaCitation({ authors: cffCitationAuthors(cff), year: new Date().getFullYear(), version: __APP_VERSION__, url: repository, doi: cffCitationDoi(cff) }));
     // Zenodo's concept DOI, the same at the top of CITATION.cff and in its preferred citation
     expect(cffCitationDoi(cff)).toMatch(/^10\.5281\/zenodo\.\d+$/);
     expect(/^doi: *(\S+)/m.exec(cff)?.[1]).toBe(cffCitationDoi(cff));

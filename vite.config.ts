@@ -1,9 +1,14 @@
 /// <reference types="vitest/config" />
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 import pkg from './package.json' with { type: 'json' };
+import { buildVersion } from './scripts/buildVersion';
 import { cffAuthors, cffCitationAuthors, cffCitationDoi } from './src/core/citation';
+
+/** `1.0.0` for a release, `1.0.0+20261223.562f265` for a build of any other commit. */
+const VERSION = buildVersion(pkg.version, fileURLToPath(new URL('.', import.meta.url)));
 
 /**
  * Who made it, under what licence, where it lives: the contact, licence and address from package.json,
@@ -55,7 +60,7 @@ function credit(): Plugin {
   return {
     name: 'lithicanalyst-credit',
     transformIndexHtml(html) {
-      const note = `<!-- LithicAnalyst ${pkg.version} · © ${ABOUT.copyright} · ${ABOUT.license} License · ${ABOUT.repository} -->`;
+      const note = `<!-- LithicAnalyst ${VERSION} · © ${ABOUT.copyright} · ${ABOUT.license} License · ${ABOUT.repository} -->`;
       return {
         html: html.replace(/^(<!doctype html>)(\r?\n)/i, (_, doctype: string, eol: string) => `${doctype}${eol}${note}${eol}${thirdPartyNotice(eol)}${eol}`),
         tags: [{ tag: 'meta', attrs: { name: 'author', content: ABOUT.author }, injectTo: 'head' }],
@@ -81,7 +86,7 @@ export default defineConfig({
   base: './',
   plugins: [favicon(), credit(), viteSingleFile()],
   define: {
-    __APP_VERSION__: JSON.stringify(pkg.version),
+    __APP_VERSION__: JSON.stringify(VERSION),
     __APP_ABOUT__: JSON.stringify(ABOUT),
   },
   build: {

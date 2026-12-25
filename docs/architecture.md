@@ -226,8 +226,8 @@ Nothing else needs to know the type: flake-only code already stops at `isFlake`.
 ## Shell: theme, icons, tooltips, numbers
 
 * **Theme** (`ui/theme.ts`): `<html data-theme="light|dark">` picks one of the two sets of colour
-  variables in `styles.css`; the choice is kept in `localStorage` (`lithicanalyst:theme`), else the
-  system's `prefers-color-scheme` is followed. An inline script in `index.html` (kept in
+  variables in `styles.css`; the choice is kept in `localStorage` (`lithicanalyst:theme`; the site's development
+  version has its own, see "Hosting"), else the system's `prefers-color-scheme` is followed. An inline script in `index.html` (kept in
   `artifact.html` by `scripts/make-artifact.mjs`) sets it before the first frame. The WebGL canvas
   is cleared transparent: the view's background is the container's CSS gradient
   (`--viewport-bg-top` → `--viewport-bg-bottom`), so it follows the theme without touching the
@@ -1145,8 +1145,8 @@ stored coordinates never do, and each import is recorded in the project (`Projec
   one at a time and in a try/catch of its own (failures are listed, the rest goes on), the
   checksum finds its projects in the index (`ProjectIndex.forModel`: each project file goes with one model, also when two
   files of the folder have the same bytes). The model on screen, known by `App.modelPath` and not by its checksum, gives its
-  current annotations, unless it was only opened and the folder has other observers' projects alone. When all of them were written by this version and
-  stored their measurements (and the vertices' axes for planes: `derived.vertices`), those are
+  current annotations, unless it was only opened and the folder has other observers' projects alone. When all of them were written by this version, which between two
+  releases is this very commit ("About and credit"), and stored their measurements (and the vertices' axes for planes: `derived.vertices`), those are
   used (`savedResultsUsable`); else the model is parsed and measured once (length, width and
   thickness do not depend on a frame), with the configuration's box along each project's frame.
   Both go through `batchSpecimens`, so they give the same tables: one `BatchSpecimen` per project file
@@ -1473,7 +1473,9 @@ files. No annotations are written over that are not kept somewhere.
   written. A copy that is there already is not made again (`aside`).
 * **A write that fails** waits (`waiting`) and is tried again every 5 s (`RETRY_FOLDER_MS`) and whenever another model is opened, the folder left or the page closed.
   It is said once, until one has gone through.
-* **Put off with Esc**, the question comes again with the next Save or when the model is opened again. Until it is answered nothing is written, and the browser's autosave holds the edits.
+* **The question comes by itself**, 0.8 s after a stroke, when the hand is on the way to the next one. So its dialog is `firm` (`Feedback.choose`): a press beside it does nothing, and the focus is on
+  the dialog, not on one of its buttons, so that a key meant for the model does not answer it.
+* **Put off with Esc** or its close button, which a toast says each time (`toast.notInFolder`), the question comes again with the next Save or when the model is opened again. Until it is answered nothing is written, and the browser's autosave holds the edits.
 * **In a read-only folder** the files are written for the session. The ZIP has, among its backups, the files of the folder that unpacking it writes over (`App.downloadProjects`).
 
 ### Results that are not out yet
@@ -1496,7 +1498,7 @@ A save, and going to another model, never wait for a computation, so a project f
 `io/autosave.ts` keeps the edits that are in no project file yet, so a crash loses little. It is
 small (about 5 MB in all) and only a convenience: the project file is the durable copy.
 
-* **Keys** (`localStorage`): `lithicanalyst:autosave:<sha256>` for a model opened on its own,
+* **Keys** (`localStorage`, all beginning with `STORAGE` of `io/storage.ts`): `lithicanalyst:autosave:<sha256>` for a model opened on its own,
   `lithicanalyst:autosave:<sha256>:<path in the folder>` for a folder's, so models with the same bytes
   each keep theirs. Earlier versions wrote the first for a folder's models too: it is still read, after those
   by path, where it can be this model's (`autosaveFits`). Where another window has written one meanwhile, this
@@ -1511,8 +1513,9 @@ small (about 5 MB in all) and only a convenience: the project file is the durabl
 * **Removed** (`clearAutosave`) once the project is written: to a writable folder, or to the file chosen
   or opened. One with changes later than what was written (`modifiedAt`) stays, and one of another window. It also stays after a
   download, noting that (`downloaded`), since the browser does not say whether the file was kept, and in a read-only folder.
-* **Full** (`QuotaExceededError`): other models' autosaves make room, the oldest `savedAt` first, one at a
-  time until it fits. Only `lithicanalyst:autosave:` keys are removed, never preferences or the theme.
+* **Full** (`QuotaExceededError`): of the other models' autosaves those that were downloaded since (`downloaded`) make room, the
+  oldest `savedAt` first, one at a time until it fits. One that is in no file may be the only copy, and stays, and so does one
+  that cannot be read; saving that model to a file makes the room. Preferences and the theme are never removed.
 * **Warnings**, only when there is still no room (or no storage at all): while working, one toast a session,
   not in a writable folder, where the project file has the edits 800 ms after the last one; on closing the model or the tab, the question that the
   edits will be lost ("Opening and closing a model"), while they are in no file.
@@ -1557,6 +1560,7 @@ Who made the program, where to ask, how to cite it and its licence are written i
 * **The start page.** `#start-credit` (`creditLine()`) sits under the version, right-aligned and out of the flow (`.start-title` is its containing block), so the page's layout is unchanged.
 * **The file.** The `credit()` plugin in `vite.config.ts` puts a comment on the line after the doctype (`<!-- LithicAnalyst <version> · © <copyright> · MIT License · <repository> -->`), the third-party notices after it (`<!-- Third-party software notices … -->`: for each package in `THIRD_PARTY`, its name, version and `LICENSE` in full, read from `node_modules` at build time; three.js keeps its own `@license` comment in the script) and an author meta in the head; `scripts/make-artifact.mjs` keeps all three in `dist/artifact.html` (and stops if the notices are missing), and `npm run pages` leaves them as they are.
 * **Exports.** `manifest.json`'s `app` is `appInfo()`: name, version, author, licence, repository and this version's reference.
+* **The version** (`__APP_VERSION__`, by `scripts/buildVersion.ts` in `vite.config.ts`) is `package.json`'s alone only in a build made exactly at the tag `v<version>`. A build of any other commit has that commit's date and first seven digits after it, `1.0.0+20261223.562f265`, and `.modified` when files of the repository differ from the commit (files it does not know do not count). Without git or its tags, as in an archive of the source, it is `package.json`'s. So a page, a project file, an export and a reference say which build they are from, and results stored in project files stand only for the build that computed them (`savedResultsUsable`). Two `.modified` builds of one commit cannot be told apart. The start page and the About page have room for the longest one down to 320 px.
 
 ## Hosting
 
@@ -1573,22 +1577,40 @@ skeleton, for hosts that wrap pages themselves). In the claude.ai artifact viewe
 downloads are blocked, so `io/saveFile.ts` uses the viewer's `downloads` capability there
 and falls back to a copy dialog.
 
-`npm run pages` makes the built page an app that can be installed from a web site, in
-`dist/pages/` (`scripts/pages.ts`, with `scripts/webApp.ts`): the page with four tags more in its
-head, right after the theme script (the manifest; a `theme-color` meta that a small script keeps to
-the shell's `data-theme`, so the window's title bar follows the appearance; the touch icon; the
-service worker's registration), `manifest.webmanifest` (`id`, `start_url` and `scope` all `./`, so
-the site can live in any folder), `sw.js` and `icons/`. The worker keeps every file from the first
-visit on and answers from what it keeps while fetching the file again behind it (past the HTTP
-cache): the app opens offline, and a new build is there at the next launch, never in the middle of
-a session. Its first line carries the version and a hash of the site, so each build is installed
-anew. The page must be kept; any other file the site lacks is skipped. `dist/index.html` is not
-touched, so the file opened from the disk still asks nothing of the network. The icons in
-`src/assets/brand/app-icon/` are made from `logo-small.svg` by `scripts/app-icons.mjs` (Playwright's
-Chromium); run it again when the logo changes. `.github/workflows/pages.yml` (Release) runs on a
-published release: it attaches `dist/index.html` to the release as `LithicAnalyst-<version>.html` and
-publishes `dist/pages` to GitHub Pages, so the site is always a released version (it can also be run
-by hand). Pushes to `main` only run the tests (`ci.yml`).
+`npm run pages` makes the site, in `dist/pages/` (`scripts/pages.ts`, with `scripts/webApp.ts`): the
+release as an app that can be installed, and in `dev/` the development version.
+
+* **The release** is the page attached to the last release, given by `--release <file>`, not built again
+  from old code (without `--release`, the built page is both). It gets four tags more in its
+  head, right after the theme script (the manifest; a `theme-color` meta that a small script keeps to
+  the shell's `data-theme`, so the window's title bar follows the appearance; the touch icon; the
+  service worker's registration), `manifest.webmanifest` (`id`, `start_url` and `scope` all `./`, so
+  the site can live in any folder), `sw.js` and `icons/`. The worker keeps every file of the release from the first
+  visit on and answers from what it keeps while fetching the file again behind it (past the HTTP
+  cache): the app opens offline, and a new release is there at the next launch, never in the middle of
+  a session. Its first line carries the version and a hash of the release's files, so each release is installed
+  anew. The page must be kept; any other file the site lacks is skipped. The icons in
+  `src/assets/brand/app-icon/` are made from `logo-small.svg` by `scripts/app-icons.mjs` (Playwright's
+  Chromium); run it again when the logo changes.
+* **The development version**, `dev/index.html`, is `dist/index.html` as it was built: a page and no more,
+  with no manifest and no worker of its own. It is in the scope of the release's worker, which answers every page
+  with the release's; so the worker lets everything under `dev/` pass (`DEV`), and the browser fetches it as if there were none.
+  A new development version leaves the worker, and what a browser keeps of the release, as they were. The
+  worker of 1.0.0 does not let it pass: in a browser that has that one, `dev/` shows the release until the browser has put the new
+  worker in its place, a few seconds after the page was opened, and the page is reloaded.
+* **One storage for both.** A browser's storage goes by the site, not by the folder. On a page whose folder is `dev/`
+  every entry (autosaves, preferences, theme, language) begins with `lithicanalyst-dev:` in place of `lithicanalyst:`
+  (`STORAGE` in `io/storage.ts`, by the address alone; a file opened from the disk has the usual one wherever it lies). The
+  theme script in `index.html` has the same rule by hand. Nothing else of the browser's is used, but the room, about 5 MB, is one for both.
+* **When it is put up.** Always the whole site, by `.github/workflows/site.yml`: the page of the last release that has one, and the newest
+  commit of `main`. `ci.yml` calls it for a push to `main` whose type check, unit tests and build passed, without waiting for the
+  end-to-end tests; `pages.yml` (Release) for a published release, after attaching `dist/index.html` to it as
+  `LithicAnalyst-<version>.html`, and by hand. A release whose page does not say exactly the version of its tag fails there, before
+  anything is attached. Both calls wait in one queue (`concurrency` with `queue: max`): neither cuts the other
+  short. Which commit is the newest is asked after the wait, and a push that another has overtaken leaves the site to that one. The
+  checkouts that build have the whole history (`fetch-depth: 0`): the version goes by the tags.
+
+`dist/index.html` is not touched by any of this, so the file opened from the disk still asks nothing of the network.
 
 ## Tests
 
@@ -1608,8 +1630,9 @@ by hand). Pushes to `main` only run the tests (`ci.yml`).
   wait for a state (`expect.poll`, an element appearing), never a fixed time. A test of a layout goes by what is on the page
   (the lines a name takes, a label's own width), not by sizes from one computer: on GitHub's Ubuntu each letter takes whole
   pixels, and the 11 px of a table's heads are 6 % wider than on Windows.
-  `e2e/webApp.spec.ts` packs `dist/index.html` as `npm run pages` does and serves it over http
-  (`serveDir`), the one test that does not open the file.
+  `e2e/webApp.spec.ts` packs the site as `npm run pages` does, its release and its development version told apart by
+  a meta tag, and serves it over http (`serveDir`): the one spec that does not open the file. A test that needs the version of
+  the build takes it from the file (`appVersion`), not from `package.json`.
 * **That no annotations are lost** is tested on the files, not on what the screen says: `mockFolder` (`e2e/helpers.ts`) puts a folder in memory behind the File System Access
   API (a `SharedFolder` where two windows have it open), and `folderText` reads what is in it. `folderTrouble` makes it unwritable or a file unreadable,
   `holdRead` / `letRead` keep a file from being read for a while. `e2e/keepRandom.spec.ts` does such things at random (opening another model, drawing, opening a project, renaming a model, a folder

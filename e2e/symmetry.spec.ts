@@ -258,7 +258,7 @@ test('a curve round a hollow: the volumes are empty and the reason is said, on t
   await page.locator('#symmetry-list li').click();
   for (const id of ['symmetry-volume', 'symmetry-volume-a', 'symmetry-volume-b']) await expect(page.locator(`#${id}`)).toHaveText('—');
   for (const id of ['symmetry-area', 'symmetry-area-a', 'symmetry-shape', 'symmetry-dev-mean']) await expect(page.locator(`#${id}`)).not.toHaveText('—');
-  const WHY = 'One side is hollow: its volume would be negative';
+  const WHY = 'One side is concave: its volume would be negative';
   // scrolled to first: the scroll, which comes a frame later, takes a tooltip away
   await page.locator('#symmetry-volume-cell').scrollIntoViewIfNeeded();
   await nextFrames(page);

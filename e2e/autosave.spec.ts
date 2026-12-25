@@ -20,13 +20,16 @@ async function arrowOnBox(page: Page, y = 0): Promise<void> {
   await dragArrow(page, boxPoint(-10, y, 5), boxPoint(10, y + 3, 5));
 }
 
-/** Fill the browser's storage to the last character: `autosaves` old ones of other models, then (or only) a preference. */
-async function fillStorage(page: Page, others: number): Promise<void> {
+/** The autosaves of other models that `fillStorage` leaves, by their number: 1 is the oldest. */
+const others = (...days: number[]) => days.map((d) => `${PREFIX}other-0${d}`);
+
+/** Fill the browser's storage to the last character: an old autosave of another model for each of `downloaded` (whether it was, since), then a preference. */
+async function fillStorage(page: Page, downloaded: boolean[]): Promise<void> {
   await page.evaluate(
-    ([prefix, n]: [string, number]) => {
-      for (let i = 0; i < n; i++) {
+    ([prefix, of]: [string, boolean[]]) => {
+      for (const [i, downloaded] of of.entries()) {
         const day = String(i + 1).padStart(2, '0');
-        localStorage.setItem(`${prefix}other-${day}`, JSON.stringify({ savedAt: `2026-01-${day}T00:00:00.000Z`, path: null, file: { modifiedAt: `2026-01-${day}T00:00:00.000Z`, pad: 'x'.repeat(400_000) } }));
+        localStorage.setItem(`${prefix}other-${day}`, JSON.stringify({ savedAt: `2026-01-${day}T00:00:00.000Z`, path: null, ...(downloaded && { downloaded }), file: { modifiedAt: `2026-01-${day}T00:00:00.000Z`, pad: 'x'.repeat(400_000) } }));
       }
       let pad = '';
       for (let step = 4_000_000; step >= 1; step = Math.floor(step / 2)) {
@@ -40,7 +43,7 @@ async function fillStorage(page: Page, others: number): Promise<void> {
         }
       }
     },
-    [PREFIX, others] as [string, number],
+    [PREFIX, downloaded] as [string, boolean[]],
   );
 }
 
@@ -115,17 +118,16 @@ test('the autosave goes once the project is saved to a file, and stays with a do
   await expect.poll(() => autosaves(page)).toEqual([own]);
 });
 
-test('a full storage: the oldest autosaves of other models make room, without a word', async ({ page }) => {
+test('a full storage: of the other models’ autosaves those in a file make room, the oldest first, without a word', async ({ page }) => {
   await openApp(page);
-  await fillStorage(page, 4);
-  const others = (...days: number[]) => days.map((d) => `${PREFIX}other-0${d}`);
+  await fillStorage(page, [false, true, true, false]);
   expect(await autosaves(page)).toEqual(others(1, 2, 3, 4));
   const filler = await page.evaluate(() => localStorage.getItem('lithicanalyst:pref:filler')!.length);
   await loadMesh(page, boxPly());
   await arrowOnBox(page);
-  // one of them is room enough: the oldest
+  // one of them is room enough: not the oldest of all, which is in no file
   const own = `${PREFIX}${sha(boxPly().buffer)}`;
-  await expect.poll(() => autosaves(page)).toEqual([own, ...others(2, 3, 4)].sort());
+  await expect.poll(() => autosaves(page)).toEqual([own, ...others(1, 3, 4)].sort());
   expect(await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!).file.annotations.scars.length, own)).toBe(1);
   expect(await page.evaluate(() => localStorage.getItem('lithicanalyst:pref:filler')!.length)).toBe(filler);
   await expect(page.locator('.toast', { hasText: 'autosave storage is full' })).toHaveCount(0);
@@ -137,7 +139,10 @@ test('a full storage: the oldest autosaves of other models make room, without a 
 test('a storage nothing can be cleared from: only edits that are in no file are asked about', async ({ page }) => {
   await mockFolder(page, 'cores', { 'a.ply': boxPly().buffer });
   await openApp(page);
-  await fillStorage(page, 0);
+  // other models' autosaves that are in no file: they may be the only copy, and stay
+  await fillStorage(page, [false, false]);
+  const kept = () => page.evaluate((keys) => keys.map((k) => localStorage.getItem(k)?.length ?? null), others(1, 2));
+  const before = await kept();
   // full from the start of the session, too
   await page.reload();
   await page.waitForFunction(() => !!window.lithicanalyst);
@@ -171,7 +176,8 @@ test('a storage nothing can be cleared from: only edits that are in no file are 
   await expect(page.locator('.modal')).toContainText('the changes will be lost');
   await page.locator('.modal [data-choice="no"]').click();
   expect((await state(page)).scars).toHaveLength(1);
-  expect(await autosaves(page)).toEqual([]);
+  expect(await autosaves(page)).toEqual(others(1, 2));
+  expect(await kept()).toEqual(before);
 });
 
 test('an autosave not taken up in a folder: the model’s project file opens, never an empty project over it', async ({ page }) => {

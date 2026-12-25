@@ -19,6 +19,8 @@ const chosenRow = (page: Page) => page.locator('#workspace-list .ws-row[aria-sel
 const toast = (page: Page, text: string) => page.locator('.toast').filter({ hasText: text });
 const dialog = (page: Page) => page.getByRole('dialog').filter({ has: page.locator('.modal-title') });
 const answer = (page: Page, id: string) => page.locator(`.modal [data-choice="${id}"]`).click();
+/** A press beside the dialog, on what lies over the rest of the page. */
+const besideDialog = (page: Page) => page.locator('.modal-backdrop').click({ position: { x: 5, y: 5 } });
 /** What a page being left does: an autosave still waiting for its moment is written now. */
 const leavePage = (page: Page) => page.evaluate(() => void window.dispatchEvent(new Event('pagehide')));
 const autosaved = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('lithicanalyst:autosave:')).map((k) => JSON.parse(localStorage.getItem(k)!).file.annotations.scars.length as number));
@@ -217,19 +219,28 @@ test('two windows on one folder: neither writes over what the other has done; th
   await arrow(second, 4);
   await expect(dialog(second)).toContainText('The annotations on disk have changed');
   await expect(dialog(second)).toContainText('On disk: 4 arrow(s)');
-  await expect(dialog(second)).toContainText('Here: 1 arrow(s)');
+  await expect(dialog(second)).toContainText('In this window: 1 arrow(s)');
   expect(folder.text(projectPath('box.ply'))).toBe(four);
   expect(kept()).toEqual([]);
   // what is on its screen is in the browser meanwhile
   expect(await autosaved(second)).toContain(1);
-  // put off: still nothing is written, and it is not asked at every stroke, but when it is saved
+  // it comes by itself, in the middle of the work: what was meant for that, a press beside it or Enter, is no answer
+  const notYet = toast(second, 'Annotations not written to the folder yet');
+  await besideDialog(second);
+  await second.keyboard.press('Enter');
+  await nextFrames(second);
+  await expect(dialog(second)).toHaveCount(1);
+  await expect(notYet).toHaveCount(0);
+  // put off, which it says: still nothing is written, and it is not asked at every stroke, but when it is saved
   await second.keyboard.press('Escape');
+  await expect(notYet).toHaveCount(1);
   await arrow(second, 6);
   await settled(second);
   await expect(dialog(second)).toHaveCount(0);
   expect(folder.text(projectPath('box.ply'))).toBe(four);
   await second.keyboard.press('ControlOrMeta+s');
-  await expect(dialog(second)).toContainText('Here: 2 arrow(s)');
+  await expect(dialog(second)).toContainText('In this window: 2 arrow(s)');
+  await besideDialog(second);
   await answer(second, 'mine');
   await expect.poll(disk).toBe(2);
   expect(backupsAmong([...folder.files.keys()]).map((p) => folder.text(p))).toEqual([four]);
@@ -237,6 +248,7 @@ test('two windows on one folder: neither writes over what the other has done; th
   // now the first window is behind: it takes up what is there, and its own five go into the backups
   await arrow(page, 8);
   await expect(dialog(page)).toContainText('On disk: 2 arrow(s)');
+  await besideDialog(page);
   await answer(page, 'disk');
   await expect.poll(() => arrows(page)).toBe(2);
   await settled(page);
@@ -401,8 +413,8 @@ test('a project opened in a folder takes the place of the model’s own only on 
     await (await chooser).setFiles({ name: 'theirs.lithicanalyst.json', mimeType: 'application/json', buffer });
   };
   await openProject(theirs);
-  await expect(dialog(page)).toContainText('Replace the present annotations?');
-  await expect(dialog(page)).toContainText('Present: 12 arrow(s) · 2 landmark(s)');
+  await expect(dialog(page)).toContainText('Replace the current annotations?');
+  await expect(dialog(page)).toContainText('Current: 12 arrow(s) · 2 landmark(s)');
   await expect(dialog(page)).toContainText('Opened: 3 arrow(s)');
   await answer(page, 'cancel');
   await settled(page);
@@ -419,7 +431,7 @@ test('a project opened in a folder takes the place of the model’s own only on 
   await openProject(projectOn('other.ply', b, annotated(1))[projectPath('other.ply')]);
   await expect(dialog(page)).toContainText('Model mismatch');
   await answer(page, 'load');
-  await expect(dialog(page)).toContainText('Present: 3 arrow(s)');
+  await expect(dialog(page)).toContainText('Current: 3 arrow(s)');
   await answer(page, 'replace');
   await expect.poll(async () => (await inFolder(page, 'box.ply'))?.arrows).toBe(1);
   expect((await Promise.all((await backups(page)).map(async (p) => held(await folderText(page, p))!.arrows))).sort((x, y) => x - y)).toEqual([3, 12]);
@@ -439,7 +451,7 @@ test('without a folder, unsaved annotations can be saved before another project 
   await arrow(page, 4);
   await setPickers(page, { openName: 'theirs.lithicanalyst.json', files: { 'theirs.lithicanalyst.json': theirs } });
   await fileMenu(page, '#btn-open-project');
-  await expect(dialog(page)).toContainText('Present: 2 arrow(s)');
+  await expect(dialog(page)).toContainText('Current: 2 arrow(s)');
   await expect(page.locator('.modal .btn-primary')).toHaveText('Save first');
   // dismissed: as it was
   await page.keyboard.press('Escape');

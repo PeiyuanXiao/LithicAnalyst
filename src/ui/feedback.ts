@@ -91,8 +91,12 @@ export class Feedback {
     for (const d of [...this.open]) if (d.about === about) d.close();
   }
 
-  /** Modal dialog; resolves with the chosen button id, or null when dismissed. `wide`: room for two columns; `about`: closed by `dismiss`. */
-  choose(title: string, body: Node | string, buttons: ChoiceButton[], opts: { wide?: boolean; about?: DialogAbout } = {}): Promise<string | null> {
+  /**
+   * Modal dialog; resolves with the chosen button id, or null when dismissed. `wide`: room for two columns; `about`: closed by `dismiss`;
+   * `firm`: for one that comes by itself while the user is at something else. What was meant for that neither closes nor answers it: a press
+   * outside it does nothing, and the focus is on the dialog, not on a button. Esc and its close button dismiss it like any other.
+   */
+  choose(title: string, body: Node | string, buttons: ChoiceButton[], opts: { wide?: boolean; about?: DialogAbout; firm?: boolean } = {}): Promise<string | null> {
     return new Promise((resolve) => {
       const prevFocus = document.activeElement as HTMLElement | null;
       const mine = opts.about && { about: opts.about, close: () => close(null) };
@@ -121,7 +125,7 @@ export class Feedback {
       );
       const dialog = h(
         'div',
-        { class: `modal${opts.wide ? ' modal-wide' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
+        { class: `modal${opts.wide ? ' modal-wide' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId, ...(opts.firm && { tabindex: '-1' }) },
         h(
           'div',
           { class: 'modal-head' },
@@ -131,12 +135,12 @@ export class Feedback {
         h('div', { class: 'modal-body' }, body),
         h('div', { class: 'modal-actions' }, ...btnEls),
       );
-      const backdrop = h('div', { class: 'modal-backdrop', onclick: (e: Event) => e.target === backdrop && close(null) }, dialog);
+      const backdrop = h('div', { class: 'modal-backdrop', onclick: (e: Event) => !opts.firm && e.target === backdrop && close(null) }, dialog);
       this.root.append(backdrop);
       // it grows from the button that opened it
       growFrom(dialog, prevFocus);
       document.addEventListener('keydown', onKey, true);
-      (btnEls.find((_, i) => buttons[i].kind === 'primary') ?? btnEls[0])?.focus();
+      (opts.firm ? dialog : (btnEls.find((_, i) => buttons[i].kind === 'primary') ?? btnEls[0]))?.focus();
     });
   }
 

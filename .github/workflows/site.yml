@@ -1,0 +1,60 @@
+name: Site
+# The site on GitHub Pages: the last release as an installable app and, in dev/, the newest commit of main (npm run pages).
+# Always the whole of it: for a push to main whose tests passed (ci.yml), and for a release (pages.yml). Both call this
+# in one queue (`concurrency`), so that neither cuts the other short.
+on:
+  workflow_call:
+jobs:
+  # What is newest is asked for now, after the wait in the queue. A push with another after it leaves the site to that one.
+  newest:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.main.outputs.sha }}
+    steps:
+      - id: main
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  build:
+    needs: newest
+    if: github.event_name != 'push' || needs.newest.outputs.sha == github.sha
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.newest.outputs.sha }}
+          fetch-depth: 0 # the tags too: the version goes by them (scripts/buildVersion.ts)
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # The page attached to the last release: not built again. (One just published may not have it yet; then the one before.)
+      - name: Download the last release
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select((.draft or .prerelease) | not) | select(any(.assets[]; .name | test("^LithicAnalyst-.+\\.html$")))][0].tag_name')
+          gh release download "$tag" --pattern 'LithicAnalyst-*.html' --dir release
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: npm run pages -- --release release/LithicAnalyst-*.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/pages
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

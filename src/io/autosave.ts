@@ -1,4 +1,5 @@
 import type { ProjectFile } from '../core/schema';
+import { STORAGE } from './storage';
 
 /**
  * Crash recovery in this browser only (localStorage): the changes not yet in a project file. It is a convenience: the project
@@ -6,7 +7,7 @@ import type { ProjectFile } from '../core/schema';
  * its path as well, so that two models with the same bytes each keep their own. A window writes over its own autosaves and those
  * it has looked at (`passAutosave`); one that another window has written meanwhile stays, and this window's goes beside it.
  */
-const PREFIX = 'lithicanalyst:autosave:';
+const PREFIX = `${STORAGE}autosave:`;
 
 /** This window, among those of the browser that may have the same model open. */
 const WINDOW = Math.random().toString(36).slice(2, 10).padEnd(8, '0');
@@ -68,9 +69,12 @@ function allKeys(): string[] {
   return Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter((k): k is string => !!k?.startsWith(PREFIX));
 }
 
-/** The keys of the autosaves other than `key`, the oldest first (before them, any that cannot be read). */
-function othersByAge(key: string): string[] {
-  const found = allKeys().filter((k) => k !== key).map((k) => ({ key: k, savedAt: entryAt(k)?.savedAt ?? '' }));
+/** The keys of the autosaves other than `key` that have been downloaded since, the oldest first. */
+function downloadedByAge(key: string): string[] {
+  const found = allKeys().filter((k) => k !== key).flatMap((k) => {
+    const e = entryAt(k);
+    return e?.downloaded === true ? [{ key: k, savedAt: e.savedAt }] : [];
+  });
   return found.sort((a, b) => Number(a.savedAt > b.savedAt) - Number(a.savedAt < b.savedAt)).map((x) => x.key);
 }
 
@@ -92,8 +96,9 @@ function storedAt(key: string): StoredAutosave[] {
 
 /**
  * Write the autosave of a model (`path`: its place in the folder it was opened from, else null; `base`: the project file its
- * changes are made on, see `AutosaveEntry`). Where the storage is full, the other models' autosaves make room, the oldest first
- * and no more of them than it takes; nothing else in the storage is touched. False when it could not be written even then.
+ * changes are made on, see `AutosaveEntry`). Where the storage is full, those of the other models' autosaves that were downloaded
+ * since make room, the oldest first and no more of them than it takes; one that may be the only copy of its annotations stays,
+ * like anything else in the storage. False when it could not be written even then.
  */
 export function writeAutosave(sha256: string, file: ProjectFile, path: string | null, base?: string | null): boolean {
   const own = keyOf(sha256, path);
@@ -101,7 +106,7 @@ export function writeAutosave(sha256: string, file: ProjectFile, path: string | 
   const key = !there || ownedHere(own, there) ? own : besideKey(own, WINDOW);
   const entry: AutosaveEntry = { savedAt: new Date().toISOString(), path, window: WINDOW, ...(base === undefined ? {} : { base }), file };
   const text = JSON.stringify(entry);
-  let others: string[] | null = null;
+  let spare: string[] | null = null;
   for (;;) {
     try {
       localStorage.setItem(key, text);
@@ -110,8 +115,8 @@ export function writeAutosave(sha256: string, file: ProjectFile, path: string | 
       return true;
     } catch (e) {
       if (!isFull(e)) return false;
-      others ??= othersByAge(key);
-      const oldest = others.shift();
+      spare ??= downloadedByAge(key);
+      const oldest = spare.shift();
       if (oldest === undefined) return false;
       localStorage.removeItem(oldest);
     }
@@ -169,7 +174,7 @@ export function autosaveDownloaded(sha256: string, path: string | null): void {
 
 export function readPref<T>(key: string, fallback: T): T {
   try {
-    const raw = localStorage.getItem(`lithicanalyst:pref:${key}`);
+    const raw = localStorage.getItem(`${STORAGE}pref:${key}`);
     return raw === null ? fallback : (JSON.parse(raw) as T);
   } catch {
     return fallback;
@@ -178,7 +183,7 @@ export function readPref<T>(key: string, fallback: T): T {
 
 export function writePref(key: string, value: unknown): void {
   try {
-    localStorage.setItem(`lithicanalyst:pref:${key}`, JSON.stringify(value));
+    localStorage.setItem(`${STORAGE}pref:${key}`, JSON.stringify(value));
   } catch {
     /* ignore */
   }
