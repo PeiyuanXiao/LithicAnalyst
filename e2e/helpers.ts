@@ -690,13 +690,14 @@ export const folderTrouble = (page: Page, trouble: { unreadable?: string[]; unwr
 
 /** Reading this file of the mocked folder takes until `letRead`. */
 export const holdRead = (page: Page, path: string): Promise<void> => page.evaluate((p) => void (window as unknown as MockFolderWindow).__folderTrouble.held.set(p, []), path);
-export const letRead = (page: Page, path: string): Promise<void> =>
-  page.evaluate((p) => {
-    const { held } = (window as unknown as MockFolderWindow).__folderTrouble;
-    const waiting = held.get(p) ?? [];
-    held.delete(p);
-    for (const go of waiting) go();
-  }, path);
+export const letRead = (page: Page, path: string): Promise<void> => page.evaluate(letGo, path);
+/** The same, in the page. */
+export const letGo = (path: string): void => {
+  const { held } = (window as unknown as MockFolderWindow).__folderTrouble;
+  const waiting = held.get(path) ?? [];
+  held.delete(path);
+  for (const go of waiting) go();
+};
 /** How many readings of the file wait for that. */
 export const readsHeld = (page: Page, path: string): Promise<number> => page.evaluate((p) => (window as unknown as MockFolderWindow).__folderTrouble.held.get(p)?.length ?? 0, path);
 

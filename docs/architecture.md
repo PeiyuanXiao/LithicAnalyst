@@ -1627,7 +1627,9 @@ release as an app that can be installed, and in `dev/` the development version.
   Software rendering spreads each browser over all the cores, so more workers only compete:
   `playwright.config.ts` fixes 2 locally and 1 on CI (the measurements are in a comment there), where two machines take
   half of the files each (`--shard` in `.github/workflows/ci.yml`). Tests
-  wait for a state (`expect.poll`, an element appearing), never a fixed time. A test of a layout goes by what is on the page
+  wait for a state (`expect.poll`, an element appearing), never a fixed time, and do not count on which of two things
+  comes first: reading a model waits for a few frames, so where drawing is slow the results of the model left are out
+  before the next one is on the screen (`e2e/unfinished.spec.ts`). A test of a layout goes by what is on the page
   (the lines a name takes, a label's own width), not by sizes from one computer: on GitHub's Ubuntu each letter takes whole
   pixels, and the 11 px of a table's heads are 6 % wider than on Windows.
   `e2e/webApp.spec.ts` packs the site as `npm run pages` does, its release and its development version told apart by

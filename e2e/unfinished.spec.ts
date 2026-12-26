@@ -1,17 +1,21 @@
 import type { Browser, Page } from '@playwright/test';
-import { addPlane, addRegion, addSamplingValue, addSymmetry, setPlaneRegion } from '../src/core/actions';
+import { addPlane, addRegion, addSamplingValue, addSymmetry, setPlaneRegion, setSpecimenType } from '../src/core/actions';
 import { parseProjectFile, serializeProject, type ProjectFile } from '../src/core/schema';
 import { ProjectStore } from '../src/core/store';
 import { arrowOf, drawRidges, filling } from '../tests/drawing';
 import { discoid } from '../tests/meshes';
 import { t8Ply, toBinaryPly } from './fixtures/meshes';
-import { expect, folderPaths, folderText, mockFolder, openApp, openMockFolder, parseCsv, settled, test } from './helpers';
-import { inFolder } from './projectFiles';
+import { expect, folderPaths, folderText, holdRead, letGo, mockFolder, openApp, openMockFolder, parseCsv, readsHeld, settled, test } from './helpers';
+import { inFolder, projectOn } from './projectFiles';
 import { t8Project } from './t8Setup';
 
 /**
  * A model left before its results were computed: its project file says so (`derived.unfinished`), and the folder's summary measures it
  * again. What it exports is compared, file by file, with the same edit left alone until everything was computed.
+ *
+ * Reading the next model waits for the view to be drawn a few times. Where that is slow (on GitHub, without a graphics card) the results are out
+ * before it is read, and the file has been written again with all of them. So a file has to say that it is unfinished or to have every
+ * result; and where the edit waits for the first results anyway, the next model is read before it too, and is there at once.
  */
 
 const PROJECT = (name: string) => `LithicAnalyst/projects/${name}.lithicanalyst.json`;
@@ -42,8 +46,10 @@ const core = (): Record<string, Buffer> =>
     addPlane(s, { method: 'curves', curveIds: [s.state.curves[0].id] }, [0, 0, 1]);
     addPlane(s, { method: 'each_region', regionType: 'scar' }, [0, 0, 1]);
   });
-const FLAKE = { files: () => ({ 'a.ply': t8Ply({}).buffer, 'b.ply': t8Ply({ bend: true }).buffer, [PROJECT('a.ply')]: Buffer.from(flake('a.ply')) }), curves: 3 };
-const DISCOID = { files: () => ({ ...core(), 'b.ply': toBinaryPly(discoid(30, 30, 1, 1, 24) as never) }), curves: 19 };
+/** The next model, with a project file (nothing is annotated in it): the last thing read before the model is on the screen. */
+const nextModel = (buffer: Buffer): Record<string, Buffer> => ({ 'b.ply': buffer, ...projectOn('b.ply', buffer, (s) => setSpecimenType(s, 'flake')) });
+const FLAKE = { files: () => ({ 'a.ply': t8Ply({}).buffer, [PROJECT('a.ply')]: Buffer.from(flake('a.ply')), ...nextModel(t8Ply({ bend: true }).buffer) }), curves: 3 };
+const DISCOID = { files: () => ({ ...core(), ...nextModel(toBinaryPly(discoid(30, 30, 1, 1, 24) as never)) }), curves: 19 };
 
 /** What is done to a.ply, in the page: within one turn, with the step to the next model when it is left at once. */
 const EDITS = {
@@ -73,7 +79,7 @@ const meshName = (page: Page) => page.evaluate(() => window.lithicanalyst.state(
 
 interface Run {
   edit: keyof typeof EDITS;
-  /** Wait for the results of the model as opened before the edit. */
+  /** Before the edit, wait for the results of the model as opened and, when it is to be left early, for the next one to be read. */
   first: boolean;
   /** Left this long after the edit (ms); null: once everything is computed and saved. */
   leave: number | null;
@@ -81,8 +87,11 @@ interface Run {
 
 type Left = Pick<ProjectFile, 'derived' | 'modifiedAt'>;
 
-/** Open the folder at a.ply, edit it, go to b.ply, export the folder, go back: the export's files, and a.ply's project file as it was left and once it had been opened again. */
-async function summary(browser: Browser, files: Record<string, Buffer>, curves: number, run: Run): Promise<{ files: Map<string, string>; left: Left; again: Left }> {
+/**
+ * Open the folder at a.ply, edit it, go to b.ply, export the folder, go back: the export's files, whether a.ply's project said that it is
+ * unfinished in the very turn of the edit, and its file as it was left and once it had been opened again.
+ */
+async function summary(browser: Browser, files: Record<string, Buffer>, curves: number, run: Run): Promise<{ files: Map<string, string>; due: boolean; left: Left; again: Left }> {
   const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'en-US', viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -95,21 +104,32 @@ async function summary(browser: Browser, files: Record<string, Buffer>, curves: 
   await openMockFolder(page);
   await expect.poll(() => page.evaluate(() => window.lithicanalyst.state().curves.length), { timeout: 60_000, intervals: [20] }).toBe(curves);
   if (run.first) await settled(page);
-  if (hurried) await cdp.send('Emulation.setCPUThrottlingRate', { rate: SLOW });
   const next = () => document.querySelector<HTMLButtonElement>('#workspace-next')!.click();
   const edit = EDITS[run.edit];
-  if (run.leave === 0) await page.evaluate(`(${edit.toString()})(); (${next.toString()})();`);
-  else {
-    await page.evaluate(`(${edit.toString()})(); ${run.leave === null ? '' : `setTimeout(${next.toString()}, ${run.leave});`}`);
-    if (run.leave === null) {
-      await settled(page);
-      await page.evaluate(next);
-    }
+  let leave = `(${next.toString()})()`;
+  if (hurried && run.first) {
+    // all of the next model is read but its project file: once that is let go it is on the screen
+    await holdRead(page, PROJECT('b.ply'));
+    await page.evaluate(next);
+    await expect.poll(() => readsHeld(page, PROJECT('b.ply')), { timeout: 60_000 }).toBe(1);
+    leave = `(${letGo.toString()})('${PROJECT('b.ply')}')`;
+  }
+  if (hurried) await cdp.send('Emulation.setCPUThrottlingRate', { rate: SLOW });
+  const due = await page.evaluate<boolean>(`(() => {
+    (${edit.toString()})();
+    const due = window.lithicanalyst.projectJson().derived.unfinished === true;
+    ${run.leave === null ? '' : run.leave === 0 ? leave : `setTimeout(() => ${leave}, ${run.leave})`};
+    return due;
+  })()`);
+  if (run.leave === null) {
+    await settled(page);
+    await page.evaluate(next);
   }
   await expect.poll(() => meshName(page), { timeout: 60_000 }).toBe('b.ply');
-  const left = JSON.parse((await folderText(page, PROJECT('a.ply')))!);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   await settled(page);
+  // (written by now, and not again before it is opened again)
+  const left = JSON.parse((await folderText(page, PROJECT('a.ply')))!) as Left;
   await page.locator('#btn-export').click();
   await page.locator('#export-scope-folder').click();
   await page.locator('.modal [data-choice="export"]').click();
@@ -124,7 +144,7 @@ async function summary(browser: Browser, files: Record<string, Buffer>, curves: 
   const again = await kept();
   expect(errors).toEqual([]);
   await context.close();
-  return { files: out, left, again };
+  return { files: out, due, left, again };
 }
 
 // each its own models, folders and pages: at once, as far as there are workers
@@ -148,7 +168,8 @@ for (const [title, on, runs, reference] of [
     if (on === DISCOID) expect(rowsOf(want.files, 'planes.csv').map((r) => [r.plane_id, r.reference_plane])).toEqual([['P1', ''], ...Array(18).fill(['P2', 'P1'])]);
     for (const [i, got] of early.entries()) {
       const run = runs[i];
-      expect.soft(got.left.derived.unfinished, `${run.leave} ms: the file says it is not finished`).toBe(true);
+      if (run.first) expect.soft(got.due, `${run.leave} ms: from the edit on the project says it is unfinished`).toBe(true);
+      if (!got.left.derived.unfinished) expect.soft(got.left.derived, `${run.leave} ms: the file does not say it is unfinished, so it has every result`).toEqual(want.left.derived);
       expect.soft(Object.keys(got.again.derived).sort(), `${run.leave} ms: opened again, its file has them all`).toEqual(Object.keys(want.left.derived).sort());
       const [erp, before] = [got.again, want.left].map((f) => f.derived.retouchIndices?.erp ?? null);
       expect.soft(erp).toEqual(before === null ? null : expect.closeTo(before, 9));

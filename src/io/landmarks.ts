@@ -75,7 +75,8 @@ export function gmDefinitions(gm: GmResult, config: Pick<StoredGmConfig, 'edge' 
   const morpho = gm.method === 'template';
   const out: Array<{ suffix: string; text: string }> = [];
   if (gm.curves.length) out.push({ suffix: 'gm_curves.csv', text: gmCurvesCsv(gm) });
-  if (gm.curves.length && morpho) out.push({ suffix: 'gm_smvector.csv', text: gmSmvectorCsv(gm) }, { suffix: 'gm_outlines.csv', text: gmOutlinesCsv(gm) });
+  if ((gm.curves.length || gm.surfaces.length) && morpho) out.push({ suffix: 'gm_smvector.csv', text: gmSmvectorCsv(gm) });
+  if (gm.curves.length && morpho) out.push({ suffix: 'gm_outlines.csv', text: gmOutlinesCsv(gm) });
   if (gm.surfaces.length) out.push({ suffix: 'gm_surfaces.csv', text: gmSurfacesCsv(gm) });
   if (!morpho && gmLandPairs(gm, config).length) out.push({ suffix: 'gm_land_pairs.csv', text: gmLandPairsCsv(gm, config) });
   if (gm.surfaces.length && morpho) out.push({ suffix: 'gm_surp.csv', text: gmSurpCsv(gm) });
@@ -105,15 +106,18 @@ export function gmOutlines(curves: GmResult['curves']): number[][] {
   return out;
 }
 
-/** Morpho `slider3d`, `SMvector`: the points that slide along curves, by point number. */
-export const gmSmvectorCsv = (gm: Pick<GmResult, 'curves'>): string => ['index', ...gm.curves.map((c) => String(c[1]))].join('\n') + '\n';
+/** Morpho `slider3d`, `SMvector`: all the points that slide, along curves and on surfaces, by point number in ascending order. One that is not in it stays fixed there, whatever `surp` says. */
+export function gmSmvectorCsv(gm: Pick<GmResult, 'curves' | 'surfaces'>): string {
+  const sliding = new Set([...gm.curves.map((c) => c[1]), ...gm.surfaces]);
+  return ['index', ...[...sliding].sort((a, b) => a - b).map(String)].join('\n') + '\n';
+}
 
 /** Morpho `slider3d`, `outlines`: which curve, and its points in their order; in R, `split(index, outline)`. */
 export function gmOutlinesCsv(gm: Pick<GmResult, 'curves'>): string {
   return ['outline,index', ...gmOutlines(gm.curves).flatMap((line, k) => line.map((p) => `${k + 1},${p}`))].join('\n') + '\n';
 }
 
-/** Morpho `slider3d`, `surp`: the points that slide on surfaces, by point number. */
+/** Morpho `slider3d`, `surp`: those of `SMvector` that slide on surfaces, by point number. */
 export const gmSurpCsv = (gm: Pick<GmResult, 'surfaces'>): string => ['index', ...gm.surfaces.map(String)].join('\n') + '\n';
 
 /** Each specimen's model, by its path relative to the folder (Morpho `slider3d`, `sur.path` and `sur.name`). */

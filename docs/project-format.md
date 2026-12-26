@@ -1491,11 +1491,14 @@ By a template the table has two more columns before the last two, what is missin
 
 ```
 specimen_id,index,name,kind,set_id,x,y,z,set_index,flagged,row,col     <specimen>_gm_landmarks.csv (name: the landmark, curve type or region type; index: the point's number in the specimen; set_index: within its curve or patch; flagged: 0 or 1)
-index                   <specimen>_gm_smvector.csv (SMvector: the points that slide along a curve)
+index                   <specimen>_gm_smvector.csv (SMvector: all the points that slide, along a curve or on a surface)
 outline,index           <specimen>_gm_outlines.csv (outlines: each curve's points in order, ends included)
-index                   <specimen>_gm_surp.csv (surp: the same as gm_surfaces.csv)
+index                   <specimen>_gm_surp.csv (surp: those of them that slide on a surface; the same as gm_surfaces.csv)
 specimen_id,model       <specimen>_gm_models.csv (the path of each specimen's model, within the folder, for sur.path)
 ```
+
+Morpho holds a point fixed that is not in `SMvector`, whatever `surp` says of it. Files exported earlier, by 1.0.0 too, have no points on surfaces in `gm_smvector.csv`: slid with it, those stayed where they were. In R
+`unique(c(smvector$index, surp$index))` is the `SMvector` for old files and new (`smvector` and `surp`: the two files, read by `read.csv`; where only one of them was written, that one alone).
 
 A flake's files by the grid are, but for the last two columns, what they always were (a specimen without items in the lists). The summary of a folder has one `gm/gm_landmarks.csv` of its specimens (all by the same way of making the points, and with as many), and one definition of each; with "Other formats" one `gm/gm_landmarks.tps` of them all, and a `gm/<specimen>_gm_landmarks.fcsv` for each, since Slicer's markups hold one specimen's points. Without the item no points are made for the summary.
 

@@ -12,7 +12,7 @@ import { parseGmConfig, parseProjectFile, serializeProject } from '../src/core/s
 import { emptyProject, ProjectStore } from '../src/core/store';
 import { defaultGmConfig, GM_CONFIG_VERSION, type GmConfig, type GmCurveListItem, type GmLandmarkItem, type GmPatchItem, type MeshInfo, type ProjectState, type Vec3 } from '../src/core/types';
 import { gmExpected, gmOutputs, type BatchSpecimen } from '../src/io/batch';
-import { gmFiles, gmLandmarksCsv, gmModelsCsv, gmOutlines, gmOutlinesCsv, gmSmvectorCsv, gmSurfacesCsv, gmSurpCsv, landmarksFcsv, landmarksTps } from '../src/io/landmarks';
+import { gmDefinitions, gmFiles, gmLandmarksCsv, gmModelsCsv, gmOutlines, gmOutlinesCsv, gmSmvectorCsv, gmSurfacesCsv, gmSurpCsv, landmarksFcsv, landmarksTps } from '../src/io/landmarks';
 import { GM_CONFIG_FILE, SAMPLING_FILE, workspaceFromFiles } from '../src/io/workspace';
 import { flakeT1, mapped, rigid, T1, type Mesh } from './meshes';
 
@@ -618,6 +618,9 @@ describe('a flake by a template', () => {
 
 describe('the exports by a template', () => {
   const same = (p: Vec3) => p;
+  /** The point numbers of a definition of one column. */
+  const numbers = (csv: string) => csv.trim().split('\n').slice(1).map(Number);
+  const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, k) => from + k);
   const specimen = (s: ProjectStore, r: GmResult, id: string): BatchSpecimen => {
     s.state.specimen.id = id;
     return { file: `site/${id}.ply`, state: s.state, gm: { config: gmConfigSummary(s.state.gm), ...r }, auto: null as never, planes: [], configuration: null, regions: [], regionTotals: null, symmetry: [], flake: null, edgeAngles: [], retouchAngles: [], observers: new Map() };
@@ -633,8 +636,10 @@ describe('the exports by a template', () => {
       expect(rows[slide - 1].kind).toBe('curve');
       for (const n of [before, after]) expect(['curve', 'fixed']).toContain(rows[n - 1].kind);
     }
-    expect(gmSmvectorCsv(r).trim().split('\n').slice(1).map(Number)).toEqual(r.curves.map((c) => c[1]));
-    for (const n of gmSurpCsv(r).trim().split('\n').slice(1).map(Number)) expect(rows[n - 1].kind).toBe('surface');
+    // 4 landmarks, 23 points between a closed curve's ends, 100 on the surfaces: Morpho slides what is in its SMvector and nothing else, so all but the landmarks
+    expect(rows.map((x) => x.kind)).toEqual([...Array(4).fill('fixed'), ...Array(23).fill('curve'), ...Array(100).fill('surface')]);
+    expect(numbers(gmSmvectorCsv(r))).toEqual(range(5, 127));
+    expect(numbers(gmSurpCsv(r))).toEqual(range(28, 127));
     expect(gmSurpCsv(r)).toBe(gmSurfacesCsv(r));
     expect(r.surfaces).toEqual(rows.flatMap((x) => (x.kind === 'surface' ? [x.index] : [])));
     // one outline, closed on its start, every slider in it
@@ -644,6 +649,26 @@ describe('the exports by a template', () => {
     expect(lines[0].slice(1, -1)).toEqual(r.curves.map((c) => c[1]));
     expect(gmOutlinesCsv(r).split('\n')[0]).toBe('outline,index');
     expect(gmModelsCsv([{ id: 'a', file: 'site/a.ply' }])).toBe('specimen_id,model\na,site/a.ply\n');
+  });
+
+  it('SMvector is there with points on surfaces alone, and with points along curves alone; ascending, each point once', () => {
+    const m = dome();
+    const definitions = (config: Partial<GmConfig>) => {
+      const t = domeProject(m, same, 'aaa', config);
+      makeTemplate(t, m);
+      const r = pointsOf(t.state, m);
+      expect(r.complete).toBe(true);
+      return new Map(gmDefinitions(r, t.state.gm).map((f) => [f.suffix, f.text]));
+    };
+    const surfaces = definitions({ curves: [] });
+    expect([...surfaces.keys()]).toEqual(['gm_smvector.csv', 'gm_surfaces.csv', 'gm_surp.csv']);
+    expect(numbers(surfaces.get('gm_smvector.csv')!)).toEqual(range(5, 104));
+    expect(surfaces.get('gm_surp.csv')).toBe(surfaces.get('gm_smvector.csv'));
+    const curves = definitions({ patches: [] });
+    expect([...curves.keys()]).toEqual(['gm_curves.csv', 'gm_smvector.csv', 'gm_outlines.csv']);
+    expect(numbers(curves.get('gm_smvector.csv')!)).toEqual(range(5, 27));
+    // whatever order they come in
+    expect(numbers(gmSmvectorCsv({ curves: [[9, 7, 8], [1, 3, 2]], surfaces: [12, 5, 7] }))).toEqual([3, 5, 7, 12]);
   });
 
   it('a summary: a specimen with something missing in it as NA, one with nothing listed instead; the Morpho files once', () => {

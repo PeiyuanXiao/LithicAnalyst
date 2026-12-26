@@ -198,7 +198,8 @@ test('a folder of generic specimens: the lists, a template, its points on the ot
   expect(marked.length).toBeGreaterThan(10);
   expect(marked.every((r) => r.name === 'up')).toBe(true);
   expect(parseCsv(await text('gm/gm_curves.csv')).every((r) => of('a')[Number(r.slide) - 1].kind === 'curve')).toBe(true);
-  expect(parseCsv(await text('gm/gm_smvector.csv')).map((r) => r.index)).toEqual(parseCsv(await text('gm/gm_curves.csv')).map((r) => r.slide));
+  // (all that slides, on the surfaces too: Morpho holds fixed what is not in it)
+  expect(parseCsv(await text('gm/gm_smvector.csv')).map((r) => r.index)).toEqual(of('a').filter((r) => r.kind !== 'fixed').map((r) => r.index));
   expect((await text('gm/gm_outlines.csv')).split(/\r?\n/)[0]).toBe('outline,index');
   const surp = parseCsv(await text('gm/gm_surp.csv'));
   expect(surp.length).toBe(70);
