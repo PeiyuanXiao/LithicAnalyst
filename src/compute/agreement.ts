@@ -396,7 +396,7 @@ function comparePair(A: ObserverData, B: ObserverData, opts: CompareOptions): Pa
   // (a generic specimen's arrows have no attributes)
   for (const f of sa.specimen?.type === 'generic' ? [] : SCAR_FIELDS) {
     if (f.type !== 'enum') continue;
-    // a scar either observer left unfilled (e.g. the termination not judged yet) does not count
+    // a scar either observer left unfilled (a termination, in a file of before 34w) does not count
     const pairs = matched.map(([p, q]) => [attrCode(p.attributes[f.key]), attrCode(q.attributes[f.key])] as [string, string]).filter(([x, y]) => x && y);
     if (!pairs.length) continue;
     const ag = cohenKappa(pairs);

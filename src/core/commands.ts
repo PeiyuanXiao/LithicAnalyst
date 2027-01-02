@@ -257,6 +257,26 @@ export class UpdateScarCommand implements Command {
   }
 }
 
+/** Several scars changed at once: one step, and one change for what follows from them. */
+export class UpdateScarsCommand implements Command {
+  readonly createdAt = Date.now();
+  constructor(
+    readonly labelKey: string,
+    private readonly before: readonly Scar[],
+    private readonly after: readonly Scar[],
+  ) {}
+  apply(store: ProjectStore): void {
+    this.put(store, this.after);
+  }
+  revert(store: ProjectStore): void {
+    this.put(store, this.before);
+  }
+  private put(store: ProjectStore, scars: readonly Scar[]): void {
+    for (const s of scars) store._putScar(cloneScar(s));
+    store.notify({ kind: 'scars', ids: scars.map((s) => s.id) });
+  }
+}
+
 const cloneCurve = (c: Curve): Curve => structuredClone(c);
 
 export class AddCurveCommand implements Command {

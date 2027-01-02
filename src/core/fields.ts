@@ -82,11 +82,11 @@ export const SCAR_FIELDS: FieldDef[] = [
     ],
   },
   {
-    // empty (null) until judged; `na` means looked at and there is no termination
+    // a new scar starts at `feather`, the commonest; empty (null) only in files of before 34w, where it had not been judged; `na`: there is no termination
     key: 'termination',
     label: { zh: '尾端形态', en: 'Termination', it: 'Terminazione', fr: 'Terminaison', de: 'Distalende', es: 'Terminación', vi: 'Kiểu đầu cuối', ru: 'Окончание', ja: '末端形状', ko: '끝 형태' },
     type: 'enum',
-    default: null,
+    default: 'feather',
     shiftNumberKeys: true,
     options: [
       { value: 'feather', label: { zh: '羽状', en: 'Feather', it: 'A piuma', fr: 'En plume', de: 'Auslaufend', es: 'En pluma', vi: 'Mỏng dần', ru: 'Перообразное', ja: 'フェザー', ko: '깃털형' } },
@@ -376,15 +376,26 @@ export const fieldLocked = (attributes: Readonly<Record<string, AttributeValue>>
 /**
  * The attributes with one field set, and the fields that follow from it: a
  * completeness without a termination sets the termination to `na`; back to one
- * with a termination, an `na` termination is cleared (not judged yet). Null
- * when the field is locked to another value.
+ * with a termination, an `na` termination is `feather` again, as on a new scar.
+ * Null when the field is locked to another value.
  */
 export function withAttribute(attributes: Readonly<Record<string, AttributeValue>>, key: string, value: AttributeValue): Record<string, AttributeValue> | null {
   if (fieldLocked(attributes, key) && value !== 'na') return null;
   const out = { ...attributes, [key]: value };
   if (key === 'completeness') {
     if (TERMINATION_MISSING.includes(String(value))) out.termination = 'na';
-    else if (out.termination === 'na') out.termination = null;
+    else if (out.termination === 'na') out.termination = defaultAttributes().termination;
   }
   return out;
 }
+
+/** A termination left empty: only in files of before 34w. */
+const noTermination = (attributes: Readonly<Record<string, AttributeValue>>): boolean => (attributes.termination ?? '') === '';
+
+/** A scar whose termination is still to be filled in: it has an arrow, its completeness a termination, and the field is empty. */
+export const terminationOpen = (scar: { vector: unknown; attributes: Readonly<Record<string, AttributeValue>> }): boolean =>
+  !!scar.vector && noTermination(scar.attributes) && !fieldLocked(scar.attributes, 'termination');
+
+/** What an empty termination is filled in with: `feather` where it is open, `na` where the completeness says it is missing; null: it is left as it is. */
+export const terminationToFill = (scar: { vector: unknown; attributes: Readonly<Record<string, AttributeValue>> }): string | null =>
+  terminationOpen(scar) ? 'feather' : noTermination(scar.attributes) && fieldLocked(scar.attributes, 'termination') ? 'na' : null;

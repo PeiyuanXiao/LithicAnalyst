@@ -17,6 +17,17 @@ const inFolder = async (page: Page, model: string) => held(await folderText(page
 const backups = async (page: Page, model = '') => backupsAmong(await folderPaths(page), model);
 const chosenRow = (page: Page) => page.locator('#workspace-list .ws-row[aria-selected="true"] .ws-path');
 const toast = (page: Page, text: string) => page.locator('.toast').filter({ hasText: text });
+/** Counts a message from now on, each time it comes up, however soon it goes again. */
+async function timesSaid(page: Page, text: string): Promise<() => Promise<number>> {
+  const seen = await page.evaluateHandle((said) => {
+    const count = { times: 0 };
+    new MutationObserver((changes) => {
+      for (const c of changes) for (const n of c.addedNodes) if (n.textContent?.includes(said)) count.times++;
+    }).observe(document.querySelector('.toast-host')!, { childList: true });
+    return count;
+  }, text);
+  return () => seen.evaluate((s) => s.times);
+}
 const dialog = (page: Page) => page.getByRole('dialog').filter({ has: page.locator('.modal-title') });
 const answer = (page: Page, id: string) => page.locator(`.modal [data-choice="${id}"]`).click();
 /** A press beside the dialog, on what lies over the rest of the page. */
@@ -319,8 +330,9 @@ test('a folder that cannot be written to for a while: said once, tried again, an
   await expect.poll(async () => (await inFolder(page, 'a.ply'))?.arrows).toBe(1);
   await folderTrouble(page, { unwritable: true });
   const said = toast(page, 'Could not save to the folder');
+  const times = await timesSaid(page, 'Could not save to the folder');
   await arrow(page, 3);
-  await expect(said).toHaveCount(1);
+  await expect.poll(times).toBe(1);
   await arrow(page, 6);
   await settled(page);
   // on to the next one, and back: the arrows not written are still there
@@ -333,7 +345,8 @@ test('a folder that cannot be written to for a while: said once, tried again, an
   await expect.poll(() => arrows(page)).toBe(3);
   await expect(dialog(page)).toHaveCount(0);
   expect((await inFolder(page, 'a.ply'))?.arrows).toBe(1);
-  await expect(said).toHaveCount(1);
+  // (it stands for some seconds only: on a slow machine it may be gone by now)
+  expect(await times()).toBe(1);
   // it can be again: written by itself within a few seconds, without a word
   await expect(said).toHaveCount(0);
   await folderTrouble(page, { unwritable: false });

@@ -119,6 +119,8 @@ export interface LithicApi {
   /** The ids hidden for the session. */
   hidden(): string[];
   setHidden(id: string, hidden: boolean): void;
+  /** Whether every annotation is out of the view (Shift+H). */
+  annotationsHidden(): boolean;
   /** How many triangles a region's piece has. */
   regionFaceCount(id: string): Promise<number>;
   annotationStatus(): import('../src/core/annotationStatus').AnnotationStatus;
@@ -199,6 +201,8 @@ export interface LithicApi {
   setMeshWarnMm(mm: number | null): void;
   /** Planes take this much longer (ms) to be fitted to their regions, and as much again to have their lines on the model. */
   slowPlanes(ms: number): void;
+  /** A model opened from now on takes this much longer (ms) to be measured. */
+  slowMeasures(ms: number): void;
   exportMeasurementsCsvText(): string;
   exportManualMeasurementsCsvText(): string;
   exportRelationsCsvText(): string;

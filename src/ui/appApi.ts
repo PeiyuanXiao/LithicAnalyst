@@ -192,6 +192,11 @@ export interface AppApi {
   fillInfo(): { fill: number; pending: number; strips: number; current: { at: number; piece: number; reason: FillReason; arrows: string[]; active: boolean } | null } | null;
   /** Fill those that can be, in one undo step. */
   fillRegions(): Promise<void>;
+  /** The terminations left empty (files of before 34w) filled in, in one undo step. */
+  fillTerminations(): void;
+  /** Undo and redo; `quiet`: without the message what it was (from a box that shows it). */
+  undo(quiet?: boolean): void;
+  redo(quiet?: boolean): void;
   /** Show on the model what would be filled, and what is left to the user. */
   previewFill(on: boolean): void;
   /** Turn the view to the current one of those left to the user, or to the one `step` further. */

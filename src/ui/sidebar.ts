@@ -53,7 +53,7 @@ import { curveLength } from '../core/curveGeometry';
 import { wholeReasons } from '../compute/measure';
 import { measuredLine } from '../compute/measuredLine';
 import { onCoreEdge, planeChoices, referencePlane, type PlaneChoice } from '../compute/planes';
-import { BACK_RIDGE, BICONE_ROLES, CONFIG_MODELS, CONFIG_ROLES, CURVE_FIELDS, customValue, faceOptions, faceRank, fieldLock, followsOutline, hasEdgeAngles, hasWorkingEdges, isCustomValue, isFace, isUpperRegion, regionsInUse, regionsOfType, measuresEdgeAngle, offeredOptions, optionKey, PLATFORM_OUTLINE, POLARITIES, REGION_FIELDS, RETOUCH_LAYERS, SCAR_FIELDS, SPECIMEN_TYPES, takesWorkingEdges, type BiconeRole, type ConfigFace, type ConfigModel, type ConfigRole, type FieldDef, type Polarity, type SpecimenType } from '../core/fields';
+import { BACK_RIDGE, BICONE_ROLES, CONFIG_MODELS, CONFIG_ROLES, CURVE_FIELDS, customValue, faceOptions, faceRank, fieldLock, followsOutline, hasEdgeAngles, hasWorkingEdges, isCustomValue, isFace, isUpperRegion, regionsInUse, regionsOfType, measuresEdgeAngle, offeredOptions, optionKey, PLATFORM_OUTLINE, POLARITIES, REGION_FIELDS, RETOUCH_LAYERS, SCAR_FIELDS, SPECIMEN_TYPES, takesWorkingEdges, terminationOpen, type BiconeRole, type ConfigFace, type ConfigModel, type ConfigRole, type FieldDef, type Polarity, type SpecimenType } from '../core/fields';
 import { biconeRefOf, edgeCurves, isBicone, soleEdgeCurve, type BiconeResult } from '../compute/bicone';
 import type { GmAnchor, GmDetail } from '../compute/gm';
 import { symmetryRing, type SymmetryReason, type SymmetryValues } from '../compute/symmetry';
@@ -286,7 +286,10 @@ function arrowsSection(api: AppApi): Section {
   const { el, body } = section('arrows', t('sec.arrows'), badge);
   const list = h('ol', { class: 'arrow-list num-list', id: 'scar-list', role: 'listbox', 'aria-label': t('sec.arrows') });
   const inspector = h('div', { class: 'inspector', id: 'arrow-inspector' });
-  body.append(list, inspector);
+  // the terminations left empty, in files of before 34w: filled in at once
+  const emptyCount = h('span', { class: 'fill-counts', id: 'scar-fill-count' });
+  const emptyRow = h('div', { class: 'checks-row fill-row', id: 'scar-fill-row', hidden: true }, emptyCount, h('button', { type: 'button', class: 'btn btn-sm', id: 'scar-fill', onclick: () => api.fillTerminations() }, t('arrows.setFeather')));
+  body.append(emptyRow, list, inspector);
   const title = el.querySelector('.panel-title') as HTMLElement;
   const hiddenCount = titlePill(api, el, 'scar-list-hidden');
   list.classList.add('has-eyes');
@@ -315,6 +318,9 @@ function arrowsSection(api: AppApi): Section {
     title.textContent = t(generic ? 'sec.arrows.generic' : 'sec.arrows');
     setCount(badge, st.scars.length);
     hiddenCount.set(st.scars.map((s) => s.id));
+    const empty = generic ? 0 : st.scars.filter(terminationOpen).length;
+    emptyRow.hidden = !empty;
+    emptyCount.textContent = empty ? t('arrows.noTermination', { n: empty }) : '';
     list.hidden = st.scars.length === 0;
     clear(list);
     const sel = api.selection.id;
@@ -1739,8 +1745,8 @@ function retouchParamsSection(api: AppApi): Section {
       // nothing typed to undo: the settings are
       e.preventDefault();
       e.stopPropagation();
-      if (key === 'y' || e.shiftKey) api.store.history.redo();
-      else api.store.history.undo();
+      if (key === 'y' || e.shiftKey) api.redo(true);
+      else api.undo(true);
       box.value = String(stored());
     }
   });

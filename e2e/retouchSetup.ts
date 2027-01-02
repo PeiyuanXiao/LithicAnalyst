@@ -11,7 +11,7 @@ const around = (count: number) => Array.from({ length: count }, (_, k) => (360 *
 
 export const retouch = (page: Page) => page.evaluate(() => window.lithicanalyst.retouch());
 
-export async function setType(page: Page, type: 'core' | 'flake'): Promise<void> {
+export async function setType(page: Page, type: 'core' | 'flake' | 'generic'): Promise<void> {
   await specimenPanel(page);
   await page.locator('#specimen-type').selectOption(type);
   await page.keyboard.press('Escape');

@@ -29,6 +29,7 @@ import {
   UpdateRegionCommand,
   UpdateSectionCommand,
   UpdateScarCommand,
+  UpdateScarsCommand,
   type Command,
 } from './commands';
 import { editedCompletion, type CurveShape } from './curveGeometry';
@@ -42,7 +43,7 @@ import { autoRetouchCurves } from '../compute/retouchBand';
 import { parsePct, SAMPLING_MAX_VALUES } from '../compute/sampling';
 import { IGES_IMPORT } from '../compute/igesAlign';
 import { edgeAxis, refusalOf, retouchRunEdges, type WorkingEdgeRefusal } from '../compute/workingEdge';
-import { backRidges, curveFieldByKey, defaultAttributes, defaultCurveAttributes, FACE_OUTLINE, faceOutlines, fieldByKey, followsOutline, isFace, PLATFORM_OUTLINE, REGION_TYPES, takesWorkingEdges, withAttribute, type BiconeRole, type BiconeSide, type ConfigFace, type ConfigModel, type ConfigRole, type Polarity, type SpecimenType } from './fields';
+import { backRidges, curveFieldByKey, defaultAttributes, defaultCurveAttributes, FACE_OUTLINE, faceOutlines, fieldByKey, followsOutline, isFace, PLATFORM_OUTLINE, REGION_TYPES, takesWorkingEdges, terminationOpen, terminationToFill, withAttribute, type BiconeRole, type BiconeSide, type ConfigFace, type ConfigModel, type ConfigRole, type Polarity, type SpecimenType } from './fields';
 import { curveLabelForNumber, labelForNumber, nowIso, uuid } from './ids';
 import { landmarkData, symmetryData, type LandmarkData, type ProjectStore, type SymmetryData } from './store';
 import { retouchSettingsOf, type RetouchAxisChoice, type RetouchSettings } from './types';
@@ -98,7 +99,7 @@ export interface ImportedArrow {
 }
 
 /**
- * Scar vectors from a file: new scars after those there are, labelled on from them, with nothing else filled in, and the record of
+ * Scar vectors from a file: new scars after those there are, labelled on from them, their fields as on a scar just drawn, and the record of
  * the import (`imports`). One undo step, which takes the record away too.
  */
 export function importScars(store: ProjectStore, arrows: readonly ImportedArrow[], record: Omit<ImportRecord, 'arrows' | 'review' | 'date' | 'parameters'>, date = nowIso()): ImportRecord {
@@ -182,6 +183,20 @@ export function setScarAttribute(store: ProjectStore, id: string, key: string, v
   update(store, id, 'cmd.editField', (x) => {
     x.attributes = next;
   }, isText ? `attr:${key}:${id}` : null);
+}
+
+/**
+ * The terminations left empty filled in at once, in one undo step: `feather` where the scar has an arrow and a termination, `na` where
+ * its completeness says there is none. Nothing where none is open.
+ */
+export function fillTerminations(store: ProjectStore): void {
+  if (!store.state.scars.some(terminationOpen)) return;
+  const modifiedAt = nowIso();
+  const after = store.state.scars.flatMap((s) => {
+    const termination = terminationToFill(s);
+    return termination === null ? [] : [{ ...structuredClone(s), attributes: { ...s.attributes, termination }, modifiedAt }];
+  });
+  store.history.execute(new UpdateScarsCommand('cmd.fillTerminations', after.map((s) => structuredClone(store.scar(s.id)!)), after));
 }
 
 export function setScarLabel(store: ProjectStore, id: string, label: string): void {

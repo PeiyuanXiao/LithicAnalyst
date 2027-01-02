@@ -120,6 +120,8 @@ export const ICONS20 = {
   angle: '<path d="M3 16 H17"/><path d="M3 16 L13 5"/><path d="M9 16 A6 6 0 0 0 7.04 11.56"/>',
   section: '<path d="M3 7 L13 4 L17 13 L7 16 Z"/><path d="M5.1 9.7 L13.5 7.2 M6.4 12.7 L14.9 10.2" stroke-width="1.1"/>',
   fit: '<path d="M3 7 V3 H7 M13 3 H17 V7 M17 13 V17 H13 M7 17 H3 V13"/>',
+  eye: '<path d="M2 10 C4.4 6 7 4.5 10 4.5 C13 4.5 15.6 6 18 10 C15.6 14 13 15.5 10 15.5 C7 15.5 4.4 14 2 10 Z"/><circle cx="10" cy="10" r="2.5"/>',
+  eyeOff: '<path d="M2 10 C4.4 6 7 4.5 10 4.5 C13 4.5 15.6 6 18 10 C15.6 14 13 15.5 10 15.5 C7 15.5 4.4 14 2 10 Z"/><circle cx="10" cy="10" r="2.5"/><path d="M4 17 L16 3"/>',
   display: '<path d="M3 6 H17 M3 14 H17"/><rect x="5.5" y="4" width="3" height="4" fill="currentColor"/><rect x="11.5" y="12" width="3" height="4" fill="currentColor"/>',
   plus: '<path d="M10 4 V16 M4 10 H16"/>',
   sun: '<circle cx="10" cy="10" r="3.5"/><path d="M10 2 V3.8 M10 16.2 V18 M2 10 H3.8 M16.2 10 H18 M4.3 4.3 L5.6 5.6 M14.4 14.4 L15.7 15.7 M4.3 15.7 L5.6 14.4 M14.4 5.6 L15.7 4.3"/>',

@@ -28,12 +28,14 @@ analysis  outside this repository (R, Python, …) reads the CSV or the project 
    and CSV columns are generated from it; adding a field there carries it through the app.
    `numberKeys` / `shiftNumberKeys` give a field the number keys (or Shift + number keys) of the
    selected item: 1 to 9, then 0 for a tenth choice (`optionKey`, `keyIndex`; the help shows "1 – 9 · 0"). A field that follows another is set through `withAttribute` (the termination
-   is `na` and locked, `fieldLocked`, while the completeness says it is missing), which
+   is `na` and locked, `fieldLocked`, while the completeness says it is missing, and its default `feather` again after that), which
    `setScarAttribute` applies in one undo step. An option marked `legacy` is read and shown but
    no longer offered (`offeredOptions`); a field with `allowCustom` also takes the user's own
    text, stored as the value (`customValue`, `isCustomValue`), and the number key after its
    options opens the box for it (`Sidebar.openCustomType`; suggestions from `App.customValues`:
-   this specimen and the folder's project files already in `ProjectIndex`).
+   this specimen and the folder's project files already in `ProjectIndex`). A default is what a new object starts with, not what
+   a file lacks: `parseScar` reads a scar without a termination as one with an empty one. `fillTerminations` fills those in
+   (`terminationToFill`), in one `UpdateScarsCommand`.
 5. **Tools implement one interface** (`tools/tool.ts`) and are registered with the
    `ToolController`. The controller listens on the viewport in the capture phase, so a tool
    can claim a press before the camera controls see it.
@@ -171,7 +173,8 @@ and keys that change annotations are ignored. Switching modes keeps the selectio
   the switches of the configuration and Harris panels (annotate mode) and of a flake's profile panel (annotate and measure modes: `App.profileShown`, with `display.profile` left as it is, so the panel is back as it was after the present mode), and the light ball
   (`ui/lightBall.ts`, a 2D canvas drawn only when the light changes; it shares `lightFromDisc` in
   `render/lighting.ts` with the L key in `tools/toolController.ts`). The sidebar's left edge resizes
-  it (`sidebarWidth` preference).
+  it (`sidebarWidth` preference). The view's toolbar leaves the display button the room it takes in the language shown (`--display-w`), so that it stays in one
+  row where it can: in a window 1280 px wide, with the curve tool, in English, Chinese, German, Vietnamese, Japanese and Korean.
 * **Labels**: after each render `render/labelLayout.ts` moves labels that would cover each
   other apart by priority (selected first, hidden-behind-the-surface last) and hides those
   without a free place. `.viewport-labels` is its own stacking context, below every panel over
@@ -199,6 +202,21 @@ turn and comes back to this one. Planes keep their own `visible`, which is data.
 * `window.lithicanalyst.drawn()` reads what the layers drew (`drawnIds`, `LandmarkLayer.drawn`, the painted regions, the curve
   coloured by its edge angles); `hidden()` and `setHidden()` are the state.
 * The compare mode draws the other observers with their own layers, which this does not touch.
+
+**All of them at once** (Shift+H, `#btn-hide`; annotate and measure modes) is another thing, of the view alone: `App.bare`, never in
+`hiddenBy`, and `isHidden` knows nothing of it, since the figures ask it. It is not kept, and a new session starts with everything shown.
+
+* **Drawing.** `App.setBare` turns off `Viewer.overlay` (everything drawn from the annotations, labels included) and the regions' root;
+  no layer is told, and each is kept up to date meanwhile, so shown again the view is what it was to the pixel. A new layer of
+  something drawn from annotations goes into `Viewer.overlay`; one that belongs to the scan's own look, like the lines of the height
+  shading, into `Viewer.over`, which is what a figure leaves out. The colours of a symmetry deviation (`setOverrideColors`), painted on
+  the scan itself, are held back by `bare`.
+* **Picking.** While they are hidden (`Viewer.annotationsShown`) the select tool takes hold of nothing, names nothing on hovering and
+  leaves the selection as it is; a press turns the view.
+* **Shown again first** (`App.showAnnotations`) by whatever draws, chooses or changes an annotation: a drawing tool, or a press on the
+  model with it (`ToolController.down`), choosing an item (`Selection.onChoose`), Delete, Backspace and the number keys with something
+  selected (with nothing selected they do nothing, and show nothing), undo and redo, "Fill" and "Set to feather", looking through pieces
+  or problems, another mode, another model or project. A new command of this kind has to call it.
 
 ## Start page
 
@@ -474,7 +492,7 @@ camera on the frame (looking along −Z, +Y up); nothing transforms the model or
 ## Figures
 
 `render/figure.ts` renders the standard views off screen with an orthographic camera per view
-(the main scene with the annotation overlay hidden, the key light set to the upper left of the
+(the main scene without what is drawn over the scan, `Viewer.over`, the key light set to the upper left of the
 page), into transparent render targets at the exact pixel scale. Annotations are projected into
 each view as 2D polylines; a point counts as hidden when a ray from it toward the camera hits the
 mesh. Arrows are drawn only in views their surface faces: whole where both
@@ -899,7 +917,7 @@ ventral", flakes; to see the whole ventral face's heights, fit a plane to its re
 fitted plane (`App.heightReferences`); the choice and the range are display settings in the preferences, never in the file. The range is in
 mm when the unit is stated (`HEIGHT_RANGE_MM`), else `HEIGHT_RANGE_DIAGONAL` of the model's diagonal. Lines of equal height
 (`isoSegmentsSteps`) at k·`HEIGHT_CONTOUR_SHARE`·range for k = −2…2, and on the ventral plane the BSA level too, thicker, go to
-`render/contourLayer.ts` (`LineSegments2`, in the overlay like the hints). `App.updateHeightShading` reruns in slices when the plane, range,
+`render/contourLayer.ts` (`LineSegments2`, in `Viewer.over` but not in the overlay of the annotations: the lines belong to the shading, and stay when the annotations are hidden). `App.updateHeightShading` reruns in slices when the plane, range,
 level or model changes.
 
 ### The bulb page
@@ -1420,6 +1438,8 @@ pointer event ─▶ ToolController ─▶ active Tool ─▶ core/actions ─�
   a new model, `App.closeModel` (File ▸ Close) to end with none: it cancels the tool, finishes the
   pending saves, asks only when edits would be lost, then releases the model, clears the
   view (`Viewer.clearMesh`), leaves the folder and resets the store (which clears the history); the start page shows again.
+  The measures of the mesh (`measureBase`, with its table of edges) go too: resetting the store asks for the surface to be split, and
+  that has to wait for the new model's own (`startMeasuring`).
 * **What would be lost** (`App.lossOnLeaving`, for closing the model, opening another folder and closing the tab): edits of a read-only folder not downloaded, or any that
   are in no file and that the browser's autosave does not hold either (`screenUnkept`; `autosaveHolds`), those of a folder's models still waiting to be written and what a batch run has put aside included.
   Before a model that is not the folder's gives way to another, `mayDrop` asks the same of it.
@@ -1629,7 +1649,10 @@ release as an app that can be installed, and in `dev/` the development version.
   half of the files each (`--shard` in `.github/workflows/ci.yml`). Tests
   wait for a state (`expect.poll`, an element appearing), never a fixed time, and do not count on which of two things
   comes first: reading a model waits for a few frames, so where drawing is slow the results of the model left are out
-  before the next one is on the screen (`e2e/unfinished.spec.ts`). A test of a layout goes by what is on the page
+  before the next one is on the screen (`e2e/unfinished.spec.ts`). A toast is gone after some seconds: count those that came
+  (`timesSaid` in `e2e/keep.spec.ts`) rather than look for one after other steps. Two pictures of the same view are compared
+  pixel by pixel within 2 levels of 255 (`differing` in `e2e/hideAll.spec.ts`), not byte by byte: without a GPU on Linux the
+  edges of a label drawn again can come out a level off. A test of a layout goes by what is on the page
   (the lines a name takes, a label's own width), not by sizes from one computer: on GitHub's Ubuntu each letter takes whole
   pixels, and the 11 px of a table's heads are 6 % wider than on Windows.
   `e2e/webApp.spec.ts` packs the site as `npm run pages` does, its release and its development version told apart by

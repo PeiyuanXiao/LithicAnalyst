@@ -36,7 +36,8 @@ interface CurveDrag {
  * points (the neighbouring stretches are traced again), landmarks and the selected section (by its
  * handles, in SectionDrag), double-click to set the rotation centre. What a click would select is
  * shown under the cursor (hover). A point the model covers is not taken hold of, and a click on one
- * that can be dragged only selects (`Grab`).
+ * that can be dragged only selects (`Grab`). While the annotations are hidden there is nothing to
+ * take hold of, to select or to show: a press turns the view, a click leaves the selection as it is.
  */
 export class SelectTool implements Tool {
   readonly id = 'select';
@@ -87,7 +88,7 @@ export class SelectTool implements Tool {
     this.clearHover();
     if (e.button !== 0) return false;
     if (this.section.press(e.clientX, e.clientY, e.shiftKey)) return true;
-    if (!this.ctx.editable()) {
+    if (!this.ctx.editable() || !this.ctx.viewer.annotationsShown) {
       this.down = { x: e.clientX, y: e.clientY };
       return false;
     }
@@ -195,11 +196,12 @@ export class SelectTool implements Tool {
         this.setHovered(null);
         return;
       }
-      const anchor = this.ctx.curves.anchorAt(e.clientX, e.clientY);
-      const over = anchor === null ? this.ctx.arrows.handleAt(e.clientX, e.clientY) : null;
+      const seen = this.ctx.viewer.annotationsShown;
+      const anchor = seen ? this.ctx.curves.anchorAt(e.clientX, e.clientY) : null;
+      const over = seen && anchor === null ? this.ctx.arrows.handleAt(e.clientX, e.clientY) : null;
       // an end of the axis not selected can be taken hold of as well (only the cursor says so)
-      const axisEnd = anchor === null && !over && this.ctx.editable() && !!this.ctx.store.state.flake.axis && this.ctx.arrows.axisHandleAt(e.clientX, e.clientY) !== null;
-      const end = anchor === null && !over && !axisEnd ? this.ctx.edgeEnds.at(e.clientX, e.clientY) : null;
+      const axisEnd = seen && anchor === null && !over && this.ctx.editable() && !!this.ctx.store.state.flake.axis && this.ctx.arrows.axisHandleAt(e.clientX, e.clientY) !== null;
+      const end = seen && anchor === null && !over && !axisEnd ? this.ctx.edgeEnds.at(e.clientX, e.clientY) : null;
       if (over !== this.overHandle || anchor !== this.overAnchor || axisEnd !== this.overAxisEnd || end?.id !== this.overEdgeEnd?.id || end?.which !== this.overEdgeEnd?.which) {
         this.overHandle = over;
         this.overAnchor = anchor;
@@ -221,6 +223,7 @@ export class SelectTool implements Tool {
 
   /** The item nearest the cursor that a click would select (the same pick as a click). */
   private pick(x: number, y: number): { id: string; dist: number } | null {
+    if (!this.ctx.viewer.annotationsShown) return null;
     const picks = [this.ctx.arrows.pickNearest(x, y), this.ctx.curves.pickNearest(x, y), this.ctx.landmarks.pickNearest(x, y), this.ctx.measures.pickNearest(x, y), this.ctx.sections.pickNearest(x, y)];
     return picks.reduce<{ id: string; dist: number } | null>((best, p) => (p && (!best || p.dist < best.dist) ? p : best), null);
   }
@@ -285,7 +288,7 @@ export class SelectTool implements Tool {
       this.endDrag(true);
       return;
     }
-    if (this.down && Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) <= CLICK_PX && e.button === 0) {
+    if (this.down && Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) <= CLICK_PX && e.button === 0 && this.ctx.viewer.annotationsShown) {
       const id = this.pick(e.clientX, e.clientY)?.id ?? null;
       if (id) this.ctx.selection.set(id);
       if (!this.ctx.clickEdge(e.clientX, e.clientY, id) && !id) this.ctx.selection.set(this.ctx.regionAt(e.clientX, e.clientY));
@@ -490,6 +493,7 @@ export class SelectTool implements Tool {
     const section = this.section.cursor();
     if (section) return section;
     if (this.drag || this.curveDrag || this.edgeDrag || this.landmarkMove) return 'grabbing';
+    if (!this.ctx.viewer.annotationsShown) return 'default';
     if (this.overHandle || this.overAnchor !== null || this.overAxisEnd || this.overEdgeEnd) return 'grab';
     const landmark = this.hovered && this.ctx.editable() ? this.ctx.store.landmark(this.hovered) : undefined;
     if (landmark && landmark.code !== 'pop') return 'grab';

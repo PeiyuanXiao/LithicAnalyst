@@ -49,8 +49,8 @@ describe('fields', () => {
       '两端缺失',
     ]);
     expect(f.options![2]).toMatchObject({ short: { zh: '仅尾端', en: 'Term. only' }, label: { en: 'Proximal end missing + termination' } });
-    // the termination is not judged yet on a new scar
-    expect(defaultAttributes()).toEqual({ completeness: 'point_complete', termination: null, certainty: 'certain', note: '' });
+    // a new scar ends in a feather, the commonest, until the user says otherwise
+    expect(defaultAttributes()).toEqual({ completeness: 'point_complete', termination: 'feather', certainty: 'certain', note: '' });
   });
 
   it('records the termination, settable with Shift + 1–5', () => {
@@ -65,7 +65,7 @@ describe('fields', () => {
     ]);
   });
 
-  it('a completeness without a termination sets it to NA and locks it; one with a termination clears an NA', () => {
+  it('a completeness without a termination sets it to NA and locks it; one with a termination turns an NA into a feather', () => {
     const base = defaultAttributes();
     expect(withAttribute(base, 'termination', 'hinge')).toMatchObject({ completeness: 'point_complete', termination: 'hinge' });
     for (const c of TERMINATION_MISSING) {
@@ -73,28 +73,29 @@ describe('fields', () => {
       expect(truncated.termination).toBe('na');
       expect(fieldLocked(truncated, 'termination')).toBe(true);
       expect(withAttribute(truncated, 'termination', 'feather')).toBeNull();
-      // back to a termination: not judged yet
-      expect(withAttribute(truncated, 'completeness', 'proximal_missing')).toMatchObject({ completeness: 'proximal_missing', termination: null });
+      // back to a termination: as on a new scar
+      expect(withAttribute(truncated, 'completeness', 'proximal_missing')).toMatchObject({ completeness: 'proximal_missing', termination: 'feather' });
     }
-    // a judged termination stays when the completeness keeps a termination
+    // any other stays when the completeness keeps a termination, an empty one of an older file too
     expect(withAttribute({ ...base, termination: 'step' }, 'completeness', 'bulb_complete')!.termination).toBe('step');
+    expect(withAttribute({ ...base, termination: null }, 'completeness', 'bulb_complete')!.termination).toBeNull();
     expect(fieldLocked(base, 'termination')).toBe(false);
   });
 
   it('changes the completeness and the termination in one undo step', () => {
     const s = new ProjectStore();
     const a = add(s, [0, 0, 0], [1, 0, 0]);
-    setScarAttribute(s, a.id, 'termination', 'feather');
+    setScarAttribute(s, a.id, 'termination', 'hinge');
     setScarAttribute(s, a.id, 'completeness', 'both_missing');
     expect(s.scar(a.id)!.attributes).toMatchObject({ completeness: 'both_missing', termination: 'na' });
     // locked: Shift + number keys change nothing
     setScarAttribute(s, a.id, 'termination', 'step');
     expect(s.scar(a.id)!.attributes.termination).toBe('na');
     s.history.undo();
-    expect(s.scar(a.id)!.attributes).toMatchObject({ completeness: 'point_complete', termination: 'feather' });
+    expect(s.scar(a.id)!.attributes).toMatchObject({ completeness: 'point_complete', termination: 'hinge' });
     setScarAttribute(s, a.id, 'completeness', 'point_truncated');
     setScarAttribute(s, a.id, 'completeness', 'bulb_complete');
-    expect(s.scar(a.id)!.attributes.termination).toBeNull();
+    expect(s.scar(a.id)!.attributes.termination).toBe('feather');
   });
 });
 
@@ -261,8 +262,8 @@ describe('CSV export', () => {
       ['specimen_id', 'scar_id', 'start_x', 'start_y', 'start_z', 'end_x', 'end_y', 'end_z', 'length', ...SCAR_FIELDS.map((f) => f.key), 'platform_face', 'flaking_surface', 'start_region', 'unit', 'tech_angle_deg', 'source'].join(','),
     );
     expect(lines[0]).toBe('specimen_id,scar_id,start_x,start_y,start_z,end_x,end_y,end_z,length,completeness,termination,certainty,note,platform_face,flaking_surface,start_region,unit,tech_angle_deg,source');
-    // the termination: empty until judged; NA once the completeness says it is missing
-    expect(lines[1].startsWith('LB-1023,S1,10,0,0,30,0,0,20,point_complete,,certain,"step ""hinge"", maybe')).toBe(true);
+    // the termination: a feather from the start; NA once the completeness says it is missing
+    expect(lines[1].startsWith('LB-1023,S1,10,0,0,30,0,0,20,point_complete,feather,certain,"step ""hinge"", maybe')).toBe(true);
     expect(csv).toContain(',bulb_truncated,na,certain,,,,,mm');
     expect(csv.charCodeAt(0)).not.toBe(0xfeff);
     expect(scarVectorCsv(s.state, { excelBom: true }).charCodeAt(0)).toBe(0xfeff);

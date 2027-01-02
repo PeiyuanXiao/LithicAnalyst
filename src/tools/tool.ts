@@ -54,6 +54,8 @@ export interface ToolContext {
   changed: () => void;
   /** Annotations may be edited (false outside the annotate mode). */
   editable: () => boolean;
+  /** Draw the annotations again, were they hidden (`viewer.annotationsShown`). */
+  showAnnotations: () => void;
   /** The item under the select tool's cursor and where the cursor is (null: none); the app shows its name after a pause. */
   hovered: (item: { id: string; x: number; y: number } | null) => void;
   /** The measure mode: a click on an edge, or beside the one selected, goes to the station there. True: that is all of the click (the selection stays). `picked`: what it would select. */

@@ -17,7 +17,7 @@ import { fillPlan, pieceBordersSteps, pieceSeedsSteps, piecesLeftOut, pieceView,
 import { computePlane, type PlaneChoice, type PlaneResult, type RegionFit } from '../compute/planes';
 import { runSliced, runSync, slicedRunning, type Steps } from '../compute/steps';
 import { SNAP_MODES, type SnapMode } from '../compute/surfacePath';
-import { addSamplingValue, addSections, removeSamplingValue, setSamplingSweep, applyDefaultFrame, checkFrame, wantsDefaultFrame, importScars, addWorkingEdge, deleteWorkingEdge, generateWorkingEdges, otherWorkingEdgeStretch, updateWorkingEdge, addLandmark, completeCurveLoop, withPlatformEnds, withRetouchCurvesKept, deleteTechnologicalAxis, setGmConfig, setRegionRetouchLayer, setRetouchAxis, setRetouchFitPct, setRetouchFlip, placePlatformEnd, setSpecimenType, setTechnologicalAxis, setBsaEnds, setBsaLevel, TECHNOLOGICAL_FRAME, useBiconeCurve, deleteSymmetry, deleteLandmark, addPlane, addRegion, addSequence, deleteCurve, deleteMeasurement, deletePlane, deleteRegion, deleteRelation, deleteScar, deleteSection, deleteSequence, fillRegions, relationBetween, setCurveAttribute, setRegionType, setRelation, setScarAttribute, setScarSequence, updateSection, updateSpecimen } from '../core/actions';
+import { addSamplingValue, addSections, removeSamplingValue, setSamplingSweep, applyDefaultFrame, checkFrame, wantsDefaultFrame, importScars, addWorkingEdge, deleteWorkingEdge, generateWorkingEdges, otherWorkingEdgeStretch, updateWorkingEdge, addLandmark, completeCurveLoop, withPlatformEnds, withRetouchCurvesKept, deleteTechnologicalAxis, setGmConfig, setRegionRetouchLayer, setRetouchAxis, setRetouchFitPct, setRetouchFlip, placePlatformEnd, setSpecimenType, setTechnologicalAxis, setBsaEnds, setBsaLevel, TECHNOLOGICAL_FRAME, useBiconeCurve, deleteSymmetry, deleteLandmark, addPlane, addRegion, addSequence, deleteCurve, deleteMeasurement, deletePlane, deleteRegion, deleteRelation, deleteScar, deleteSection, deleteSequence, fillRegions, fillTerminations, relationBetween, setCurveAttribute, setRegionType, setRelation, setScarAttribute, setScarSequence, updateSection, updateSpecimen } from '../core/actions';
 import type { AutoMeasurements, GmDerived, MeshResults, RingSinuosity } from '../core/derived';
 import { measuredRings, ringOf, sameLine, type EdgeRing } from '../core/edgeRings';
 import { checkedWhenSet, facedByConvexity, flipFrame, frameAxes, frameFromView, frameMatrix, frameWithVertical, modelFileFrame, rotateFrameAbout, turnedSource, type FrameAxes, type FrameAxis } from '../core/frame';
@@ -488,6 +488,8 @@ export class App implements AppApi {
   private cuts = new Map<string, { key: string; lines: Polyline[] | null }>();
   /** Tests: how much longer (ms) it takes to fit a plane to a region, and to find where a plane cuts the model. */
   private planesDelay = 0;
+  /** Tests: how much longer (ms) it takes to measure a model that is opened. */
+  private measuresDelay = 0;
   private sectionLayer: SectionLayer | null = null;
   private sectionHandles: SectionHandles | null = null;
   /**
@@ -634,6 +636,11 @@ export class App implements AppApi {
    * another model or closing it clears them (not a batch run, which opens the folder's models in turn and comes back).
    */
   private hiddenBy = new Map<string, Set<string>>();
+  /**
+   * Every annotation left out of the view for now (Shift+H), with all that is drawn from them. Only of the view: `hiddenBy`, the project,
+   * the exports and the figures know nothing of it, and it is not kept.
+   */
+  private bare = false;
   /** The regions painted on the model (for tests). */
   private paintedRegions: string[] = [];
   /** The pieces without a region painted now: those shown on hovering "Fill", and the one looked at. */
@@ -732,6 +739,7 @@ export class App implements AppApi {
   private presentSeg: ToolRow | null = null;
   private toolSep: HTMLElement | null = null;
   private orientBtn: HTMLButtonElement | null = null;
+  private hideBtn: HTMLButtonElement | null = null;
   private themeBtn: HTMLButtonElement | null = null;
   private hoverTipTimer = 0;
   private measureBase: SurfaceMeasures | null = null;
@@ -1128,6 +1136,7 @@ export class App implements AppApi {
       notify: (key, tone) => this.feedback.toast(t(key), tone === 'warn' ? 'warn' : 'info'),
       changed: () => this.updateCursor(),
       editable: () => this.mode === 'annotate',
+      showAnnotations: () => this.showAnnotations(),
       hovered: (item) => this.hoverTip(item),
       clickEdge: (x, y, picked) => this.clickEdge(x, y, picked),
       regionAt: (x, y) => this.groupRegionAt(this.viewer?.pickSurface(x, y)?.faceIndex ?? -1),
@@ -1160,7 +1169,7 @@ export class App implements AppApi {
     this.tools.register(new StationTool((x, y, following) => this.placeStation(x, y, following)));
     this.tools.register(
       new AlignTool(
-        { at: (x, y) => this.align?.at(x, y) ?? null, hover: (e) => this.align?.hover(e), drag: (e, x, y) => this.align?.drag(e, x, y), drop: (e, x, y) => this.align?.drop(e, x, y) },
+        { at: (x, y) => (this.bare ? null : (this.align?.at(x, y) ?? null)), hover: (e) => this.align?.hover(e), drag: (e, x, y) => this.align?.drag(e, x, y), drop: (e, x, y) => this.align?.drop(e, x, y) },
         () => this.updateCursor(),
       ),
     );
@@ -1172,7 +1181,7 @@ export class App implements AppApi {
       this.lastHover = hit;
       this.queueCoords();
       // the plane of the region under the cursor
-      this.planesLayer?.point(hit && this.tools?.activeId === 'select' ? this.groupRegionAt(hit.faceIndex) : null);
+      this.planesLayer?.point(hit && !this.bare && this.tools?.activeId === 'select' ? this.groupRegionAt(hit.faceIndex) : null);
     };
     this.tools.onLightAdjust = (az, el) => {
       this.setDisplay((d) => {
@@ -1199,6 +1208,7 @@ export class App implements AppApi {
     this.setTool(this.mode === 'retouch' ? 'station' : 'select');
 
     this.store.subscribe((c) => this.onStoreChange(c));
+    this.selection.onChoose = () => this.showAnnotations();
     this.store.history.onChange(() => {
       this.updateUndoButtons();
       this.paintSaveButton();
@@ -1527,6 +1537,12 @@ export class App implements AppApi {
     else this.viewportEl.append(el);
     this.displayCtl = el;
     el.hidden = !this.hasMesh();
+    // the toolbar leaves it the room it takes, which differs by language (`.vp-toolbar`)
+    const watch = new ResizeObserver(() => {
+      if (!button.isConnected) watch.disconnect();
+      else if (button.offsetWidth) this.viewportEl.style.setProperty('--display-w', `${button.offsetWidth}px`);
+    });
+    watch.observe(button);
   }
 
   private resizerEl: HTMLElement | null = null;
@@ -1606,11 +1622,16 @@ export class App implements AppApi {
     this.toolSep = h('span', { class: 'tb-sep', 'aria-hidden': 'true' });
     const fit = h('button', { type: 'button', class: 'tool-btn', id: 'btn-fit', 'aria-label': `${t('view.fit')} (H)`, onclick: () => this.viewer?.viewAll(true) }, icon20(ICONS20.fit), h('span', { class: 'tool-key', 'aria-hidden': 'true' }, 'H'));
     tip(fit, t('view.fit'), 'H');
+    // the annotations out of the way of the surface, and back
+    const hide = h('button', { type: 'button', class: 'tool-btn', id: 'btn-hide', onclick: () => (this.toggleAnnotations(), tips.again(hide)) }) as HTMLButtonElement;
+    tips.attach(hide, () => ({ label: t(this.bare ? 'view.unhide' : 'view.hide'), key: 'Shift+H' }));
+    this.hideBtn = hide;
+    this.paintHideButton();
     // a flake: the dorsal face toward the viewer, the platform down
     const orient = h('button', { type: 'button', class: 'tool-btn', id: 'btn-orient', 'aria-label': `${t('view.orient')} (F)`, onclick: () => this.orientToAxis() }, icon20(ICONS20.orient), h('span', { class: 'tool-key', 'aria-hidden': 'true' }, 'F')) as HTMLButtonElement;
     tips.attach(orient, () => ({ label: t(this.store.state.flake.axis?.matrix ? 'view.orient' : 'view.orientNone'), key: 'F' }));
     this.orientBtn = orient;
-    this.toolbarEl.append(this.modeSeg.el, this.measureSeg.el, this.presentSeg.el, this.toolSep, fit, orient, this.snapEl);
+    this.toolbarEl.append(this.modeSeg.el, this.measureSeg.el, this.presentSeg.el, this.toolSep, fit, hide, orient, this.snapEl);
     // the sequences, under the toolbar while the sequence tool is in use
     const bar = h('div', { class: 'viewport-ui vp-seqbar', id: 'sequence-bar', role: 'radiogroup', 'aria-label': t('sequence.title'), hidden: true });
     if (this.sequenceBarEl) this.sequenceBarEl.replaceWith(bar);
@@ -1647,6 +1668,7 @@ export class App implements AppApi {
       this.orientBtn.hidden = !this.isFlake() || this.mode === 'compare';
       this.orientBtn.disabled = !this.store.state.flake.axis?.matrix;
     }
+    if (this.hideBtn) this.hideBtn.hidden = !this.canHideAnnotations();
     if (this.snapEl) this.snapEl.hidden = !annotate || !['curve', 'landmark', 'axis'].includes(this.tools?.activeId ?? '');
     this.updateSequenceBar();
   }
@@ -2044,7 +2066,8 @@ export class App implements AppApi {
       // a flake's tools belong to flakes, the scars' relations not to a generic specimen
       if (!this.isFlake() && ['axis', 'working-edge'].includes(this.tools?.activeId ?? '')) this.setTool('select');
       if (this.isGeneric() && ['relation', 'sequence'].includes(this.tools?.activeId ?? '')) this.setTool('select');
-      if (!this.isFlake() && this.tools) this.selection.set(this.store.landmark(this.selection.id ?? '')?.code || this.store.state.flake.axis?.id === this.selection.id || this.store.workingEdge(this.selection.id ?? '') ? null : this.selection.id);
+      const chosen = this.selection.id;
+      if (!this.isFlake() && this.tools && chosen && (this.store.landmark(chosen)?.code || this.store.state.flake.axis?.id === chosen || this.store.workingEdge(chosen))) this.selection.set(null);
       if (this.isGeneric() && this.selection.id && (this.store.relation(this.selection.id) || this.store.sequence(this.selection.id))) this.selection.set(null);
       this.paintRegions();
     }
@@ -2438,6 +2461,7 @@ export class App implements AppApi {
 
   selectConfigFace(face: ConfigPick | null, turn = false): void {
     if (face && !this.pickFits(face)) return;
+    if (face) this.showAnnotations();
     this.pickedFace = face;
     if (face && turn) this.viewConfigFace(face);
     this.syncConfigViews();
@@ -2606,14 +2630,51 @@ export class App implements AppApi {
     if (this.curves) this.curves.group.visible = shown(f.curves);
     if (this.workingEdgeLayer) this.workingEdgeLayer.group.visible = this.mode !== 'present' && this.mode !== 'compare';
     if (this.landmarkLayer) this.landmarkLayer.group.visible = shown(f.landmarks);
-    if (this.regionRoot) this.regionRoot.visible = shown(f.regions);
+    if (this.regionRoot) this.regionRoot.visible = shown(f.regions) && !this.bare;
     this.syncGmLayer();
     this.viewer?.requestRender();
+  }
+
+  // ------------------------------------------------------------ every annotation out of the view
+
+  private canHideAnnotations(): boolean {
+    return this.mode === 'annotate' || this.mode === 'measure';
+  }
+
+  /** Shift+H and its button (not while something is being drawn or dragged). */
+  private toggleAnnotations(): void {
+    if (this.bare) this.showAnnotations();
+    else if (this.hasMesh() && this.canHideAnnotations() && !this.tools?.dragging) this.setBare(true);
+  }
+
+  /** Back into the view, before anything that draws, chooses or changes an annotation. */
+  private showAnnotations(): void {
+    if (this.bare) this.setBare(false);
+  }
+
+  private setBare(on: boolean): void {
+    this.bare = on;
+    // (each layer stays as it is, and is kept up to date: shown again, they are as they were)
+    if (this.viewer) this.viewer.overlay.visible = !on;
+    this.applyLayerVisibility();
+    if (on) this.hoverTip(null);
+    this.refreshHint();
+    this.paintHideButton();
+    this.updateCursor();
+  }
+
+  private paintHideButton(): void {
+    const b = this.hideBtn;
+    if (!b) return;
+    b.classList.toggle('is-on', this.bare);
+    b.setAttribute('aria-label', `${t(this.bare ? 'view.unhide' : 'view.hide')} (Shift+H)`);
+    b.replaceChildren(icon20(this.bare ? ICONS20.eyeOff : ICONS20.eye), h('span', { class: 'tool-key', 'aria-hidden': 'true' }, '⇧H'));
   }
 
   setTool(wanted: string): void {
     // the retouch mode has its one tool
     const id = this.mode === 'retouch' ? 'station' : wanted === 'station' ? 'select' : wanted;
+    if (id !== 'select') this.showAnnotations();
     // another tool ends the "Align vectors" mode, as Esc does
     if (this.align && id !== 'align') this.endAlign();
     const changed = id !== this.tools?.activeId;
@@ -2643,6 +2704,7 @@ export class App implements AppApi {
   setMode(mode: AppMode, remember = true): void {
     if (mode === this.mode) return;
     if (mode === 'retouch' && !this.isFlake()) return;
+    this.showAnnotations();
     this.endAlign();
     // tools belong to their mode; an unfinished curve is kept (as on Esc)
     this.relationChip?.close();
@@ -3092,7 +3154,7 @@ export class App implements AppApi {
     return {
       renderer: v.renderer,
       scene: v.scene,
-      overlay: v.overlay,
+      overlay: v.over,
       mesh: v.mesh,
       lights: this.lights,
       regions: this.regionRoot ?? undefined,
@@ -3896,7 +3958,13 @@ export class App implements AppApi {
     // (only what still stands: an arrow or a region may have changed meanwhile)
     if (!seeds || !plan.every((p) => this.fill?.pieces.some((q) => q.piece === p.piece && q.type === p.type && q.scarId === p.scarId))) return;
     this.fillShown = false;
+    this.showAnnotations();
     fillRegions(this.store, plan.map((p, i) => ({ seed: seeds[i], type: p.type!, scarId: p.scarId })));
+  }
+
+  fillTerminations(): void {
+    this.showAnnotations();
+    fillTerminations(this.store);
   }
 
   previewFill(on: boolean): void {
@@ -3910,6 +3978,7 @@ export class App implements AppApi {
   showPending(step = 0): void {
     const left = this.pendingPieces();
     if (!left.length) return;
+    this.showAnnotations();
     this.pending = { at: (this.pending.at + step + left.length) % left.length, active: true };
     this.selection.set(null);
     this.viewPiece(left[this.pending.at].piece);
@@ -8390,6 +8459,7 @@ export class App implements AppApi {
   }
 
   setProblems(open: boolean, focus: number | null = null): void {
+    if (open) this.showAnnotations();
     this.problemsOpen = open;
     this.focusedProblem = open ? focus : null;
     this.syncAnnotations();
@@ -8444,6 +8514,7 @@ export class App implements AppApi {
     const c = this.relationChip;
     const r = c ? this.store.relation(c.id) : undefined;
     if (!c || !r) return;
+    this.showAnnotations();
     if (choice === 'delete') deleteRelation(this.store, r.id);
     else if (choice === 'ind') setRelation(this.store, c.a, c.b, 'indeterminate');
     else if (choice === 'ab' || (r.kind === 'a_cuts_b' && r.a === c.b)) setRelation(this.store, c.a, c.b, 'a_cuts_b');
@@ -8813,7 +8884,7 @@ export class App implements AppApi {
       this.symHoverRef = deviation ? ref!.id : null;
       this.wantSymmetryVertices();
     }
-    this.meshView?.setOverrideColors(deviation ? this.deviationColors(ref!.id) : null);
+    this.meshView?.setOverrideColors(deviation && !this.bare ? this.deviationColors(ref!.id) : null);
     // (its own line is drawn with it: not the shading's as well)
     if (this.symLine) this.symLine.group.visible = !ref;
     if (!group || !disc || !loaded || !base || !ref || !c) {
@@ -9037,7 +9108,8 @@ export class App implements AppApi {
     this.configBox = null;
     this.autoFrameKey = '';
     const g = loaded.geometry;
-    const measuring = (this.measuring = runSliced(surfaceMeasuresSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array)));
+    const measure = () => runSliced(surfaceMeasuresSteps(g.getAttribute('position').array as Float32Array, g.index!.array as Uint32Array));
+    const measuring = (this.measuring = this.measuresDelay ? new Promise((r) => setTimeout(r, this.measuresDelay)).then(measure) : measure());
     void this.derive('measures', async () => {
       const base = await measuring;
       if (token !== this.measureToken) return;
@@ -9218,6 +9290,7 @@ export class App implements AppApi {
     const sel = this.selection.id;
     if (!sel) return;
     e.preventDefault();
+    this.showAnnotations();
     if (this.mode === 'measure') {
       if (this.store.measurement(sel)) deleteMeasurement(this.store, sel);
       else if (this.store.plane(sel)) deletePlane(this.store, sel);
@@ -9239,14 +9312,16 @@ export class App implements AppApi {
     else if (this.store.scar(sel)) deleteScar(this.store, sel);
   }
 
-  undo(): void {
+  undo(quiet = false): void {
+    if (this.store.history.canUndo) this.showAnnotations();
     const c = this.store.history.undo();
-    if (c) this.feedback.toast(t('toast.undo', { what: t(c.labelKey) }), 'info', 1600);
+    if (c && !quiet) this.feedback.toast(t('toast.undo', { what: t(c.labelKey) }), 'info', 1600);
   }
 
-  redo(): void {
+  redo(quiet = false): void {
+    if (this.store.history.canRedo) this.showAnnotations();
     const c = this.store.history.redo();
-    if (c) this.feedback.toast(t('toast.redo', { what: t(c.labelKey) }), 'info', 1600);
+    if (c && !quiet) this.feedback.toast(t('toast.redo', { what: t(c.labelKey) }), 'info', 1600);
   }
 
   // ------------------------------------------------------------ shading
@@ -9378,7 +9453,10 @@ export class App implements AppApi {
     this.retouchPanelAsked = { section: false, plan: false };
     this.lowerBarrier = null;
     // what was hidden belongs to this model (a batch run comes back to it)
-    if (!this.batch) this.hiddenBy.clear();
+    if (!this.batch) {
+      this.hiddenBy.clear();
+      this.showAnnotations();
+    }
     this.endAlign();
     this.relationChip?.close();
     this.clearHints();
@@ -9403,6 +9481,8 @@ export class App implements AppApi {
     this.upperLayer?.clear();
     this.borderLayer?.clear();
     this.partition = null;
+    // (the next model's surface waits for its own measures: this one's edges would split it into thousands of pieces)
+    this.measureBase = null;
     this.curveEdges = new Map();
     this.surfaceOutlines = [];
     this.fillBase = null;
@@ -9631,6 +9711,7 @@ export class App implements AppApi {
     withRetouchCurvesKept(state);
     state.mesh = this.store.state.mesh;
     this.tools?.cancel();
+    if (!this.batch) this.showAnnotations();
     this.selection.set(null);
     if (this.modelPath !== null) this.withFolderSettings(state);
     this.store.reset(state);
@@ -9986,7 +10067,8 @@ export class App implements AppApi {
       if (mod && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) this.redo();
-        else if (!tool?.undoStep?.()) this.undo();
+        else if (tool?.undoStep?.()) this.showAnnotations();
+        else this.undo();
         return;
       }
       if (mod && key === 'y') {
@@ -10084,6 +10166,7 @@ export class App implements AppApi {
         case 'Backspace':
           if (tool?.undoStep?.()) {
             e.preventDefault();
+            this.showAnnotations();
             return;
           }
           if (e.repeat) return;
@@ -10093,7 +10176,8 @@ export class App implements AppApi {
           this.deleteSelection(e);
           return;
         case 'KeyH':
-          this.viewer?.viewAll(true);
+          if (e.shiftKey) this.toggleAnnotations();
+          else this.viewer?.viewAll(true);
           return;
         case 'PageDown':
         case 'PageUp':
@@ -10149,6 +10233,7 @@ export class App implements AppApi {
         return;
       }
       if (digit && sel && this.mode === 'annotate') {
+        this.showAnnotations();
         // a generic specimen's arrows have no attributes, nor its regions layers
         const generic = this.isGeneric();
         if (generic && (e.shiftKey || this.store.scar(sel))) return;
@@ -10264,6 +10349,7 @@ export class App implements AppApi {
         ['Shift+M', 'help.k.mode'],
         ['V', 'help.k.select'],
         ['H', 'help.k.fit'],
+        ['Shift+H', 'help.k.hide'],
         ['C', 'help.k.centre'],
         ['L', 'help.k.light', true],
         ['Space', 'help.k.space', true],
@@ -10493,6 +10579,8 @@ export class App implements AppApi {
       /** The ids hidden for the session (of the open model). */
       hidden: () => [...(this.hiddenBy.get(this.store.state.mesh?.sha256 ?? '') ?? [])],
       setHidden: (id: string, hidden: boolean) => this.setHidden(id, hidden),
+      /** Whether every annotation is out of the view (Shift+H). */
+      annotationsHidden: () => this.bare,
       /** The volumetric configuration (null without arrows or before the mesh is measured). */
       configuration: () => this.configResult,
       bicone: () => (isBicone(this.configResult) ? this.configResult : null),
@@ -10527,6 +10615,10 @@ export class App implements AppApi {
       /** Tests: planes take this much longer (ms) to be fitted to their regions, and as much again to have their lines on the model. */
       slowPlanes: (ms: number) => {
         this.planesDelay = ms;
+      },
+      /** Tests: a model opened from now on takes this much longer (ms) to be measured. */
+      slowMeasures: (ms: number) => {
+        this.measuresDelay = ms;
       },
       planeSectionCount: (id: string) => this.cuts.get(id)?.lines?.length ?? null,
       sectionFigure: async (id: string, format: 'png' | 'svg') => {

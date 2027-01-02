@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
-import { boxPly, boxPoint, type Vec3 } from './fixtures/meshes';
-import { counts, curveClick, dragArrow, expect, exportFile, loadMesh, nextFrames, openApp, openSection, parseCsv, state, test, toScreen } from './helpers';
+import { boxPly, boxPoint, fineBoxPly, type Vec3 } from './fixtures/meshes';
+import { counts, curveClick, dragArrow, expect, exportFile, loadMesh, nextFrames, openApp, openSection, parseCsv, settled, state, test, toScreen } from './helpers';
 
 const regions = (page: Page) => page.evaluate(() => window.lithicanalyst.regions());
 const pieces = (page: Page) => page.evaluate(() => window.lithicanalyst.regionCount());
@@ -113,4 +113,17 @@ test('curves split the surface into regions; regions keep their type when the cu
     ['R2', 'cortex'],
   ]);
   expect(saved.derived.regionTotals!.cortex).toBeCloseTo(2600, 2);
+});
+
+test('a model opened after another is not split by the edges of the one before, however long it takes to measure', async ({ page }) => {
+  await openApp(page, 'core');
+  await loadMesh(page, boxPly());
+  await settled(page);
+  expect(await pieces(page)).toBe(1);
+  // one of many more triangles, measured long after the surface could have been split (768 and 19,200)
+  await page.evaluate(() => window.lithicanalyst.slowMeasures(1500));
+  await loadMesh(page, { ...fineBoxPly(), name: 'fine.ply' });
+  await settled(page);
+  expect((await state(page)).curves).toEqual([]);
+  expect(await pieces(page)).toBe(1);
 });

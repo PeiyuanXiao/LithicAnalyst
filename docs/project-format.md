@@ -1092,7 +1092,7 @@ Defined in `src/core/fields.ts`.
 | key | values |
 |---|---|
 | `completeness` | `point_complete` 可见打击点+尾端完整 · `bulb_complete` 可见负向打击泡+尾端完整 · `proximal_missing` 打击点缺失+尾端完整 · `point_truncated` 可见打击点+尾端缺失 · `bulb_truncated` 可见负向打击泡+尾端缺失 · `both_missing` 两端缺失 |
-| `termination` | `feather` 羽状 · `step` 阶梯状 · `hinge` 铰链状 · `overshot` 过击 · `na` 缺失 (looked at: there is no termination) · `null` not judged yet |
+| `termination` | `feather` 羽状 · `step` 阶梯状 · `hinge` 铰链状 · `overshot` 过击 · `na` 缺失 (there is no termination) · `null` not filled in, only in older files |
 | `certainty` | `certain` · `probable` · `uncertain` |
 | `note` | free text |
 
@@ -1101,8 +1101,14 @@ Defined in `src/core/fields.ts`.
   no code has changed.
 * `termination` follows the completeness: with `point_truncated`, `bulb_truncated` or
   `both_missing` it is `na` (and cannot be set otherwise); when the completeness changes back to
-  one with a termination, an `na` termination becomes `null` again. Files without the key (written
-  before it existed) read as `null`, whatever their completeness.
+  one with a termination, an `na` termination becomes `feather`.
+* A new scar, whether drawn, imported or made from a region, starts at `feather`, the commonest
+  termination, and the annotator changes the others. So `feather` does not say that somebody looked
+  at this scar's termination and judged it to be one. Up to version 1.0.0 a new scar started at
+  `null`; files with `null`, or without the key, still read as `null`, whatever their completeness,
+  and are saved so, until the annotator fills it in: the scar arrows card counts the arrows whose
+  termination is empty and sets them all to `feather` at once (and to `na` where the completeness
+  says there is none).
 * Readers should keep attribute keys they do not know; adding a field or a code needs no new
   `formatVersion`.
 
@@ -1172,7 +1178,7 @@ within one type, a custom text being a type of its own.
 ## CSV export
 
 One row per scar that has a direction arrow (scars with `"vector": null` are left out;
-`termination` is empty when not judged yet; `platform_face` is the scar's platform in the volumetric
+`termination` is `feather` on a new scar until the annotator changes it, so it does not tell a judgement from the default, and empty only for scars of older files in which it was not filled in; `platform_face` is the scar's platform in the volumetric
 configuration, a face code, and `flaking_surface` its flaking surface, e.g. `F1` — empty when the
 scar's face is no flaking surface, and both empty before the mesh is measured or for a flake;
 `tech_angle_deg`, for a flake with a technological frame: the arrow projected onto the frame's XY plane, +Y
@@ -1628,7 +1634,8 @@ Observer agreement (compare mode; not part of the project file):
   pair `item_key = <label a>|<label b>`: `angle_deg`, `start_distance`, `end_distance`; `all`:
   `matched`, `unmatched_a`, `unmatched_b`), `scar_attribute` (field key, e.g. `completeness`,
   `termination`: `agreement`, `cohen_kappa` / `fleiss_kappa`, `n_items`; scars an observer left
-  unfilled are left out), `relation` (`all`: same), `curve` (pairs:
+  unfilled are left out, a termination only in older files; as new scars start at `feather`, two
+  observers who both left it there agree), `relation` (`all`: same), `curve` (pairs:
   `mean_distance`, `hausdorff`; `all`: counts), `technological_axis` (flakes where both drew one, `item_key = axis`:
   `pop_distance`, between the two points of percussion, in the coordinate unit, and `angle_deg`, between the two axes' directions
   start → end, 0–180°; the ends are not compared, they only set the direction; no `all` row), `region` (type: `iou` by area;

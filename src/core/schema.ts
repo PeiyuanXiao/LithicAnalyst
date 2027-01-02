@@ -158,7 +158,8 @@ function parseScar(raw: unknown, i: number): Scar {
     id: str(r.id) || uuid(),
     label: str(r.label, `S${i + 1}`),
     vector: parseVector(r.vector, i),
-    attributes: readAttributes(r.attributes, defaultAttributes()),
+    // (a file without the termination says nothing of it: empty, not what a new scar starts with)
+    attributes: readAttributes(r.attributes, { ...defaultAttributes(), termination: null }),
     createdAt: str(r.createdAt, t),
     modifiedAt: str(r.modifiedAt, t),
   };

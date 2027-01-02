@@ -90,8 +90,8 @@ describe('comparing observers', () => {
     const a = new ProjectStore(), b = new ProjectStore(), c = new ProjectStore();
     const ys = [0, 20, 40, 60];
     const [sa, sb, sc] = [a, b, c].map((s) => ys.map((y) => arrow(s, [0, y, 0], [10, y, 0])));
-    // A: feather, hinge, step, (none) · B: feather, step, (none), hinge · C: feather, hinge, step, hinge
-    const set = (s: ProjectStore, list: typeof sa, codes: Array<string | null>) => codes.forEach((v, i) => v && setScarAttribute(s, list[i].id, 'termination', v));
+    // A: feather, hinge, step, (empty) · B: feather, step, (empty), hinge · C: feather, hinge, step, hinge; empty as in a file of before 34w
+    const set = (s: ProjectStore, list: typeof sa, codes: Array<string | null>) => codes.forEach((v, i) => setScarAttribute(s, list[i].id, 'termination', v));
     set(a, sa, ['feather', 'hinge', 'step', null]);
     set(b, sb, ['feather', 'step', null, 'hinge']);
     set(c, sc, ['feather', 'hinge', 'step', 'hinge']);
@@ -143,8 +143,8 @@ describe('comparing observers', () => {
     expect(rows.find((r) => r.a === 'all' && r.itemKey === 'completeness' && r.metric === 'n_items')?.value).toBe(2);
     expect(rows.filter((r) => r.a === 'A' && r.b === 'C' && r.itemType === 'arrow' && r.metric === 'angle_deg').map((r) => r.value)).toEqual([0, 0]);
 
-    // nobody judged both terminations of a pair (A's S2 is NA by its completeness, B's is not filled in)
-    expect(get('scar_attribute', 'termination', 'n_items')).toBeUndefined();
+    // both pairs have a termination: a feather each, and NA by its completeness (A's S2) against the feather it starts with
+    expect([get('scar_attribute', 'termination', 'n_items'), get('scar_attribute', 'termination', 'agreement')]).toEqual([2, 0.5]);
 
     const sum = summarize(rows);
     const angles = sum.find((r) => r.itemType === 'arrow' && r.metric === 'angle_deg' && r.a === 'A' && r.b === 'B')!;

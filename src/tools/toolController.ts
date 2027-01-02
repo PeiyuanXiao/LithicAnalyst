@@ -73,6 +73,11 @@ export class ToolController {
     return this.lightHeld;
   }
 
+  /** The active tool holds a press: something is being drawn or dragged. */
+  get dragging(): boolean {
+    return this.activePointer !== null;
+  }
+
   cancel(): boolean {
     return this.active?.cancel() ?? false;
   }
@@ -97,7 +102,10 @@ export class ToolController {
   private down(e: PointerEvent): void {
     if (!this.active || this.isOnLabel(e)) return;
     if (this.spaceHeld) return; // navigation override
-    const consumed = this.active.pointerDown(e, this.provider(e));
+    const hit = this.provider(e);
+    // nothing is drawn unseen: hidden annotations come back first
+    if (e.button === 0 && this.active.id !== 'select' && !this.ctx.viewer.annotationsShown && hit()) this.ctx.showAnnotations();
+    const consumed = this.active.pointerDown(e, hit);
     if (consumed) {
       e.stopPropagation();
       e.preventDefault();

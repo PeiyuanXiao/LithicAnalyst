@@ -119,8 +119,8 @@ export class SamplingBlock {
       // nothing typed to undo: the distances are
       e.preventDefault();
       e.stopPropagation();
-      if (key === 'y' || e.shiftKey) this.api.store.history.redo();
-      else this.api.store.history.undo();
+      if (key === 'y' || e.shiftKey) this.api.redo(true);
+      else this.api.undo(true);
     }
   }
 

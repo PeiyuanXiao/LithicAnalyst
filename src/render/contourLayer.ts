@@ -20,7 +20,8 @@ export class ContourLayer {
 
   constructor(private readonly viewer: Viewer) {
     this.group.name = 'contours';
-    viewer.overlay.add(this.group);
+    // (part of the shading: they stay when the annotations are hidden)
+    viewer.over.add(this.group);
   }
 
   sync(thin: Float32Array, thick: Float32Array | null, origin: Vec3): void {
@@ -48,8 +49,8 @@ export class ContourLayer {
     this.viewer.requestRender();
   }
 
-  /** How many segments are drawn (for tests). */
+  /** How many segments there are, and whether they are drawn (for tests). */
   counts(): { thin: number; thick: number; shown: boolean } {
-    return { ...this.counted, shown: this.group.visible };
+    return { ...this.counted, shown: this.group.visible && !!this.group.parent?.visible };
   }
 }

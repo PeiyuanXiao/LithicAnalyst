@@ -31,8 +31,7 @@ test('draws arrows by dragging and by two clicks, sets fields and exports the CS
     expect(dist(a.vector!.start, s)).toBeLessThan(0.15);
     expect(dist(a.vector!.end, e)).toBeLessThan(0.15);
     expect(a.vector!.startNormal[2]).toBeGreaterThan(0.5);
-    // the termination is not judged yet
-    expect(a.attributes).toEqual({ completeness: 'point_complete', termination: null, certainty: 'certain', note: '' });
+    expect(a.attributes).toEqual({ completeness: 'point_complete', termination: 'feather', certainty: 'certain', note: '' });
   }
   await expect(page.locator('#sec-arrows .badge')).toHaveText('2');
   await expect(page.locator('#sec-arrows .arrow-row')).toHaveCount(2);
@@ -51,10 +50,11 @@ test('draws arrows by dragging and by two clicks, sets fields and exports the CS
   await expect(page.locator('#field-termination-feather')).toBeDisabled();
   await page.keyboard.press('Shift+1');
   expect((await state(page)).scars[1].attributes.termination).toBe('na');
-  // back to one with a termination: not judged again; Shift + 1–5 set it
+  // back to one with a termination: a feather, as on a new scar; Shift + 1–5 set it
   await page.keyboard.press('2');
   await expect(page.locator('#field-termination-feather')).toBeEnabled();
-  expect((await state(page)).scars[1].attributes.termination).toBeNull();
+  expect((await state(page)).scars[1].attributes.termination).toBe('feather');
+  await expect(page.locator('#field-termination-feather')).toHaveAttribute('aria-checked', 'true');
   await expect(page.locator('[data-field="termination"] .opt-btn kbd')).toHaveText(['⇧1', '⇧2', '⇧3', '⇧4', '⇧5']);
   await page.keyboard.press('Shift+3');
   await expect(page.locator('#field-termination-hinge')).toHaveAttribute('aria-checked', 'true');

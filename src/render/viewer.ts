@@ -53,9 +53,15 @@ export class Viewer {
   readonly controls: TrackballControls;
   /** Holds the scan. */
   readonly meshRoot = new THREE.Group();
-  /** Holds annotation visuals (arrows, gizmos). */
+  /** Everything drawn over the scan but the regions (which have their own root): left out while a figure is drawn. */
+  readonly over = new THREE.Group();
+  /** In it, the annotations and what is drawn from them (arrows, planes, gizmos); not what belongs to the shading. */
   readonly overlay = new THREE.Group();
   mesh: THREE.Mesh | null = null;
+  /** The annotations are drawn; false while they are all hidden (Shift+H): nothing of them is to be picked either. */
+  get annotationsShown(): boolean {
+    return this.overlay.visible;
+  }
   diagonal = 100;
   center = new THREE.Vector3();
 
@@ -90,7 +96,8 @@ export class Viewer {
     this.labelRenderer.domElement.className = 'viewport-labels';
     container.appendChild(this.labelRenderer.domElement);
 
-    this.scene.add(this.meshRoot, this.overlay);
+    this.over.add(this.overlay);
+    this.scene.add(this.meshRoot, this.over);
     this.raycaster.firstHitOnly = true;
 
     this.controls = new TrackballControls(this.camera, this.renderer.domElement);
